@@ -56,3 +56,55 @@
 - [landed] 2026-12-06 | horizon 3 | needs: public read API for outstanding/Credit/records: missing: only entries(), balance(), tracking_start(), last_posted_rent_period().
 - [landed] 2026-12-06 | horizon 3 | needs: Money min helper: missing.
 - [landed] 2026-12-06 | horizon 3 | needs: settled allocation decisions: decided at Step 0 by the user; not yet written to decisions.md; blockers still open.
+- [landed] 2026-12-06 | horizon 4 | conflict: horizon-3 code location: Horizon 3 is committed as HEAD 6f7018e; working tree clean.
+- [landed] 2026-12-06 | horizon 4 | conflict: criterion 8: billing/application/rent_poster.rs:1 and leasing/application use cases already import crate::application::AppError; only domain modules are free of it.
+- [landed] 2026-12-06 | horizon 4 | allocation: credit-side classification: side_of() allocation.rs:76-89 has a `_ => None` wildcard; new kinds would silently be neither side.
+- [landed] 2026-12-06 | horizon 4 | allocation: settle leaves remainder as Credit: settle() allocation.rs:272-321 leaves leftover as Credit; no cap. All posts go through append_and_settle lease_ledger.rs:215-225. No — see horizon-04 roadmap.md
+- [landed] 2026-12-06 | horizon 4 | allocation: reversal is generic: reverse() lease_ledger.rs:179-206 handles any non-Reversal kind, releases allocations, re-settles. Reversing a charge paid by WriteOff turns it into — see horizon-04 roadmap.md
+- [landed] 2026-12-06 | horizon 4 | EntryKind matches: EntryKind ledger_entry.rs:5-12; matches use wildcards: allocation.rs:78 side_of, :97 sort_period, tests/lease_ledger_properties.rs:162 local side_of copy.
+- [landed] 2026-12-06 | horizon 4 | allocation: charge period for Arrears: sort_period() allocation.rs:93-110 is private; charge classification private.
+- [landed] 2026-12-06 | horizon 4 | lease_ledger.rs size: 1501 lines: production 1-279, inline tests 282-1501 (~60 tests). allocation.rs 504.
+- [landed] 2026-12-06 | horizon 4 | BillingError: errors.rs 35 lines; AppError wraps it via #[from].
+- [landed] 2026-12-06 | horizon 4 | LeaseLedgerRepository: ports.rs:4-7 get/save only; impls: Transaction unit_of_work.rs:109-117, Stage unit_of_work.rs:190-198 (Stage::values merges staged :144-155), test — see horizon-04 roadmap.md
+- [landed] 2026-12-06 | horizon 4 | LeaseTermsQuery: lease_terms_query.rs:19-23 only leases_to_post -> LeaseToPost{lease_id,currency,due_day,rents}; infallible; only impl RepositoryLeaseTerms :25-36; excludes — see horizon-04 roadmap.md
+- [landed] 2026-12-06 | horizon 4 | Lease status: cancel() lease.rs:129-141 sets Ended+Cancelled, actual_end None; LeaseStatus Draft|Signed|Active|Ended.
+- [landed] 2026-12-06 | horizon 4 | RentPeriod due date: RentPeriod::due_date(due_day) rent_period.rs:86-93; no aging/overdue helper.
+- [landed] 2026-12-06 | horizon 4 | use case pattern: post_due_rent(terms:&dyn LeaseTermsQuery, ledgers:&mut dyn LeaseLedgerRepository, clock:&dyn Clock)->Result<usize,AppError> rent_poster.rs:11-34; run in — see horizon-04 roadmap.md
+- [landed] 2026-12-06 | horizon 4 | INV-B4 proptest: tests/lease_ledger_properties.rs 371 lines: enum Op :10-17, strategies :31-57, apply :63-112, checks :130-270, two proptests :327 :355.
+- [landed] 2026-12-06 | horizon 4 | test locations: Integration tests in crates/rentbook-core/tests/ (leasing_use_cases.rs 79 lines is the UoW end-to-end example); Setup helper rent_poster.rs:78-121.
+- [landed] 2026-12-06 | horizon 4 | needs: OB 0 AC: present: rent_poster.rs:177-188 covers posting, not Arrears.
+- [landed] 2026-12-06 | horizon 4 | needs: positive OB period: present: settled in code allocation.rs:91-110 and decisions; blockers.md still lists it open.
+- [landed] 2026-12-06 | horizon 4 | needs: outstanding read API: present: outstanding(charge), unallocated, credit(), balance() lease_ledger.rs:49-71; missing: open charges with periods, lease-wide outstanding.
+- [landed] 2026-12-06 | horizon 4 | needs: lease-status/dueDay port: missing.
+- [landed] 2026-12-06 | horizon 4 | needs: ledger enumeration: missing.
+- [landed] 2026-12-06 | horizon 4 | needs: Clock: present: shared/clock.rs Clock + FixedClock.
+- [landed] 2026-12-06 | horizon 4 | needs: entry fields: present: LedgerEntry.note Option<String> ledger_entry.rs:21.
+- [landed] 2026-12-06 | horizon 4 | guard g3: Billing reads Leasing only via RepositoryLeaseTerms.
+- [landed] 2026-12-06 | horizon 4 | guard g4: Money i64 minor units, checked math.
+- [landed] 2026-12-06 | horizon 4 | guard g5: Time from &dyn Clock.
+- [landed] 2026-12-06 | horizon 4 | guard g6/g7/g8: deps only thiserror+time; forbid(unsafe).
+- [landed] 2026-12-06 | horizon 4 | guard g9: inv_b4_/inv_b10_ naming; proptests in tests/*_properties.rs.
+- [landed] 2026-12-06 | horizon 4 | arrears credit | Credit never coexists with an open Charge (tests/lease_ledger_properties.rs:333) [billing/application/arrears.rs] → ArrearsRow.credit is 0 on every listed — see horizon-04 roadmap.md
+- 2026-12-06 | horizon 5 | needs: workspace manifest | present. The root Cargo.toml contains only `[workspace] resolver = "2"` and `members = ["crates/rentbook-core"]`. It has no [workspace.dependencies], no — see horizon-05 roadmap.md
+- 2026-12-06 | horizon 5 | needs: toolchain | present. rustc 1.99.0 (2026-09-28) and cargo 1.99.0 are installed. There is no rust-toolchain file, so the toolchain is not pinned. Cargo.lock is format version 4.
+- 2026-12-06 | horizon 5 | needs: rentbook-core Currency usable from another crate | present. `rentbook_core::shared::Currency` is re-exported from shared/mod.rs and is a Copy/Eq/Hash newtype over [u8;3]. — see horizon-05 roadmap.md
+- 2026-12-06 | horizon 5 | conflict: Clock granularity | rentbook-core's `pub trait Clock { fn today(&self) -> Date; }` plus `FixedClock` is date-only (rentbook_core::shared::{Clock, FixedClock}). rentbook-core — see horizon-05 roadmap.md
+- 2026-12-06 | horizon 5 | needs: crypto/sqlite crates resolvable | missing. Cargo.lock has none of rusqlite, libsqlite3-sys, argon2, chacha20poly1305, hkdf, sha2, zeroize, bip39 or openssl-src. — see horizon-05 roadmap.md
+- 2026-12-06 | horizon 5 | needs: SQLCipher build without system libs | present, with a caveat. Homebrew openssl@3 3.6.5 is installed at /opt/homebrew/opt/openssl@3 (libcrypto.a and libcrypto.dylib exist). — see horizon-05 roadmap.md
+- 2026-12-06 | horizon 5 | needs: RNG / rand_core version alignment | unknown. Cargo.lock already has rand 0.10.4, rand_core 0.10.1, getrandom 0.4.3 and chacha20 0.10.2, all pulled in through proptest. The — see horizon-05 roadmap.md
+- 2026-12-06 | horizon 5 | needs: BIP39 English word list | missing. No bip39 crate is in the lock or the registry cache, and the repo contains no word list.
+- 2026-12-06 | horizon 5 | conflict: spec §5 crate layout | The spec puts key hierarchy and AEAD in `/src-tauri/src/crypto` and says the workspace root lists only `crates/rentbook-core` until the Tauri crate — see horizon-05 roadmap.md
+- 2026-12-06 | horizon 5 | conflict: no security invariant ids exist | The spec defines INV-L*, INV-B*, INV-E*, INV-P* and INV-D* ids, but §9 has no INV-S* or SEC-* ids. The existing convention is test fns named — see horizon-05 roadmap.md
+- 2026-12-06 | horizon 5 | guard g1: rentbook-core dependency purity | rentbook-core/Cargo.toml has normal deps thiserror = "2" and time = { version = "0.3", default-features = false }, with proptest and time — see horizon-05 roadmap.md
+- 2026-12-06 | horizon 5 | guard g2: forbid(unsafe_code) | Only rentbook-core has `#![forbid(unsafe_code)]`. The guard does not cover the new crate.
+- 2026-12-06 | horizon 5 | guard g3: build/test/clippy/fmt gate | No CI and no git hooks exist (.git/hooks holds only samples), and there is no .github/ or .claude/ directory. g3 is a written rule only, enforced by hand in each phase.
+- 2026-12-06 | horizon 5 | guard missing from file: no rustfmt/clippy/deny config | There is no rustfmt.toml, .rustfmt.toml, clippy.toml, deny.toml, rust-toolchain(.toml), [workspace.lints] or [lints] table — see horizon-05 roadmap.md
+- 2026-12-06 | horizon 5 | guard g8: migrations and settings | Spec §11 lists tables prefixed per module plus `schema_migrations` and `settings` (which holds the installation currency), and requires that — see horizon-05 roadmap.md
+- 2026-12-06 | horizon 5 | guard g5/g6: spec §9 key hierarchy and D2 AEAD | Spec §9 sets the 'db', 'blobs' and 'backup' HKDF labels. 'blobs' produces both a blob AEAD key and a blob HMAC key. SQLCipher must be — see horizon-05 roadmap.md
+- 2026-12-06 | horizon 5 | conflict: Slice 1 acceptance criterion half-deferred | Spec §13 Slice 1 says 'Password change does not re-encrypt the DB; old export still opens', but export/import is out of scope for this horizon.
+- 2026-12-06 | horizon 5 | needs: error style | present. thiserror 2 enums with #[derive(Debug, Clone, PartialEq, Eq, Error)] are used, for example MoneyError and the application error with #[error(transparent)] — see horizon-05 roadmap.md
+- 2026-12-06 | horizon 5 | needs: test layout conventions | present. Unit tests live inline in #[cfg(test)] mod tests, sometimes in a sibling file such as billing/domain/credit_entry_tests.rs. Integration and — see horizon-05 roadmap.md
+- 2026-12-06 | horizon 5 | needs: committed horizon-4 baseline | missing (uncommitted). The working tree has many modified and untracked horizon-4 files: billing/application/arrears.rs, write_off.rs, — see horizon-05 roadmap.md
+- 2026-12-06 | horizon 5 | needs: UnitOfWork seam for the next horizon | present, in-memory only. `InMemoryUnitOfWork::run` and `Transaction::parts() -> (&mut dyn LeaseRepository, &mut dyn — see horizon-05 roadmap.md
+- 2026-12-06 | horizon 5 | needs: GLOSSARY structure | present. GLOSSARY.md has '# Rentbook' and '## Language', then '###' groups (Leases and rent, Money in, Deposits, Places, Closing out debt, Reporting). Each — see horizon-05 roadmap.md
+- 2026-12-06 | horizon 5 | guard g11: no push | decisions.md records that pushing to origin happens only on the user's explicit request. Git log shows one commit per horizon, for example 'Horizon 03 — Payment — see horizon-05 roadmap.md

@@ -45,7 +45,7 @@ A ledger entry that adds to what a lease owes and can be paid off: a rent charge
 _Avoid_: Bill, invoice, debit
 
 **Credit-side entry**:
-A ledger entry whose money can pay off Charges: a payment, a negative adjustment, or a negative opening balance.
+A ledger entry whose money can pay off Charges: a payment, a write-off, a deposit transfer, a negative adjustment, or a negative opening balance.
 _Avoid_: Credit note, refund
 
 **Allocation**:
@@ -86,6 +86,10 @@ _Avoid_: Apartment (as the general term), flat, room (as the general term)
 A debt on an ended lease that the landlord has decided never to collect, recorded as a loss with a reason.
 _Avoid_: Correction, adjustment, bad debt (as a record name)
 
+**Deposit Transfer**:
+Deposit money moved onto a lease's unpaid Charges, oldest first. It is created only by a Deduction for unpaid rent, and like a write-off it can never be more than the lease still owes.
+_Avoid_: Deposit payment, deposit refund
+
 **Adjustment**:
 A correction of a mistake in what a lease owes or paid.
 _Avoid_: Write-off (when meaning a correction), late fee
@@ -103,6 +107,14 @@ Part of a deposit the landlord keeps at move-out, either for unpaid rent or for 
 _Avoid_: Penalty, charge (when meaning a deduction)
 
 ### Reporting
+
+**Arrears**:
+The view, as of today, of every lease with a Charge still outstanding after its due date, listing each such Charge with its Aging days. Credit is shown beside it, never subtracted. It is worked out when asked for, never stored.
+_Avoid_: Debtors list, overdue balance
+
+**Aging days**:
+How many days have passed since an overdue Charge's due date: the due day of the month of the Charge's rent period. A Charge is not overdue on its due date itself.
+_Avoid_: Days late (when counted from the posting date), age
 
 **Annual Report**:
 One calendar year's money for one property: rent and other income actually received, expenses paid, and debts written off, counted by the date the money moved. Deposits held are not income.

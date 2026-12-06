@@ -9,6 +9,8 @@ pub enum EntryKind {
     Payment,
     Adjustment,
     Reversal,
+    WriteOff,
+    DepositTransfer,
 }
 
 /// A posted ledger line. Positive amounts increase what the tenant owes, negative ones reduce it.

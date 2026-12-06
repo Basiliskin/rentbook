@@ -32,4 +32,14 @@ pub enum BillingError {
     NotACharge(LedgerEntryId),
     #[error("entry {0:?} is not a payment or other credit-side entry")]
     NotCreditSide(LedgerEntryId),
+    #[error("a write-off or deposit transfer must be greater than zero, got {0:?}")]
+    NonPositiveCredit(Money),
+    #[error("{amount:?} is more than the {outstanding:?} still owed on this lease")]
+    ExceedsOutstanding { amount: Money, outstanding: Money },
+    #[error("this lease has no unpaid charge to apply the amount to")]
+    NoOpenCharge,
+    #[error("a write-off needs a reason")]
+    MissingWriteOffReason,
+    #[error("debt can only be written off on an ended lease")]
+    LeaseNotEnded,
 }

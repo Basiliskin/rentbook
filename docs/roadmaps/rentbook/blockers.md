@@ -3,7 +3,7 @@
 - 2026-12-06 | horizon 1 | How are allocations represented on immutable entries (field on payment, separate records, or hybrid)? — see horizon-01 roadmap.md / next-horizon-brief.md — resolved by decision 2026-12-06 (horizon 3)
 - 2026-12-06 | horizon 1 | Does reversing a payment also undo later auto-applied credit allocations from its leftover? — resolved by decision 2026-12-06 (horizon 3)
 - 2026-12-06 | horizon 1 | When an allocated RentCharge is reversed, do its allocations return to Credit as new append-only entries? — resolved by decision 2026-12-06 (horizon 3)
-- 2026-12-06 | horizon 1 | How does a positive OpeningBalance become an allocatable charge when post_opening_balance takes no period? — still open: RentPoster does not fill the period a positive opening balance — see horizon-01 roadmap.md
+- 2026-12-06 | horizon 1 | How does a positive OpeningBalance become an allocatable charge when post_opening_balance takes no period? — resolved by decision 2026-12-06 (horizon 3)
 - 2026-12-06 | horizon 1 | Where does ChangeRent get first_unposted_period without Leasing reading Billing? — resolved: Billing-owned LastPostedRentPeriodQuery (billing/application)
 - 2026-12-06 | horizon 1 | How does RentPoster list which leases to post (LeaseTermsQuery has no enumeration)? — resolved by decision 2026-12-06
 - 2026-12-06 | horizon 1 | Where is the trackingStart cutoff applied to the raw Lease.billable_periods, and what if it falls before term.start? — resolved by decision 2026-12-06
@@ -16,3 +16,12 @@
 - 2026-12-06 | horizon 2 | Does credit auto-apply run inside LeaseLedger::post_rent_charge or as a step in the same unit of work after RentPoster, and stay idempotent? — resolved by decision 2026-12-06 (horizon 3)
 - 2026-12-06 | horizon 2 | Are outstanding per charge and unallocated Credit derived from entries each time or cached on the aggregate? — resolved by decision 2026-12-06 (horizon 3)
 - 2026-12-06 | horizon 2 | Do PaymentRecorded and RentPosted events need to exist, or would they be ceremony? — resolved by decision 2026-12-06 (horizon 3)
+- 2026-12-06 | horizon 5 | The core ports cannot report errors. LeaseRepository::get/save/remove/leases_on_unit/all and LeaseLedgerRepository::get/save/all return Option/()/Vec, and only insert returns Result<_, — see horizon-05 roadmap.md
+- 2026-12-06 | horizon 5 | Lease and LeaseLedger have no public rehydration constructors. Lease is built only through draft/draft_renewal plus transition methods, and LeaseLedger::new starts empty, with entries — see horizon-05 roadmap.md
+- 2026-12-06 | horizon 5 | Does the stored ledger keep Allocation records (Applied and release_of, which point to other allocations by position index) as rows, or are they recomputed from entries on load? Does — see horizon-05 roadmap.md
+- 2026-12-06 | horizon 5 | LedgerEntryId is assigned as entries.len()+1 per ledger. Is that per-ledger id meant to be the stored key (lease_id, entry_id)? Does an append-only table keep the numbering stable after reversals?
+- 2026-12-06 | horizon 5 | Which status and entry-type text do the spec §11 backstop indexes need? The spec says status = 'ACTIVE' and type = 'RENT_CHARGE', but the Rust enums are LeaseStatus (which has a — see horizon-05 roadmap.md
+- 2026-12-06 | horizon 5 | How should one SQLite transaction map onto InMemoryUnitOfWork::run's semantics: stage, run the event handlers, then commit everything or nothing, with reads that see staged writes and — see horizon-05 roadmap.md
+- 2026-12-06 | horizon 5 | How are Money (minor units + currency), RentPeriod, Date, DateRange and the rent schedule written as columns? None of these types has a FromStr or serde. Does the adapter re-check that — see horizon-05 roadmap.md
+- 2026-12-06 | horizon 5 | Does the next horizon depend on the rentbook-vault work in this horizon (UnlockedVault lending &Connection/&mut Connection, the single run_migrations path, settings) being finished and — see horizon-05 roadmap.md
+- 2026-12-06 | horizon 5 | Slice 1 criterion 'old export still opens after password change' is unproven until encrypted export/import exists

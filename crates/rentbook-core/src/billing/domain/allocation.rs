@@ -77,14 +77,14 @@ fn side_of(entry: &LedgerEntry) -> Option<Side> {
     let amount = entry.signed_amount();
     match entry.kind() {
         EntryKind::RentCharge => Some(Side::Charge),
-        EntryKind::Payment => Some(Side::Credit),
+        EntryKind::Payment | EntryKind::WriteOff | EntryKind::DepositTransfer => Some(Side::Credit),
         EntryKind::Adjustment | EntryKind::OpeningBalance if amount.is_positive() => {
             Some(Side::Charge)
         }
         EntryKind::Adjustment | EntryKind::OpeningBalance if amount.is_negative() => {
             Some(Side::Credit)
         }
-        _ => None,
+        EntryKind::Adjustment | EntryKind::OpeningBalance | EntryKind::Reversal => None,
     }
 }
 
@@ -104,7 +104,12 @@ fn sort_period(entry: &LedgerEntry) -> Result<RentPeriod, BillingError> {
                     month: u8::from(entry.date().month()),
                 })?
         }
-        _ => entry.date(),
+        EntryKind::RentCharge
+        | EntryKind::Adjustment
+        | EntryKind::Payment
+        | EntryKind::Reversal
+        | EntryKind::WriteOff
+        | EntryKind::DepositTransfer => entry.date(),
     };
     Ok(RentPeriod::of(date)?)
 }
@@ -247,10 +252,26 @@ pub(super) fn release(
     Ok(releases)
 }
 
-struct OpenCharge {
+/// A Charge that still has something owed on it, and the RentPeriod it sorts under.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OpenCharge {
+    charge_id: LedgerEntryId,
     period: RentPeriod,
-    id: LedgerEntryId,
-    remaining: Money,
+    outstanding: Money,
+}
+
+impl OpenCharge {
+    pub fn charge_id(&self) -> LedgerEntryId {
+        self.charge_id
+    }
+
+    pub fn period(&self) -> RentPeriod {
+        self.period
+    }
+
+    pub fn outstanding(&self) -> Money {
+        self.outstanding
+    }
 }
 
 struct OpenCredit {
@@ -266,6 +287,45 @@ fn smaller(a: Money, b: Money) -> Money {
     }
 }
 
+/// Every Charge that is not reversed and still has something owed, oldest first: by
+/// RentPeriod, then LedgerEntryId.
+pub(super) fn open_charges<E: Borrow<LedgerEntry>>(
+    entries: &[E],
+    records: &[Allocation],
+) -> Result<Vec<OpenCharge>, BillingError> {
+    let mut charges = Vec::new();
+    for entry in active(entries).filter(|entry| side_of(entry) == Some(Side::Charge)) {
+        let outstanding = open_charge_amount(entry, records)?;
+        if outstanding.is_positive() {
+            charges.push(OpenCharge {
+                charge_id: entry.id(),
+                period: sort_period(entry)?,
+                outstanding,
+            });
+        }
+    }
+    charges.sort_by_key(|charge| (charge.period, charge.charge_id));
+    Ok(charges)
+}
+
+fn open_credits<E: Borrow<LedgerEntry>>(
+    entries: &[E],
+    records: &[Allocation],
+) -> Result<Vec<OpenCredit>, BillingError> {
+    let mut credits = Vec::new();
+    for entry in active(entries).filter(|entry| side_of(entry) == Some(Side::Credit)) {
+        let remaining = open_credit_amount(entry, records)?;
+        if remaining.is_positive() {
+            credits.push(OpenCredit {
+                id: entry.id(),
+                remaining,
+            });
+        }
+    }
+    credits.sort_by_key(|credit| credit.id);
+    Ok(credits)
+}
+
 /// The new Allocation records that leave no open Charge and Credit together: the oldest
 /// credit-side entry with Credit (by LedgerEntryId) pays the oldest open Charge
 /// (by RentPeriod, then LedgerEntryId) until one side runs out.
@@ -273,44 +333,18 @@ pub(super) fn settle<E: Borrow<LedgerEntry>>(
     entries: &[E],
     records: &[Allocation],
 ) -> Result<Vec<Allocation>, BillingError> {
-    let mut charges = Vec::new();
-    let mut credits = Vec::new();
-    for entry in active(entries) {
-        match side_of(entry) {
-            Some(Side::Charge) => {
-                let remaining = open_charge_amount(entry, records)?;
-                if remaining.is_positive() {
-                    charges.push(OpenCharge {
-                        period: sort_period(entry)?,
-                        id: entry.id(),
-                        remaining,
-                    });
-                }
-            }
-            Some(Side::Credit) => {
-                let remaining = open_credit_amount(entry, records)?;
-                if remaining.is_positive() {
-                    credits.push(OpenCredit {
-                        id: entry.id(),
-                        remaining,
-                    });
-                }
-            }
-            None => {}
-        }
-    }
-    charges.sort_by_key(|charge| (charge.period, charge.id));
-    credits.sort_by_key(|credit| credit.id);
+    let mut charges = open_charges(entries, records)?;
+    let mut credits = open_credits(entries, records)?;
 
     let mut new_records = Vec::new();
     let mut charges = charges.iter_mut().peekable();
     let mut credits = credits.iter_mut().peekable();
     while let (Some(charge), Some(credit)) = (charges.peek_mut(), credits.peek_mut()) {
-        let amount = smaller(charge.remaining, credit.remaining);
-        new_records.push(Allocation::applied(credit.id, charge.id, amount));
-        charge.remaining = charge.remaining.checked_sub(amount)?;
+        let amount = smaller(charge.outstanding, credit.remaining);
+        new_records.push(Allocation::applied(credit.id, charge.charge_id, amount));
+        charge.outstanding = charge.outstanding.checked_sub(amount)?;
         credit.remaining = credit.remaining.checked_sub(amount)?;
-        if charge.remaining.is_zero() {
+        if charge.outstanding.is_zero() {
             charges.next();
         }
         if credit.remaining.is_zero() {
@@ -391,6 +425,8 @@ mod tests {
             (EntryKind::OpeningBalance, -100, Some(Side::Credit)),
             (EntryKind::OpeningBalance, 0, None),
             (EntryKind::Reversal, -100, None),
+            (EntryKind::WriteOff, -100, Some(Side::Credit)),
+            (EntryKind::DepositTransfer, -100, Some(Side::Credit)),
         ];
         for (kind, minor, expected) in cases {
             assert_eq!(

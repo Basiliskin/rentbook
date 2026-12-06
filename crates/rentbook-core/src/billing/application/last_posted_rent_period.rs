@@ -17,7 +17,7 @@ impl LastPostedRentPeriodQuery for LedgerLastPostedRentPeriod<'_> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::HashMap;
+    use std::collections::BTreeMap;
 
     use time::macros::date;
 
@@ -26,7 +26,7 @@ mod tests {
     use crate::shared::{Currency, Money};
 
     #[derive(Default)]
-    struct Ledgers(HashMap<LeaseId, LeaseLedger>);
+    struct Ledgers(BTreeMap<LeaseId, LeaseLedger>);
 
     impl LeaseLedgerRepository for Ledgers {
         fn get(&self, lease_id: LeaseId) -> Option<LeaseLedger> {
@@ -35,6 +35,10 @@ mod tests {
 
         fn save(&mut self, ledger: LeaseLedger) {
             self.0.insert(ledger.lease_id(), ledger);
+        }
+
+        fn all(&self) -> Vec<LeaseLedger> {
+            self.0.values().cloned().collect()
         }
     }
 

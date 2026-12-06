@@ -1,0 +1,260 @@
+{
+  "roadmapFile": "docs/roadmaps/rentbook/horizons/horizon-04-arrears-and-writeoff-roadmap.json",
+  "roadmapTask": "Rentbook Slice 1 round 4: Arrears view and DepositTransfer/WriteOff",
+  "createdAt": "2026-12-06T14:29:37Z",
+  "updatedAt": "2026-12-06T14:59:57Z",
+  "roadmapRevision": 0,
+  "phases": [
+    {
+      "phaseId": "lease-standing-query",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-06T14:29:37Z",
+      "baseRef": "6f7018e212a40eeae6c11d870f59a98f3faa6e0b",
+      "baseDirty": true,
+      "notes": "Already dirty at start (horizon-4 planning files): docs/roadmaps/rentbook/archive/next-horizon-brief-for-horizon-03.md,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/state.md,docs/roadmaps/rentbook/horizons/horizon-04-arrears-and-writeoff-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-04-arrears-and-writeoff-roadmap.md | Changed: crates/rentbook-core/src/leasing/application/lease_terms_query.rs, crates/rentbook-core/src/leasing/application/mod.rs. Adds LeaseStanding {lease_id, due_day, ended} and LeaseTermsQuery::lease_standing (reads LeaseRepository::get; ended = status()==Ended), re-exported; 8 new unit tests (Active, holdover, Draft/Signed, MovedOut/Terminated, Cancelled, Renewed, due_day 17, unknown→None).",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-06T14:30:50Z",
+      "gateRun": "g8-cargo-gate: pass",
+      "gradeResult": {
+        "phaseId": "lease-standing-query",
+        "dimensionScores": [
+          {
+            "dimensionId": "ended-flag-covers-every-end-reason",
+            "score": 10,
+            "pass": true,
+            "evidence": "ended from status()==Ended, no is_postable/actual_end; tests for Draft, Signed, Active, holdover, MovedOut, Terminated, Cancelled, Renewed; above 9 because each test asserts the end_reason / actual_end it set up first, so fixtures cannot drift."
+          },
+          {
+            "dimensionId": "due-day-and-unknown-lease",
+            "score": 9,
+            "pass": true,
+            "evidence": "Signature has no date; reads via get(); unknown id 42 -> None; due_day 17 full-struct assert on a Draft lease."
+          },
+          {
+            "dimensionId": "standing-port-exposes-no-leasing-internals",
+            "score": 9,
+            "pass": true,
+            "evidence": "LeaseStanding fields LeaseId/u8/bool, same derives as LeaseToPost, re-exported in mod.rs; LeaseStatus/EndReason not in any pub signature; trait doc covers None and Cancelled."
+          }
+        ],
+        "overallPass": true
+      }
+    },
+    {
+      "phaseId": "ledger-capped-credit-entries",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-06T14:39:44Z",
+      "baseRef": "6f7018e212a40eeae6c11d870f59a98f3faa6e0b",
+      "baseDirty": true,
+      "notes": "Already dirty at start: leasing/application/lease_terms_query.rs, leasing/application/mod.rs (phase lease-standing-query), docs/roadmaps/rentbook/* memory + horizon-04 files. Changed: billing/domain/{ledger_entry,errors,allocation,lease_ledger,mod}.rs, new billing/domain/credit_entry_tests.rs, tests/lease_ledger_properties.rs, GLOSSARY.md. Adds EntryKind::WriteOff/DepositTransfer (credit-side, exhaustive side_of/sort_period), public OpenCharge + LeaseLedger::open_charges/total_outstanding (settle now reuses open_charges), post_write_off/post_deposit_transfer via one private post_capped_credit cap check; proptests generate both kinds plus new inv_b9_credit_entries_never_exceed_outstanding property.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-06T14:43:52Z",
+      "gateRun": "build: pass, test: pass, clippy: pass, fmt: pass",
+      "gradeResult": {
+        "phaseId": "ledger-capped-credit-entries",
+        "dimensionScores": [
+          {
+            "dimensionId": "exhaustive-credit-side-classification",
+            "score": 9,
+            "pass": true,
+            "evidence": "Exhaustive side_of/sort_period, classification test extended, proptest side_of copy exhaustive, signed amount and balance asserted."
+          },
+          {
+            "dimensionId": "inv-b9-rejection-order-and-cap",
+            "score": 10,
+            "pass": true,
+            "evidence": "All inv_b9_* tests incl. whitespace reason, snapshots on rejection, full 5-step order chain, exact ExceedsOutstanding values, oldest-first allocation; 10 for boundary test (total_outstanding==0) and full-order coverage beyond the two pairs asked."
+          },
+          {
+            "dimensionId": "deposit-transfer-open-charges-only",
+            "score": 9,
+            "pass": true,
+            "evidence": "Allocates only to open Feb charge; above-cap and no-open-charge (empty and Credit ledgers) rejected; single post_capped_credit helper; doc comment omits the word 'future'."
+          },
+          {
+            "dimensionId": "reversal-and-open-charges-read",
+            "score": 9,
+            "pass": true,
+            "evidence": "Reversal tests reopen charges; exact open_charges Vec with paid/reversed/partial/adjustments; reverse() untouched; single public OpenCharge reused by settle."
+          },
+          {
+            "dimensionId": "domain-layer-purity",
+            "score": 9,
+            "pass": true,
+            "evidence": "Purity grep empty; signatures exact; tests in credit_entry_tests.rs; five error variants with messages."
+          },
+          {
+            "dimensionId": "proptests-cover-new-entries",
+            "score": 9,
+            "pass": true,
+            "evidence": "Both ops in op() and allocation_op(), amounts to 150_000, rejection leaves ledger equal, unallocated==0 at posting only, new inv_b9 property; 4 proptests pass."
+          }
+        ],
+        "overallPass": true
+      }
+    },
+    {
+      "phaseId": "write-off-use-case",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-06T14:44:39Z",
+      "baseRef": "6f7018e212a40eeae6c11d870f59a98f3faa6e0b",
+      "baseDirty": true,
+      "notes": "Already dirty at start: GLOSSARY.md,crates/rentbook-core/src/billing/domain/allocation.rs,crates/rentbook-core/src/billing/domain/errors.rs,crates/rentbook-core/src/billing/domain/lease_ledger.rs,crates/rentbook-core/src/billing/domain/ledger_entry.rs,crates/rentbook-core/src/billing/domain/mod.rs,crates/rentbook-core/src/leasing/application/lease_terms_query.rs,crates/rentbook-core/src/leasing/application/mod.rs,crates/rentbook-core/tests/lease_ledger_properties.rs,docs/roadmaps/rentbook/archive/next-horizon-brief-for-horizon-03.md,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/state.md,crates/rentbook-core/src/billing/domain/credit_entry_tests.rs,docs/roadmaps/rentbook/horizons/horizon-04-arrears-and-writeoff-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-04-arrears-and-writeoff-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-04-arrears-and-writeoff-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-04-arrears-and-writeoff-roadmap.status.last_good.json | Changed: crates/rentbook-core/src/billing/application/write_off.rs (new), crates/rentbook-core/src/billing/application/mod.rs. Adds billing::application::write_off: checks LeaseTermsQuery::lease_standing (unknown -> LeaseNotFound), loads ledger (none -> NoOpenCharge), posts WriteOff dated clock.today(), saves only on success; 5 unit tests with Terms/Ledgers doubles.",
+      "completedAt": "2026-12-06T14:46:01Z",
+      "gateRun": [
+        {
+          "name": "build",
+          "command": "cargo build",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "test",
+          "command": "cargo test --workspace",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "clippy",
+          "command": "cargo clippy --workspace --all-targets -- -D warnings",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "fmt",
+          "command": "cargo fmt --check",
+          "exit": 0,
+          "pass": true
+        }
+      ],
+      "gradeResult": {
+        "phaseId": "write-off-use-case",
+        "dimensionScores": [
+          {
+            "dimensionId": "inv-b9-use-case-acceptance",
+            "score": 9,
+            "pass": true,
+            "evidence": "Both inv_b9_write_off_use_case tests pass; FixedClock 2026-12-06 differs from charge dates; Ended test re-reads via ledgers.get(), asserts saves==1, total_outstanding 0, credit unchanged, kind WriteOff, date TODAY, note Some(REASON). All criteria met."
+          },
+          {
+            "dimensionId": "rejection-leaves-store-unchanged",
+            "score": 9,
+            "pass": true,
+            "evidence": "Unknown lease -> LeaseNotFound(42), store unchanged; no ledger -> NoOpenCharge, get() None, saves 0; Active and over-outstanding tests assert entries 2, allocations 0, saves 0; save only after post_write_off ?. All criteria met."
+          },
+          {
+            "dimensionId": "port-only-lease-access",
+            "score": 9,
+            "pass": true,
+            "evidence": "grep for LeaseRepository|leasing::domain|LeaseStatus|now_utc empty; signature matches contract; passes standing.ended; mod.rs has mod + pub use; doubles implement every trait method without InMemoryUnitOfWork. All criteria met."
+          }
+        ],
+        "overallPass": true
+      }
+    },
+    {
+      "phaseId": "ledger-repository-listing",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-06T14:46:42Z",
+      "baseRef": "6f7018e212a40eeae6c11d870f59a98f3faa6e0b",
+      "baseDirty": true,
+      "notes": "Already dirty at start (earlier horizon-4 phases, uncommitted): GLOSSARY.md, billing/application/mod.rs, billing/domain/{allocation,errors,lease_ledger,ledger_entry,mod}.rs, leasing/application/{lease_terms_query,mod}.rs, tests/lease_ledger_properties.rs, billing/application/write_off.rs (untracked), billing/domain/credit_entry_tests.rs, docs/roadmaps/rentbook/*. Changed this phase: billing/application/ports.rs, application/unit_of_work.rs, billing/application/last_posted_rent_period.rs, billing/application/write_off.rs (test double only; file was already untracked, so git diff does not isolate it). Change: LeaseLedgerRepository::all() lists every ledger in LeaseId order incl. staged saves; Stage impl returns Stage::values, Transaction delegates; both test doubles moved to BTreeMap; existing tx.all() disambiguated as LeaseRepository::all(tx); two new UoW tests (staged saves + replacement in LeaseId order; failed command leaves nothing). One amendment: filesAffected += write_off.rs (4th implementer).",
+      "amendments": [
+        {
+          "at": "2026-12-06T14:50:00Z",
+          "by": "execute",
+          "reason": "Contract named three LeaseLedgerRepository implementers; the repo has four — write-off-use-case added a HashMap-backed Ledgers test double in billing/application/write_off.rs after this phase was planned, so the crate does not compile until it gains all() too.",
+          "grounding": "cargo test: E0046 missing `all` at crates/rentbook-core/src/billing/application/write_off.rs:65; grep 'impl LeaseLedgerRepository' lists 4 impls.",
+          "before": {
+            "filesAffected": [
+              "crates/rentbook-core/src/billing/application/ports.rs",
+              "crates/rentbook-core/src/application/unit_of_work.rs",
+              "crates/rentbook-core/src/billing/application/last_posted_rent_period.rs"
+            ],
+            "changes": [
+              "Add `fn all(&self) -> Vec<LeaseLedger>;` to LeaseLedgerRepository in ports.rs, documented as ordered by LeaseId.",
+              "Implement it for Transaction and for Stage<'_, LeaseLedger> in unit_of_work.rs, reusing Stage::values so staged saves are included and the result is in LeaseId order.",
+              "Implement it on the Ledgers test double in last_posted_rent_period.rs.",
+              "Add a unit test in unit_of_work.rs, mirroring leases_on_unit_includes_staged_leases_and_excludes_staged_removals: inside a command, all() returns committed ledgers plus ledgers saved earlier in the same command, with a staged ledger replacing its committed version."
+            ]
+          },
+          "after": {
+            "filesAffected": [
+              "crates/rentbook-core/src/billing/application/ports.rs",
+              "crates/rentbook-core/src/application/unit_of_work.rs",
+              "crates/rentbook-core/src/billing/application/last_posted_rent_period.rs",
+              "crates/rentbook-core/src/billing/application/write_off.rs"
+            ],
+            "changes": [
+              "Add `fn all(&self) -> Vec<LeaseLedger>;` to LeaseLedgerRepository in ports.rs, documented as ordered by LeaseId.",
+              "Implement it for Transaction and for Stage<'_, LeaseLedger> in unit_of_work.rs, reusing Stage::values so staged saves are included and the result is in LeaseId order.",
+              "Implement it on the Ledgers test double in last_posted_rent_period.rs.",
+              "Add a unit test in unit_of_work.rs, mirroring leases_on_unit_includes_staged_leases_and_excludes_staged_removals: inside a command, all() returns committed ledgers plus ledgers saved earlier in the same command, with a staged ledger replacing its committed version.",
+              "Implement all() on the Ledgers test double in write_off.rs, switching its HashMap to a BTreeMap so it returns LeaseId order."
+            ]
+          }
+        }
+      ],
+      "failures": [
+        {
+          "at": "2026-12-06T14:49:00Z",
+          "attempt": 1,
+          "by": "execute",
+          "kind": "gate",
+          "detail": "error[E0046]: not all trait items implemented, missing: `all` — billing/application/write_off.rs:65 (Ledgers test double)",
+          "gate": "cargo test --workspace",
+          "resolvedBy": "amendment",
+          "resolution": "Added all() to the write_off.rs Ledgers double (HashMap -> BTreeMap) under a filesAffected amendment."
+        }
+      ],
+      "unplannedFiles": [],
+      "completedAt": "2026-12-06T14:48:14Z",
+      "gateRun": "build: pass; test: pass; clippy: pass; fmt: pass",
+      "gradeResult": {
+        "phaseId": "ledger-repository-listing",
+        "dimensionScores": [
+          {
+            "dimensionId": "staged-ledgers-in-leaseid-order",
+            "score": 9,
+            "pass": true,
+            "evidence": "Stage::all returns values(); Transaction delegates; new tests cover staged save + replacement in LeaseId order and a failed command leaving nothing."
+          },
+          {
+            "dimensionId": "every-implementer-compiles-unambiguously",
+            "score": 9,
+            "pass": true,
+            "evidence": "Four implementers (amended) all have all(); both doubles on BTreeMap; tx.all() disambiguated; clippy -D warnings exits 0."
+          },
+          {
+            "dimensionId": "port-owned-by-billing-application",
+            "score": 9,
+            "pass": true,
+            "evidence": "ports.rs declares documented all(); no leasing imports, filter or Clock; diff limited to planned files plus amended write_off.rs test double."
+          }
+        ],
+        "overallPass": true
+      }
+    },
+    {
+      "phaseId": "arrears-query",
+      "status": "awaiting-verification",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-06T14:56:22Z",
+      "baseRef": "6f7018e212a40eeae6c11d870f59a98f3faa6e0b",
+      "baseDirty": true,
+      "notes": "Already dirty at start: GLOSSARY.md,crates/rentbook-core/src/application/unit_of_work.rs,crates/rentbook-core/src/billing/application/last_posted_rent_period.rs,crates/rentbook-core/src/billing/application/mod.rs,crates/rentbook-core/src/billing/application/ports.rs,crates/rentbook-core/src/billing/application/write_off.rs,crates/rentbook-core/src/billing/domain/allocation.rs,crates/rentbook-core/src/billing/domain/credit_entry_tests.rs,crates/rentbook-core/src/billing/domain/errors.rs,crates/rentbook-core/src/billing/domain/lease_ledger.rs,crates/rentbook-core/src/billing/domain/ledger_entry.rs,crates/rentbook-core/src/billing/domain/mod.rs,crates/rentbook-core/src/leasing/application/lease_terms_query.rs,crates/rentbook-core/src/leasing/application/mod.rs,crates/rentbook-core/tests/lease_ledger_properties.rs,docs/roadmaps/rentbook/archive/next-horizon-brief-for-horizon-03.md,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/horizons/horizon-04-arrears-and-writeoff-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-04-arrears-and-writeoff-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-04-arrears-and-writeoff-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-04-arrears-and-writeoff-roadmap.status.last_good.json,docs/roadmaps/rentbook/state.md | Changed this phase: crates/rentbook-core/src/billing/application/arrears.rs (new), crates/rentbook-core/tests/arrears.rs (new), crates/rentbook-core/src/billing/application/mod.rs and GLOSSARY.md (both already dirty from earlier phases; this phase added the arrears re-export/module and the Arrears + Aging days entries), docs/roadmaps/rentbook/discoveries.md (one memory line). Change: billing::application::arrears(terms, ledgers, clock) lists leases with open charges where today > period.due_date(LeaseStanding.due_day), aging = (today - due).whole_days(), Credit separate; unknown lease -> AppError::LeaseNotFound for the whole view. 5 unit tests in arrears.rs (unknown lease, due-today vs due-yesterday boundary, OpeningBalance/Adjustment aging, Credit-only lease absent, LeaseId order) + 4 acceptance tests in tests/arrears.rs (hand-computed 3-lease fixture, OB-0 two-year-old lease, inv_b9_full_write_off_removes_lease_from_arrears, DepositTransfer). NOTE FOR GRADER: rubric overdue-boundary-and-aging asks for a lease with Credit AND an overdue charge; the ledger invariant (tests/lease_ledger_properties.rs:333 asserts !(any_open_charge && credit > 0); settle applies Credit to every open Charge) makes that state unreachable through the public LeaseLedger API, so no such test exists; the Credit-only case is tested and every expected row asserts credit literally.",
+      "unplannedFiles": [
+        "docs/roadmaps/rentbook/discoveries.md"
+      ]
+    }
+  ]
+}

@@ -2,7 +2,7 @@ use time::Date;
 
 use crate::shared::{Currency, LeaseId, LedgerEntryId, Money, MoneyError, RentPeriod};
 
-use super::allocation::{self, Allocation};
+use super::allocation::{self, Allocation, OpenCharge};
 use super::errors::BillingError;
 use super::ledger_entry::{EntryKind, LedgerEntry, NewEntry};
 
@@ -68,6 +68,17 @@ impl LeaseLedger {
     /// Money paid but not yet applied to any Charge, across the whole ledger.
     pub fn credit(&self) -> Result<Money, BillingError> {
         allocation::credit(&self.entries, &self.allocations, Money::zero(self.currency))
+    }
+
+    /// Every Charge with something still owed on it, oldest first: by RentPeriod, then
+    /// LedgerEntryId.
+    pub fn open_charges(&self) -> Result<Vec<OpenCharge>, BillingError> {
+        allocation::open_charges(&self.entries, &self.allocations)
+    }
+
+    /// What the lease still owes across all its open Charges.
+    pub fn total_outstanding(&self) -> Result<Money, BillingError> {
+        sum_outstanding(&self.open_charges()?, self.currency)
     }
 
     /// The date of the OpeningBalance entry: rent is billed only for periods starting on or
@@ -174,6 +185,35 @@ impl LeaseLedger {
         )
     }
 
+    /// Forgives debt the landlord will never collect (INV-B9). Allowed only once the lease has
+    /// Ended, with a reason, and never for more than the lease still owes, so it pays open
+    /// Charges oldest-first and never leaves Credit.
+    pub fn post_write_off(
+        &mut self,
+        lease_ended: bool,
+        amount: Money,
+        reason: &str,
+        date: Date,
+    ) -> Result<LedgerEntryId, BillingError> {
+        if !lease_ended {
+            return Err(BillingError::LeaseNotEnded);
+        }
+        if reason.trim().is_empty() {
+            return Err(BillingError::MissingWriteOffReason);
+        }
+        self.post_capped_credit(EntryKind::WriteOff, amount, date, Some(reason.to_owned()))
+    }
+
+    /// Moves deposit money onto unpaid Charges, oldest-first, never for more than the lease
+    /// still owes. Only a Deduction from the lease's deposit may create one.
+    pub fn post_deposit_transfer(
+        &mut self,
+        amount: Money,
+        date: Date,
+    ) -> Result<LedgerEntryId, BillingError> {
+        self.post_capped_credit(EntryKind::DepositTransfer, amount, date, None)
+    }
+
     /// Cancels an entry by appending its mirror. The entry stops paying and being paid: every
     /// live Allocation from or to it is released, and spare Credit is re-applied at once.
     pub fn reverse(
@@ -202,6 +242,36 @@ impl LeaseLedger {
                 ..NewEntry::new(EntryKind::Reversal, signed_amount, date)
             },
             releases,
+        )
+    }
+
+    fn post_capped_credit(
+        &mut self,
+        kind: EntryKind,
+        amount: Money,
+        date: Date,
+        note: Option<String>,
+    ) -> Result<LedgerEntryId, BillingError> {
+        if !amount.is_positive() {
+            return Err(BillingError::NonPositiveCredit(amount));
+        }
+        let open_charges = self.open_charges()?;
+        if open_charges.is_empty() {
+            return Err(BillingError::NoOpenCharge);
+        }
+        let outstanding = sum_outstanding(&open_charges, self.currency)?;
+        if outstanding.checked_sub(amount)?.is_negative() {
+            return Err(BillingError::ExceedsOutstanding {
+                amount,
+                outstanding,
+            });
+        }
+        self.append_and_settle(
+            NewEntry {
+                note,
+                ..NewEntry::new(kind, amount.checked_neg()?, date)
+            },
+            Vec::new(),
         )
     }
 
@@ -276,6 +346,15 @@ impl LeaseLedger {
             .iter()
             .any(|entry| entry.reverses_entry_id() == Some(target_id))
     }
+}
+
+fn sum_outstanding(charges: &[OpenCharge], currency: Currency) -> Result<Money, BillingError> {
+    charges
+        .iter()
+        .try_fold(Money::zero(currency), |sum, charge| {
+            sum.checked_add(charge.outstanding())
+        })
+        .map_err(BillingError::from)
 }
 
 #[cfg(test)]

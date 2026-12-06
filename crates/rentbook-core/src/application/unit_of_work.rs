@@ -114,6 +114,10 @@ impl LeaseLedgerRepository for Transaction<'_> {
     fn save(&mut self, ledger: LeaseLedger) {
         self.ledgers.save(ledger)
     }
+
+    fn all(&self) -> Vec<LeaseLedger> {
+        LeaseLedgerRepository::all(&self.ledgers)
+    }
 }
 
 /// `None` in `changes` is a staged removal.
@@ -194,6 +198,10 @@ impl LeaseLedgerRepository for Stage<'_, LeaseLedger> {
 
     fn save(&mut self, ledger: LeaseLedger) {
         self.put(ledger.lease_id(), ledger);
+    }
+
+    fn all(&self) -> Vec<LeaseLedger> {
+        self.values()
     }
 }
 
@@ -456,8 +464,60 @@ mod tests {
                     .collect();
                 assert_eq!(on_unit, vec![id(1), id(4)]);
 
-                let all: Vec<LeaseId> = tx.all().iter().map(Lease::id).collect();
+                let all: Vec<LeaseId> = LeaseRepository::all(tx).iter().map(Lease::id).collect();
                 assert_eq!(all, vec![id(1), id(3), id(4)]);
+                Ok(((), no_events()))
+            },
+            &[],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn all_ledgers_include_staged_saves_in_lease_id_order() {
+        let committed_three = LeaseLedger::new(id(3), ils());
+        let mut uow = seeded(
+            vec![],
+            vec![LeaseLedger::new(id(1), ils()), committed_three.clone()],
+        );
+
+        uow.run(
+            |tx| {
+                LeaseLedgerRepository::save(tx, ledger_with_rent(2));
+                LeaseLedgerRepository::save(tx, ledger_with_rent(3));
+
+                let all = LeaseLedgerRepository::all(tx);
+                let ids: Vec<LeaseId> = all.iter().map(LeaseLedger::lease_id).collect();
+                assert_eq!(ids, vec![id(1), id(2), id(3)]);
+                assert_eq!(all[2], ledger_with_rent(3));
+                assert_ne!(all[2].entries().len(), committed_three.entries().len());
+                Ok(((), no_events()))
+            },
+            &[],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn all_ledgers_exclude_saves_from_a_failed_command() {
+        let mut uow = seeded(vec![], vec![LeaseLedger::new(id(1), ils())]);
+
+        let result: Result<(), AppError> = uow.run(
+            |tx| {
+                LeaseLedgerRepository::save(tx, ledger_with_rent(2));
+                Err(AppError::LeaseNotFound(id(99)))
+            },
+            &[] as &[&EventHandler<'_, Touched>],
+        );
+        assert!(result.is_err());
+
+        uow.run(
+            |tx| {
+                let ids: Vec<LeaseId> = LeaseLedgerRepository::all(tx)
+                    .iter()
+                    .map(LeaseLedger::lease_id)
+                    .collect();
+                assert_eq!(ids, vec![id(1)]);
                 Ok(((), no_events()))
             },
             &[],

@@ -15,11 +15,23 @@ pub struct LeaseToPost {
     pub rents: Vec<(RentPeriod, Money)>,
 }
 
+/// Whether a lease is over and the day of the month its rent falls due.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeaseStanding {
+    pub lease_id: LeaseId,
+    pub due_day: u8,
+    pub ended: bool,
+}
+
 /// Read-only view of lease terms for other modules; no Lease crosses it.
 pub trait LeaseTermsQuery {
     /// Active leases (holdover included) and leases that actually ended; Draft, Signed and
     /// Cancelled leases are never listed.
     fn leases_to_post(&self, today: Date) -> Vec<LeaseToPost>;
+
+    /// None for an unknown lease. A lease counts as ended for every end reason, Cancelled
+    /// and Renewed included.
+    fn lease_standing(&self, lease_id: LeaseId) -> Option<LeaseStanding>;
 }
 
 pub struct RepositoryLeaseTerms<'a>(pub &'a dyn LeaseRepository);
@@ -32,6 +44,14 @@ impl LeaseTermsQuery for RepositoryLeaseTerms<'_> {
             .filter(|lease| is_postable(lease))
             .map(|lease| to_post(lease, today))
             .collect()
+    }
+
+    fn lease_standing(&self, lease_id: LeaseId) -> Option<LeaseStanding> {
+        self.0.get(lease_id).map(|lease| LeaseStanding {
+            lease_id,
+            due_day: lease.due_day(),
+            ended: lease.status() == LeaseStatus::Ended,
+        })
     }
 }
 
@@ -61,7 +81,7 @@ fn to_post(lease: &Lease, today: Date) -> LeaseToPost {
 mod tests {
     use super::*;
     use crate::leasing::application::LeaseRepositoryError;
-    use crate::leasing::domain::NewLease;
+    use crate::leasing::domain::{EndReason, NewLease};
     use crate::shared::{DateRange, TenantId, UnitId};
     use time::macros::date;
 
@@ -108,8 +128,8 @@ mod tests {
         RentPeriod::new(year, month).unwrap()
     }
 
-    fn draft(raw: u64, start: Date, end: Date) -> Lease {
-        Lease::draft(NewLease {
+    fn new_lease(raw: u64, start: Date, end: Date) -> NewLease {
+        NewLease {
             id: LeaseId::from_raw(raw),
             unit_id: UnitId::from_raw(raw),
             tenant_ids: vec![TenantId::from_raw(100)],
@@ -117,8 +137,11 @@ mod tests {
             rent: shekels(450_000),
             due_day: 5,
             deposit: shekels(900_000),
-        })
-        .unwrap()
+        }
+    }
+
+    fn draft(raw: u64, start: Date, end: Date) -> Lease {
+        Lease::draft(new_lease(raw, start, end)).unwrap()
     }
 
     fn signed(raw: u64, start: Date, end: Date) -> Lease {
@@ -296,5 +319,114 @@ mod tests {
         let ids: Vec<LeaseId> = listed(leases).iter().map(|lease| lease.lease_id).collect();
 
         assert_eq!(ids, vec![LeaseId::from_raw(4), LeaseId::from_raw(5)]);
+    }
+
+    fn standing(leases: Vec<Lease>, raw: u64) -> Option<LeaseStanding> {
+        RepositoryLeaseTerms(&Leases(leases)).lease_standing(LeaseId::from_raw(raw))
+    }
+
+    fn is_ended(lease: Lease) -> bool {
+        let raw = lease.id().raw();
+        standing(vec![lease], raw).unwrap().ended
+    }
+
+    #[test]
+    fn active_lease_is_not_ended() {
+        assert!(!is_ended(active(
+            1,
+            date!(2026 - 03 - 15),
+            date!(2027 - 03 - 14)
+        )));
+    }
+
+    #[test]
+    fn holdover_lease_past_its_term_is_not_ended() {
+        assert!(!is_ended(active(
+            1,
+            date!(2026 - 03 - 15),
+            date!(2026 - 09 - 30)
+        )));
+    }
+
+    #[test]
+    fn draft_and_signed_leases_are_not_ended() {
+        assert!(!is_ended(draft(
+            1,
+            date!(2026 - 03 - 15),
+            date!(2027 - 03 - 14)
+        )));
+        assert!(!is_ended(signed(
+            2,
+            date!(2027 - 01 - 01),
+            date!(2027 - 12 - 31)
+        )));
+    }
+
+    #[test]
+    fn moved_out_and_terminated_leases_are_ended() {
+        let moved_out = ended(
+            1,
+            date!(2026 - 03 - 15),
+            date!(2026 - 09 - 30),
+            date!(2026 - 10 - 02),
+        );
+        let terminated = ended(
+            2,
+            date!(2026 - 03 - 15),
+            date!(2027 - 03 - 14),
+            date!(2026 - 06 - 17),
+        );
+        assert_eq!(moved_out.end_reason(), Some(EndReason::MovedOut));
+        assert_eq!(terminated.end_reason(), Some(EndReason::Terminated));
+
+        assert!(is_ended(moved_out));
+        assert!(is_ended(terminated));
+    }
+
+    #[test]
+    fn cancelled_lease_is_ended_though_it_never_started() {
+        let lease = cancelled(1, date!(2027 - 01 - 01), date!(2027 - 12 - 31));
+        assert_eq!(lease.actual_end(), None);
+
+        assert!(is_ended(lease));
+    }
+
+    #[test]
+    fn renewed_lease_is_ended() {
+        let mut prior = active(1, date!(2026 - 03 - 15), date!(2026 - 11 - 30));
+        let renewal = Lease::draft_renewal(
+            prior.id(),
+            new_lease(2, date!(2026 - 12 - 01), date!(2027 - 11 - 30)),
+        )
+        .unwrap();
+        prior.end_for_renewal(&renewal).unwrap();
+        assert_eq!(prior.end_reason(), Some(EndReason::Renewed));
+
+        assert!(is_ended(prior));
+    }
+
+    #[test]
+    fn standing_carries_the_leases_own_due_day() {
+        let lease = Lease::draft(NewLease {
+            due_day: 17,
+            ..new_lease(9, date!(2026 - 03 - 15), date!(2027 - 03 - 14))
+        })
+        .unwrap();
+
+        assert_eq!(
+            standing(vec![lease], 9),
+            Some(LeaseStanding {
+                lease_id: LeaseId::from_raw(9),
+                due_day: 17,
+                ended: false,
+            })
+        );
+    }
+
+    #[test]
+    fn unknown_lease_has_no_standing() {
+        let leases = vec![active(1, date!(2026 - 03 - 15), date!(2027 - 03 - 14))];
+
+        assert_eq!(standing(leases, 42), None);
     }
 }

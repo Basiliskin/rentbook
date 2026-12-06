@@ -20,3 +20,14 @@
 - 2026-12-06 | horizon 3 | Oldest-first means RentPeriod then LedgerEntryId; when several credit-side entries hold Credit, the oldest by LedgerEntryId pays first — because it is deterministic and auditable
 - 2026-12-06 | horizon 3 | Credit auto-apply runs inside LeaseLedger (post_rent_charge Posted branch, positive add_adjustment), not in RentPoster; outstanding and Credit are derived on read, never cached
 - 2026-12-06 | horizon 3 | Manual allocation override, PaymentRecorded/RentPosted events and an AllocationId stay out of this round — override held back by the user; no consumer for events or ids yet
+- 2026-12-06 | horizon 4 | WriteOff (INV-B9) and DepositTransfer are pulled into Slice 1 as LeaseLedger credit-side entries, overriding horizon 3's Slice 3 deferral — by the user's choice
+- 2026-12-06 | horizon 4 | DepositTransfer is a ledger entry only: no DepositAccount, Deduction, INV-B6/B7 or INV-B8 pairing yet; only the future Deduction may create it — by the user's choice
+- 2026-12-06 | horizon 4 | WriteOff and DepositTransfer are refused if larger than the lease's total Outstanding or with no open charge, so they never create Credit when posted
+- 2026-12-06 | horizon 4 | Arrears lists every lease at once, only charges with today > dueDate(period) and Outstanding > 0; aging = today - dueDate; Credit shown separately — user-confirmed
+- 2026-12-06 | horizon 4 | 'Ended' for INV-B9 means LeaseStatus::Ended with any endReason, including Renewed and Cancelled — user-confirmed
+- 2026-12-06 | horizon 4 | Arrears fails the whole view with LeaseNotFound when a ledger's lease is unknown to Leasing (data-integrity fault, fail loudly) — user-confirmed
+- 2026-12-06 | horizon 5 | Crypto and SQLCipher live in a new crate crates/rentbook-vault that depends on rentbook-core; the future Tauri crate depends on it (not spec §5's src-tauri/crypto) — user-confirmed
+- 2026-12-06 | horizon 5 | Horizon 5 builds the encrypted vault only (keys, keyfile, setup, unlock, recovery, password change, lock); SQLite lease/ledger repositories and unit of work come next — user-confirmed
+- 2026-12-06 | horizon 5 | Recovery key is shown as 24 standard BIP39 English words (direct entropy encoding, no PBKDF2 seed); setup confirmation retypes all 24 words — user-confirmed
+- 2026-12-06 | horizon 5 | Locking = lock action that wipes keys and closes the DB + inactivity check on a vault-crate ActivityClock (Instant precision); rentbook-core's date-only Clock is not widened — user-confirmed
+- 2026-12-06 | horizon 5 | Security invariants use a new INV-S series (S1–S10, listed in horizon-05 roadmap); tests named inv_s<n>_… — because g10 requires id-named tests

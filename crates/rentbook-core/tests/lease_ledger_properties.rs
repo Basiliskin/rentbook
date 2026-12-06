@@ -9,11 +9,38 @@ use time::Date;
 
 #[derive(Debug, Clone)]
 enum Op {
-    Charge { month: u8, amount: i64, day: u16 },
-    Pay { amount: i64, day: u16 },
-    Adjust { amount: i64, noted: bool, day: u16 },
-    PayInForeignCurrency { amount: i64, day: u16 },
-    Reverse { pick: usize, day: u16 },
+    Charge {
+        month: u8,
+        amount: i64,
+        day: u16,
+    },
+    Pay {
+        amount: i64,
+        day: u16,
+    },
+    Adjust {
+        amount: i64,
+        noted: bool,
+        day: u16,
+    },
+    PayInForeignCurrency {
+        amount: i64,
+        day: u16,
+    },
+    Reverse {
+        pick: usize,
+        day: u16,
+    },
+    WriteOff {
+        amount: i64,
+        ended: bool,
+        reason_blank: bool,
+        day: u16,
+    },
+    DepositTransfer {
+        amount: i64,
+        day: u16,
+    },
 }
 
 fn ils() -> Currency {
@@ -38,6 +65,8 @@ fn op() -> impl Strategy<Value = Op> {
             .prop_map(|(amount, noted, day)| Op::Adjust { amount, noted, day }),
         1 => (1i64..10_000, day.clone())
             .prop_map(|(amount, day)| Op::PayInForeignCurrency { amount, day }),
+        1 => write_off(day.clone()),
+        1 => deposit_transfer(day.clone()),
         2 => (0usize..24, day).prop_map(|(pick, day)| Op::Reverse { pick, day }),
     ]
 }
@@ -52,8 +81,30 @@ fn allocation_op() -> impl Strategy<Value = Op> {
             .prop_map(|(amount, noted, day)| Op::Adjust { amount, noted, day }),
         1 => (1i64..10_000, day.clone())
             .prop_map(|(amount, day)| Op::PayInForeignCurrency { amount, day }),
+        1 => write_off(day.clone()),
+        1 => deposit_transfer(day.clone()),
         2 => (0usize..60, day).prop_map(|(pick, day)| Op::Reverse { pick, day }),
     ]
+}
+
+/// Amounts reach well above a typical outstanding total, so rejected attempts occur too.
+fn write_off(day: std::ops::RangeInclusive<u16>) -> impl Strategy<Value = Op> {
+    (
+        -100i64..150_000,
+        prop::bool::weighted(0.8),
+        prop::bool::weighted(0.1),
+        day,
+    )
+        .prop_map(|(amount, ended, reason_blank, day)| Op::WriteOff {
+            amount,
+            ended,
+            reason_blank,
+            day,
+        })
+}
+
+fn deposit_transfer(day: std::ops::RangeInclusive<u16>) -> impl Strategy<Value = Op> {
+    (-100i64..150_000, day).prop_map(|(amount, day)| Op::DepositTransfer { amount, day })
 }
 
 fn opening_balance() -> impl Strategy<Value = Option<(i64, u16)>> {
@@ -97,6 +148,22 @@ fn apply(ledger: &mut LeaseLedger, op: &Op) -> Result<bool, ()> {
                 .map(|_| true)
                 .map_err(|_| ())
         }
+        Op::WriteOff {
+            amount,
+            ended,
+            reason_blank,
+            day: d,
+        } => {
+            let reason = if *reason_blank { " " } else { "tenant left" };
+            ledger
+                .post_write_off(*ended, shekels(*amount), reason, day(*d))
+                .map(|_| true)
+                .map_err(|_| ())
+        }
+        Op::DepositTransfer { amount, day: d } => ledger
+            .post_deposit_transfer(shekels(*amount), day(*d))
+            .map(|_| true)
+            .map_err(|_| ()),
         Op::Reverse { pick, day: d } => {
             let target = ledger
                 .entries()
@@ -161,10 +228,10 @@ fn side_of(entry: &LedgerEntry) -> Option<Side> {
     let minor = entry.signed_amount().minor();
     match entry.kind() {
         EntryKind::RentCharge => Some(Side::Charge),
-        EntryKind::Payment => Some(Side::Credit),
+        EntryKind::Payment | EntryKind::WriteOff | EntryKind::DepositTransfer => Some(Side::Credit),
         EntryKind::Adjustment | EntryKind::OpeningBalance if minor > 0 => Some(Side::Charge),
         EntryKind::Adjustment | EntryKind::OpeningBalance if minor < 0 => Some(Side::Credit),
-        _ => None,
+        EntryKind::Adjustment | EntryKind::OpeningBalance | EntryKind::Reversal => None,
     }
 }
 
@@ -269,6 +336,41 @@ fn assert_allocations_consistent(ledger: &LeaseLedger) -> Result<(), TestCaseErr
     Ok(())
 }
 
+fn capped_credit_amount(op: &Op) -> Option<i64> {
+    match op {
+        Op::WriteOff { amount, .. } | Op::DepositTransfer { amount, .. } => Some(*amount),
+        _ => None,
+    }
+}
+
+/// A WriteOff or DepositTransfer never exceeds what is owed when it is posted: an
+/// above-Outstanding one is refused and changes nothing, an accepted one is fully allocated.
+/// A later reversal of a Charge it paid may still turn part of it into Credit.
+fn assert_capped_credit_rule_holds(
+    before: &LeaseLedger,
+    after: &LeaseLedger,
+    op: &Op,
+    outcome: Result<bool, ()>,
+) -> Result<(), TestCaseError> {
+    let Some(amount) = capped_credit_amount(op) else {
+        return Ok(());
+    };
+    let outstanding = before.total_outstanding().unwrap().minor();
+    if amount > outstanding {
+        prop_assert_eq!(outcome, Err(()));
+    }
+    if outcome == Ok(true) {
+        let posted = after.entries().last().unwrap();
+        prop_assert_eq!(after.entries().len(), before.entries().len() + 1);
+        prop_assert!(amount <= outstanding);
+        prop_assert_eq!(after.unallocated(posted.id()).unwrap().minor(), 0);
+        prop_assert_eq!(after.credit(), before.credit());
+    } else {
+        prop_assert_eq!(after, before);
+    }
+    Ok(())
+}
+
 #[test]
 fn reversing_a_payment_whose_credit_was_auto_applied_hands_charges_to_the_next_credit() {
     let mut ledger = LeaseLedger::new(LeaseId::from_raw(1), ils());
@@ -363,8 +465,36 @@ proptest! {
         assert_allocations_consistent(&ledger)?;
 
         for op in &ops {
-            let _ = apply_reversing_any_entry(&mut ledger, op);
+            let before = ledger.clone();
+            let outcome = apply_reversing_any_entry(&mut ledger, op);
             assert_allocations_consistent(&ledger)
+                .map_err(|e| TestCaseError::fail(format!("after {op:?}: {e}")))?;
+            assert_capped_credit_rule_holds(&before, &ledger, op, outcome)
+                .map_err(|e| TestCaseError::fail(format!("after {op:?}: {e}")))?;
+        }
+    }
+
+    #[test]
+    fn inv_b9_credit_entries_never_exceed_outstanding(
+        opening in opening_balance(),
+        ops in proptest::collection::vec(allocation_op(), 0..60),
+    ) {
+        let mut ledger = LeaseLedger::new(LeaseId::from_raw(1), ils());
+        if let Some((amount, d)) = opening {
+            ledger.post_opening_balance(day(d), shekels(amount), None).unwrap();
+        }
+
+        for op in &ops {
+            let before = ledger.clone();
+            let outcome = apply_reversing_any_entry(&mut ledger, op);
+            let total_outstanding: i64 = ledger
+                .open_charges()
+                .unwrap()
+                .iter()
+                .map(|charge| charge.outstanding().minor())
+                .sum();
+            prop_assert_eq!(ledger.total_outstanding().unwrap().minor(), total_outstanding);
+            assert_capped_credit_rule_holds(&before, &ledger, op, outcome)
                 .map_err(|e| TestCaseError::fail(format!("after {op:?}: {e}")))?;
         }
     }
