@@ -1,0 +1,90 @@
+{
+  "roadmapFile": "docs/roadmaps/rentbook/horizons/horizon-05-encrypted-storage-roadmap.json",
+  "roadmapTask": "Rentbook Slice 1: encrypted local storage with setup, unlock and recovery",
+  "createdAt": "2026-12-06T16:17:43Z",
+  "updatedAt": "2026-12-06T16:23:24Z",
+  "roadmapRevision": 0,
+  "phases": [
+    {
+      "phaseId": "vault-crate-key-hierarchy",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-06T16:17:43Z",
+      "baseRef": "41a817d828995dba6bb1a62b45cc50a8d393c259",
+      "baseDirty": true,
+      "notes": "Already dirty at start: horizon-05 roadmap .json/.md (untracked plan files). Changed: Cargo.toml, Cargo.lock, crates/rentbook-vault/{Cargo.toml,src/lib.rs,src/error.rs,src/keys.rs,src/recovery_words.rs,src/bip39_english.txt,tests/key_properties.rs}, decisions.md (INV-S1–S10 list, 2 lines), GLOSSARY.md (Security and storage group). New rentbook-vault crate: MK generate, HKDF db/blobs/backup subkeys (KAT pinned), Argon2id KEK_pw, XChaCha20-Poly1305 wrap/unwrap via sealed KeyEncryptionKey trait (wrong KEK -> WrongPassword/WrongRecoveryKey), 24-word BIP39 recovery encoding over the embedded official English list (sha256 2f5eed…dbda; no bip39 crate, so no pbkdf2). Contract-wording deviation, not an amendment: to_words returns Zeroizing<[String; 24]> (derefs to [String; 24]) so the words are wiped on drop. Unplanned file bip39_english.txt is the embedded word list the contract allows. Horizon 4 committed first as 41a817d at user request. Graded 10/9/10/10/9, all pass. Compensation known: drop crates/rentbook-vault from members, delete the crate, revert Cargo.lock and the decisions.md/GLOSSARY.md entries.",
+      "unplannedFiles": [
+        "crates/rentbook-vault/src/bip39_english.txt"
+      ],
+      "completedAt": "2026-12-06T16:23:24Z",
+      "gateRun": "build: pass; test: pass; clippy: pass; fmt: pass",
+      "gradeResult": {
+        "phaseId": "vault-crate-key-hierarchy",
+        "dimensionScores": [
+          {
+            "dimensionId": "kdf-labels-and-params-exact",
+            "score": 10,
+            "pass": true,
+            "evidence": "Exact db/blobs/backup HKDF labels; known-answer hex pinned for all three subkeys; Argon2id 64MiB/3/1 default asserted; insecure_for_tests separate."
+          },
+          {
+            "dimensionId": "key-material-never-leaks",
+            "score": 9,
+            "pass": true,
+            "evidence": "All six key types ZeroizeOnDrop + redacted Debug, tested; forbid(unsafe_code). Not 10: transient stack copies (entropy, kek, random_bytes) not wiped; argon2 zeroize feature off."
+          },
+          {
+            "dimensionId": "recovery-words-bip39-correct",
+            "score": 10,
+            "pass": true,
+            "evidence": "5 official 256-bit vectors both directions; every error variant tested with position; word-list integrity test; no pbkdf2 in tree."
+          },
+          {
+            "dimensionId": "wrap-unwrap-authenticated",
+            "score": 10,
+            "pass": true,
+            "evidence": "Random nonce per wrap; typed error per KEK kind; tamper, truncation, padding, empty, nonce uniqueness and round-trip proptest covered."
+          },
+          {
+            "dimensionId": "core-stays-crypto-free",
+            "score": 9,
+            "pass": true,
+            "evidence": "rentbook-core untouched, tree shows only thiserror+time; vendored SQLCipher feature; Cargo.lock updated but not yet committed; no clean-checkout build run."
+          }
+        ],
+        "overallPass": true
+      }
+    },
+    {
+      "phaseId": "vault-keyfile-format",
+      "status": "not-started",
+      "attempts": 0,
+      "compensationInvoked": false
+    },
+    {
+      "phaseId": "vault-sqlcipher-migrations",
+      "status": "not-started",
+      "attempts": 0,
+      "compensationInvoked": false
+    },
+    {
+      "phaseId": "vault-setup-and-unlock",
+      "status": "not-started",
+      "attempts": 0,
+      "compensationInvoked": false
+    },
+    {
+      "phaseId": "vault-password-change",
+      "status": "not-started",
+      "attempts": 0,
+      "compensationInvoked": false
+    },
+    {
+      "phaseId": "vault-lock-and-inactivity",
+      "status": "not-started",
+      "attempts": 0,
+      "compensationInvoked": false
+    }
+  ]
+}

@@ -1,0 +1,20 @@
+[package]
+name = "rentbook-vault"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+rentbook-core = { path = "../rentbook-core" }
+thiserror = "=2.0.21"
+argon2 = { version = "=0.5.3", default-features = false, features = ["alloc"] }
+hkdf = "=0.12.4"
+sha2 = "=0.10.9"
+chacha20poly1305 = "=0.10.1"
+zeroize = { version = "=1.9.2", features = ["derive"] }
+rand_core = { version = "=0.6.4", features = ["getrandom"] }
+rusqlite = { version = "=0.43.0", features = ["bundled-sqlcipher-vendored-openssl"] }
+
+[dev-dependencies]
+proptest = "=1.12.0"
+tempfile = "=3.27.0"

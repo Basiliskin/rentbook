@@ -131,3 +131,21 @@ _Avoid_: Cost, bill, work order
 **Notice Deadline**:
 The last day, set by a lease's notice period, on which landlord or tenant can say they will not renew.
 _Avoid_: Expiry, end date (when meaning the notice deadline)
+
+### Security and storage
+
+**Master key**:
+The random key, made once at setup and never changed, that every other key is derived from and that all stored data is ultimately encrypted under.
+_Avoid_: Database password, encryption password
+
+**Key-encryption key**:
+A key used only to lock the master key: one comes from the user's password, the other is the recovery key.
+_Avoid_: KEK (in user-facing text), password hash
+
+**Recovery key**:
+A second random key, shown to the user once as 24 words, that unlocks the data if the password is forgotten.
+_Avoid_: Seed phrase, mnemonic, backup code
+
+**Wrap / re-wrap**:
+To store the master key encrypted under a key-encryption key; a password change re-wraps the master key and re-encrypts nothing else.
+_Avoid_: Re-encrypt (when only the master key is re-locked)

@@ -31,3 +31,5 @@
 - 2026-12-06 | horizon 5 | Recovery key is shown as 24 standard BIP39 English words (direct entropy encoding, no PBKDF2 seed); setup confirmation retypes all 24 words — user-confirmed
 - 2026-12-06 | horizon 5 | Locking = lock action that wipes keys and closes the DB + inactivity check on a vault-crate ActivityClock (Instant precision); rentbook-core's date-only Clock is not widened — user-confirmed
 - 2026-12-06 | horizon 5 | Security invariants use a new INV-S series (S1–S10, listed in horizon-05 roadmap); tests named inv_s<n>_… — because g10 requires id-named tests
+- 2026-12-06 | horizon 5 | INV-S1–S5: S1 subkeys distinct and stable; S2 recovery words are standard BIP39; S3 keyfile has no plaintext secret, atomic write; S4 DB unreadable without key; S5 migrations idempotent, newer schema rejected
+- 2026-12-06 | horizon 5 | INV-S6–S10: S6 no unlock before setup confirmation; S7 a wrong secret changes nothing; S8 installation currency immutable; S9 password change keeps DB and recovery wrap; S10 lock wipes keys and blocks access
