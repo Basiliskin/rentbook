@@ -1,0 +1,46 @@
+{
+ "roadmapFile": "docs/roadmaps/rentbook/horizons/horizon-01-lease-and-ledger-core-roadmap.json",
+ "roadmapRevision": 0,
+ "createdAt": "2026-12-06T11:11:41+00:00",
+ "updatedAt": "2026-12-06T11:12:30+00:00",
+ "phases": [
+  {
+   "phaseId": "core-workspace-scaffold",
+   "status": "awaiting-verification",
+   "attempts": 1,
+   "compensationInvoked": false,
+   "startedAt": "2026-12-06T11:11:41+00:00",
+   "notes": "Repo was not a git repo at start; git init is part of this phase, so no baseRef. Pre-existing untracked files: GLOSSARY.md, docs/. Changed: .gitignore, Cargo.toml, Cargo.lock, crates/rentbook-core/{Cargo.toml,src/lib.rs,src/shared.rs,src/leasing.rs,src/billing.rs}, spec \u00a75 layout + v0.4 changelog. Workspace with one lib crate (deps thiserror 2, time 0.3 default features; proptest dev-only), three doc-only module files; spec layout moves domain modules into rentbook-core, layering rules untouched. First local commit includes all pre-existing project files. Unplanned files are the lockfile (rubric requires it tracked) and the placeholder module files the changes list names.",
+   "unplannedFiles": [
+    "Cargo.lock",
+    "crates/rentbook-core/src/shared.rs",
+    "crates/rentbook-core/src/leasing.rs",
+    "crates/rentbook-core/src/billing.rs"
+   ]
+  },
+  {
+   "phaseId": "shared-kernel-value-objects",
+   "status": "not-started",
+   "attempts": 0,
+   "compensationInvoked": false
+  },
+  {
+   "phaseId": "leasing-rent-schedule",
+   "status": "not-started",
+   "attempts": 0,
+   "compensationInvoked": false
+  },
+  {
+   "phaseId": "leasing-lease-lifecycle",
+   "status": "not-started",
+   "attempts": 0,
+   "compensationInvoked": false
+  },
+  {
+   "phaseId": "billing-lease-ledger",
+   "status": "not-started",
+   "attempts": 0,
+   "compensationInvoked": false
+  }
+ ]
+}

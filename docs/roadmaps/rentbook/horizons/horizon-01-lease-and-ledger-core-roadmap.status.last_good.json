@@ -1,0 +1,40 @@
+{
+ "roadmapFile": "docs/roadmaps/rentbook/horizons/horizon-01-lease-and-ledger-core-roadmap.json",
+ "roadmapRevision": 0,
+ "createdAt": "2026-12-06T11:11:41+00:00",
+ "updatedAt": "2026-12-06T11:11:41+00:00",
+ "phases": [
+  {
+   "phaseId": "core-workspace-scaffold",
+   "status": "in-progress",
+   "attempts": 1,
+   "compensationInvoked": false,
+   "startedAt": "2026-12-06T11:11:41+00:00",
+   "notes": "Repo was not a git repo at start; git init is part of this phase, so no baseRef. Pre-existing untracked files: GLOSSARY.md, docs/."
+  },
+  {
+   "phaseId": "shared-kernel-value-objects",
+   "status": "not-started",
+   "attempts": 0,
+   "compensationInvoked": false
+  },
+  {
+   "phaseId": "leasing-rent-schedule",
+   "status": "not-started",
+   "attempts": 0,
+   "compensationInvoked": false
+  },
+  {
+   "phaseId": "leasing-lease-lifecycle",
+   "status": "not-started",
+   "attempts": 0,
+   "compensationInvoked": false
+  },
+  {
+   "phaseId": "billing-lease-ledger",
+   "status": "not-started",
+   "attempts": 0,
+   "compensationInvoked": false
+  }
+ ]
+}

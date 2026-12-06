@@ -1,0 +1,101 @@
+# Rentbook
+
+A private landlord's own record of their rental units, leases, rent owed and received, deposits, expenses and documents.
+
+## Language
+
+### Leases and rent
+
+**Lease**:
+The agreement under which one or more tenants rent a unit for a set term at a set monthly rent.
+_Avoid_: Contract, tenancy, rental
+
+**Holdover**:
+A lease whose end date has passed while the tenant stays on and the landlord has neither renewed nor ended it. It keeps owing rent.
+_Avoid_: Expired lease, month-to-month (unless agreed in writing)
+
+**Cancelled Lease**:
+A signed lease the tenant backed out of before it started; it never owed any rent.
+_Avoid_: Voided lease, terminated (when it never started)
+
+**Rent**:
+The fixed monthly amount a lease owes; it changes only when the landlord records a new amount from a future month onward.
+_Avoid_: Fee, charge (when meaning the agreed amount)
+
+**Rent Period**:
+One calendar month of a lease for which one rent charge is owed.
+_Avoid_: Billing cycle, installment
+
+### Money in
+
+**Payment**:
+A bank transfer received for a lease. It is money that has already arrived, never a promise to pay.
+_Avoid_: Receipt, deposit (when meaning a payment), transaction
+
+**Payer**:
+Free-text note on a payment saying who sent the money, which may be a tenant or someone else (e.g. a parent).
+_Avoid_: Tenant (when meaning whoever paid)
+
+**Outstanding**:
+What a lease still owes, tracked per lease as a whole, never split per tenant.
+_Avoid_: Tenant balance, debt
+
+### Deposits
+
+**Deposit**:
+Money a tenant transferred to the landlord as security, held for them and owed back at the end of the lease minus deductions. It is never income.
+_Avoid_: Security, guarantee (when meaning money held)
+
+**Guarantee**:
+A bank guarantee or promissory note a tenant gives as security instead of money. It has an amount and an expiry date, and is not money held.
+_Avoid_: Deposit (when meaning a guarantee), collateral
+
+### Places
+
+**Property**:
+An address the landlord owns, containing one or more units.
+_Avoid_: Building, asset
+
+**Unit**:
+A space within a property that is rented out under its own lease, such as an apartment or a single room.
+_Avoid_: Apartment (as the general term), flat, room (as the general term)
+
+### Closing out debt
+
+**Write-off**:
+A debt on an ended lease that the landlord has decided never to collect, recorded as a loss with a reason.
+_Avoid_: Correction, adjustment, bad debt (as a record name)
+
+**Adjustment**:
+A correction of a mistake in what a lease owes or paid.
+_Avoid_: Write-off (when meaning a correction), late fee
+
+**Guarantee Claim**:
+Cashing a guarantee to cover what a lease owes; the money received counts as a payment and the guarantee cannot be claimed again.
+_Avoid_: Deposit deduction (when meaning a guarantee)
+
+**Opening Balance**:
+What a lease already owed, or had in credit, on the day the landlord started tracking it in Rentbook. It stands in for all earlier history.
+_Avoid_: Carried balance, starting debt, migration balance
+
+**Deduction**:
+Part of a deposit the landlord keeps at move-out, either for unpaid rent or for damage or cleaning, which must be backed by evidence.
+_Avoid_: Penalty, charge (when meaning a deduction)
+
+### Reporting
+
+**Annual Report**:
+One calendar year's money for one property: rent and other income actually received, expenses paid, and debts written off, counted by the date the money moved. Deposits held are not income.
+_Avoid_: Tax report, P&L, statement
+
+**General Expense**:
+A cost of running the rentals that belongs to no single property, such as the accountant's fee.
+_Avoid_: Overhead, shared expense
+
+**Expense**:
+Money the landlord paid to own or run the rentals, including repairs and mortgage interest (never loan principal).
+_Avoid_: Cost, bill, work order
+
+**Notice Deadline**:
+The last day, set by a lease's notice period, on which landlord or tenant can say they will not renew.
+_Avoid_: Expiry, end date (when meaning the notice deadline)
