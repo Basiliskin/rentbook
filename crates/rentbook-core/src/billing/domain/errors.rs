@@ -1,0 +1,29 @@
+use thiserror::Error;
+
+use time::Date;
+
+use crate::shared::{LedgerEntryId, Money, MoneyError};
+
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum BillingError {
+    #[error(transparent)]
+    Money(#[from] MoneyError),
+    #[error("a rent charge must be greater than zero, got {0:?}")]
+    NonPositiveRentCharge(Money),
+    #[error("a payment must be greater than zero, got {0:?}")]
+    NonPositivePayment(Money),
+    #[error("an adjustment must not be zero")]
+    ZeroAdjustment,
+    #[error("an adjustment needs a note saying why it was made")]
+    MissingAdjustmentNote,
+    #[error("an opening balance can only be posted on a ledger with no entries")]
+    OpeningBalanceNotFirst,
+    #[error("entry dated {date} is before the opening balance dated {opening}")]
+    DatedBeforeOpeningBalance { date: Date, opening: Date },
+    #[error("no entry {0:?} in this ledger")]
+    UnknownEntry(LedgerEntryId),
+    #[error("entry {0:?} is a reversal and cannot itself be reversed")]
+    CannotReverseReversal(LedgerEntryId),
+    #[error("entry {0:?} has already been reversed")]
+    AlreadyReversed(LedgerEntryId),
+}

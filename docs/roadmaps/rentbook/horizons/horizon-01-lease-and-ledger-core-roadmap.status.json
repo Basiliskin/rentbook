@@ -2,7 +2,7 @@
   "roadmapFile": "docs/roadmaps/rentbook/horizons/horizon-01-lease-and-ledger-core-roadmap.json",
   "roadmapRevision": 0,
   "createdAt": "2026-12-06T11:11:41+00:00",
-  "updatedAt": "2026-12-06T11:22:45+00:00",
+  "updatedAt": "2026-12-06T11:36:33Z",
   "phases": [
     {
       "phaseId": "core-workspace-scaffold",
@@ -106,21 +106,202 @@
     },
     {
       "phaseId": "leasing-rent-schedule",
-      "status": "not-started",
-      "attempts": 0,
-      "compensationInvoked": false
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-06T11:24:31Z",
+      "baseRef": "9581b0612a2b001feac3521443a60990dee03bee",
+      "baseDirty": false,
+      "notes": "Files: leasing/mod.rs (renamed from leasing.rs, adds `pub mod domain`), leasing/domain/{mod.rs,errors.rs,rent_schedule.rs}. Adds RentSchedule (new/entries/currency/rent_for/change_rent -> RentChanged) and LeasingError with dedicated variants; INV-L4/INV-L6 unit tests plus a proptest for rent_for.",
+      "unplannedFiles": [
+        "crates/rentbook-core/src/leasing.rs"
+      ],
+      "completedAt": "2026-12-06T11:27:02Z",
+      "gateRun": [
+        {
+          "name": "fmt",
+          "command": "cargo fmt --all -- --check",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "clippy",
+          "command": "cargo clippy --workspace --all-targets -- -D warnings",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "test",
+          "command": "cargo test --workspace",
+          "exit": 0,
+          "pass": true
+        }
+      ],
+      "gradeResult": {
+        "phaseId": "leasing-rent-schedule",
+        "dimensionScores": [
+          {
+            "dimensionId": "rent-change-effective-not-retroactive",
+            "score": 10,
+            "pass": true,
+            "evidence": "All passCriteria met; both sides of every boundary tested, inclusive first_unposted boundary tested, dedicated RetroactiveRentChange variant. 10 over 9: proptest checks rent_for against an independent take_while model over random change sequences."
+          },
+          {
+            "dimensionId": "schedule-append-only-ordered",
+            "score": 10,
+            "pass": true,
+            "evidence": "Equal, earlier and before-start cases each tested; entries private, entries() returns &[RentScheduleEntry]. 10 over 9: RentScheduleEntry fields are private with getter-only access, so entries cannot be edited even by value."
+          },
+          {
+            "dimensionId": "rent-amount-positive-single-currency",
+            "score": 9,
+            "pass": true,
+            "evidence": "0 and -1 rejected on new and change_rent; foreign currency rejected on change_rent; is_positive used; no .minor in leasing/. Not 10: foreign currency only testable on change_rent."
+          },
+          {
+            "dimensionId": "leasing-schedule-layer-isolation",
+            "score": 9,
+            "pass": true,
+            "evidence": "No billing/IO/Clock references; first_unposted_period is a parameter; RentChanged plain struct; no unwrap/expect/panic in non-test code; thiserror enum. Not 10: entries[0] / entries[len-1] indexing relies on the non-empty invariant rather than the type."
+          }
+        ],
+        "overallPass": true
+      }
     },
     {
       "phaseId": "leasing-lease-lifecycle",
-      "status": "not-started",
-      "attempts": 0,
-      "compensationInvoked": false
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-06T11:28:18Z",
+      "baseRef": "9581b0612a2b001feac3521443a60990dee03bee",
+      "baseDirty": true,
+      "notes": "Already dirty at start (uncommitted leasing-rent-schedule work): crates/rentbook-core/src/leasing.rs -> leasing/mod.rs, leasing/domain/{errors.rs,mod.rs,rent_schedule.rs}, the two ledger files. Changed: leasing/domain/{lease.rs (new), lease_status.rs (new), events.rs (new), errors.rs, mod.rs}. Adds the Lease aggregate (NewLease input; draft/draft_renewal, sign, cancel, activate, end with derived reason, is_holdover, raw billable_periods, change_rent), LeaseStatus/EndReason, LeaseSigned/LeaseActivated/LeaseEnded events, and lifecycle/INV-L1/L3/L4/L5 tests plus one billable-period proptest. rent_schedule.rs and leasing/mod.rs were dirty at start and not edited here.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-06T11:31:14Z",
+      "gateRun": "cargo build --workspace; cargo test --workspace; cargo clippy --workspace --all-targets -- -D warnings; cargo fmt --all -- --check",
+      "gradeResult": {
+        "phaseId": "leasing-lease-lifecycle",
+        "dimensionScores": [
+          {
+            "dimensionId": "holdover-keeps-billing",
+            "score": 10,
+            "pass": true,
+            "evidence": "term.end day boundary and a 3-month holdover pinned exactly; is_holdover false for non-Active statuses; no expiry path; proptest checks contiguity through up_to."
+          },
+          {
+            "dimensionId": "early-termination-stops-billing",
+            "score": 10,
+            "pass": true,
+            "evidence": "end(actual_end, is_renewal) has no EndReason; mid-month actual_end, == term.end and == term.start boundaries all tested; Ended lease capped at earlier up_to tested."
+          },
+          {
+            "dimensionId": "transition-table-closed",
+            "score": 9,
+            "pass": true,
+            "evidence": "11 inv_l5_ tests incl. cancel on term.start; whole-lease unchanged check after rejection; activate no-ops; can_discard all four statuses. Not 10: Ended-status illegal pairs share one test."
+          },
+          {
+            "dimensionId": "lease-construction-invariants",
+            "score": 9,
+            "pass": true,
+            "evidence": "INV-L1/L3/L4 boundaries tested on both constructors; renewal carries renewed_from_id; first schedule entry = RentPeriod::of(term.start). Not 10: smallest positive rent (1 minor unit) not tested as accepted."
+          },
+          {
+            "dimensionId": "lease-domain-boundary",
+            "score": 10,
+            "pass": true,
+            "evidence": "No crate::billing import; Clock only under cfg(test); today passed in; UnitId/Vec<TenantId>; billable_periods doc states trackingStart cutoff is applied by Billing; plain event values; RentChanged re-exported from events.rs."
+          }
+        ],
+        "overallPass": true
+      }
     },
     {
       "phaseId": "billing-lease-ledger",
-      "status": "not-started",
-      "attempts": 0,
-      "compensationInvoked": false
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-06T11:32:40Z",
+      "baseRef": "9581b0612a2b001feac3521443a60990dee03bee",
+      "baseDirty": true,
+      "notes": "Already dirty at start (leasing phases, uncommitted): leasing.rs -> leasing/mod.rs, leasing/domain/, ledger files. Changed this phase: crates/rentbook-core/src/billing.rs -> billing/mod.rs (moved, adds pub mod domain), billing/domain/{mod,errors,lease_ledger,ledger_entry}.rs, tests/lease_ledger_properties.rs. Adds the append-only LeaseLedger (opening balance, rent charge, payment, adjustment, reversal) with one shared append helper doing currency, opening-date and overflow checks; balance is the checked running sum.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-06T11:36:33Z",
+      "gateRun": [
+        {
+          "name": "build",
+          "command": "cargo build --workspace",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "test",
+          "command": "cargo test --workspace",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "clippy",
+          "command": "cargo clippy --workspace --all-targets -- -D warnings",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "fmt",
+          "command": "cargo fmt --all -- --check",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "proptest-5000",
+          "command": "PROPTEST_CASES=5000 cargo test --workspace --test lease_ledger_properties",
+          "exit": 0,
+          "pass": true
+        }
+      ],
+      "gradeResult": {
+        "phaseId": "billing-lease-ledger",
+        "dimensionScores": [
+          {
+            "dimensionId": "reversal-audit-trail",
+            "score": 10,
+            "pass": true,
+            "evidence": "All inv_b1_ tests pass; snapshot/len/reverses_entry_id/negation asserted; payment and negative-adjustment reversals sign-tested; double-reversal with an entry in between; no id gaps after rejected calls; validation before push in one append(); mutator greps empty."
+          },
+          {
+            "dimensionId": "rent-posting-idempotent",
+            "score": 10,
+            "pass": true,
+            "evidence": "Same- and different-amount reposts return Ok(AlreadyPosted) with one charge and unchanged balance; repost after reversal blocked; distinct periods posted; 0/-5000 rejected; doc comment names Adjustment; proptest checks no period charged twice after every step."
+          },
+          {
+            "dimensionId": "balance-exact-single-currency",
+            "score": 9,
+            "pass": true,
+            "evidence": "inv_b3_ tests pass; payment stored -500; shared ensure_ledger_currency wraps MoneyError; checked_add with overflow test; currency tested on 4 of 5 append paths (not reverse, whose amount comes from an existing entry); no floats. 9 not 10: reverse() lacks a foreign-currency test."
+          },
+          {
+            "dimensionId": "opening-balance-first-and-unique",
+            "score": 10,
+            "pass": true,
+            "evidence": "inv_b10_ tests pass; empty-ledger check; zero and -1000 accepted; payment, charge, adjustment and reverse dated a day early rejected; same-date payment accepted."
+          },
+          {
+            "dimensionId": "ledger-proptest-property",
+            "score": 10,
+            "pass": true,
+            "evidence": "proptest passes at default and 5000 cases; generator repeats periods, emits invalid amounts, blank notes, foreign currency, early dates, arbitrary/unknown reversal targets; per-step checks of length, full-content prefix snapshot, balance == sum, and INV-B1/B2 rules."
+          },
+          {
+            "dimensionId": "billing-domain-boundary",
+            "score": 10,
+            "pass": true,
+            "evidence": "No crate::leasing, Clock/now_/io, lease-status/holdover/expire references; no unwrap/expect/panic in non-test billing code; new(LeaseId, Currency); no allocations field; BillingError has Money(#[from] MoneyError); synchronous, no events."
+          }
+        ],
+        "overallPass": true
+      }
     }
   ]
 }
