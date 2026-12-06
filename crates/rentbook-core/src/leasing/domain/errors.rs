@@ -2,7 +2,7 @@ use thiserror::Error;
 
 use time::Date;
 
-use crate::shared::{Currency, Money, RentPeriod, RentPeriodError};
+use crate::shared::{Currency, LeaseId, Money, RentPeriod, RentPeriodError};
 
 use super::lease_status::LeaseStatus;
 
@@ -34,6 +34,16 @@ pub enum LeasingError {
     InvalidTransition {
         status: LeaseStatus,
         operation: &'static str,
+    },
+    #[error("lease {lease_id:?} overlaps lease {conflicting_lease_id:?} on the same unit")]
+    LeaseOverlap {
+        lease_id: LeaseId,
+        conflicting_lease_id: LeaseId,
+    },
+    #[error("lease {renewal_id:?} is not a renewal of lease {lease_id:?}")]
+    NotARenewalOf {
+        lease_id: LeaseId,
+        renewal_id: LeaseId,
     },
     #[error(transparent)]
     Period(#[from] RentPeriodError),

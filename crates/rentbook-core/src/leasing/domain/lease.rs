@@ -152,10 +152,33 @@ impl Lease {
         }
     }
 
-    /// The reason is derived, never chosen: Renewed for a renewal, otherwise Terminated
-    /// when the lease ends before `term.end` and MovedOut when it ends on or after it.
-    pub fn end(&mut self, actual_end: Date, is_renewal: bool) -> Result<LeaseEnded, LeasingError> {
+    /// Ends the lease as Terminated before `term.end` or MovedOut on or after it. Renewed is
+    /// reserved for `end_for_renewal`.
+    pub fn end(&mut self, actual_end: Date) -> Result<LeaseEnded, LeasingError> {
         self.require(LeaseStatus::Active, "end")?;
+        let reason = if actual_end < self.term.end() {
+            EndReason::Terminated
+        } else {
+            EndReason::MovedOut
+        };
+        self.finish(actual_end, reason)
+    }
+
+    /// Ends this lease as Renewed on the day before `renewal` starts, so the two never share a day.
+    pub fn end_for_renewal(&mut self, renewal: &Lease) -> Result<LeaseEnded, LeasingError> {
+        self.require(LeaseStatus::Active, "end for renewal")?;
+        if renewal.renewed_from_id != Some(self.id) {
+            return Err(LeasingError::NotARenewalOf {
+                lease_id: self.id,
+                renewal_id: renewal.id,
+            });
+        }
+        let renewal_start = renewal.term.start();
+        let actual_end = renewal_start.previous_day().unwrap_or(renewal_start);
+        self.finish(actual_end, EndReason::Renewed)
+    }
+
+    fn finish(&mut self, actual_end: Date, reason: EndReason) -> Result<LeaseEnded, LeasingError> {
         let term_start = self.term.start();
         if actual_end < term_start {
             return Err(LeasingError::ActualEndBeforeTermStart {
@@ -163,13 +186,6 @@ impl Lease {
                 term_start,
             });
         }
-        let reason = if is_renewal {
-            EndReason::Renewed
-        } else if actual_end < self.term.end() {
-            EndReason::Terminated
-        } else {
-            EndReason::MovedOut
-        };
         self.status = LeaseStatus::Ended;
         self.end_reason = Some(reason);
         self.actual_end = Some(actual_end);
@@ -184,6 +200,18 @@ impl Lease {
     /// until the landlord ends or renews it.
     pub fn is_holdover(&self, today: Date) -> bool {
         self.status == LeaseStatus::Active && today > self.term.end()
+    }
+
+    /// The days this lease occupies its unit. An Active lease keeps the unit through
+    /// `today` while in holdover; Draft and Cancelled leases occupy nothing.
+    pub fn effective_range(&self, today: Date) -> Option<DateRange> {
+        let start = self.term.start();
+        match (self.status, self.actual_end) {
+            (LeaseStatus::Signed, _) => Some(self.term),
+            (LeaseStatus::Active, _) => DateRange::new(start, self.term.end().max(today)).ok(),
+            (LeaseStatus::Ended, Some(actual_end)) => DateRange::new(start, actual_end).ok(),
+            (LeaseStatus::Draft, _) | (LeaseStatus::Ended, None) => None,
+        }
     }
 
     /// The raw rent periods this lease covers, from the period of `term.start` through
@@ -302,7 +330,7 @@ mod tests {
 
     fn ended() -> Lease {
         let mut lease = active();
-        lease.end(TERM_END, false).unwrap();
+        lease.end(TERM_END).unwrap();
         lease
     }
 
@@ -366,7 +394,7 @@ mod tests {
         let mut lease = active();
         let before = lease.clone();
         assert_eq!(
-            lease.end(TERM_START - days(1), false),
+            lease.end(TERM_START - days(1)),
             Err(LeasingError::ActualEndBeforeTermStart {
                 actual_end: TERM_START - days(1),
                 term_start: TERM_START,
@@ -374,7 +402,7 @@ mod tests {
         );
         assert_eq!(lease, before);
 
-        let event = lease.end(TERM_START, false).unwrap();
+        let event = lease.end(TERM_START).unwrap();
         assert_eq!(event.actual_end, Some(TERM_START));
         assert_eq!(lease.actual_end(), Some(TERM_START));
         assert_eq!(lease.status(), LeaseStatus::Ended);
@@ -383,7 +411,7 @@ mod tests {
     #[test]
     fn inv_l1_terminated_iff_before_term_end() {
         let mut lease = active();
-        let event = lease.end(TERM_END - days(1), false).unwrap();
+        let event = lease.end(TERM_END - days(1)).unwrap();
         assert_eq!(event.reason, EndReason::Terminated);
         assert_eq!(lease.end_reason(), Some(EndReason::Terminated));
     }
@@ -392,20 +420,93 @@ mod tests {
     fn end_on_or_after_term_end_derives_moved_out() {
         for actual_end in [TERM_END, TERM_END + days(30)] {
             let mut lease = active();
-            let event = lease.end(actual_end, false).unwrap();
+            let event = lease.end(actual_end).unwrap();
             assert_eq!(event.reason, EndReason::MovedOut, "{actual_end}");
             assert_eq!(lease.end_reason(), Some(EndReason::MovedOut));
             assert_eq!(lease.actual_end(), Some(actual_end));
         }
     }
 
+    fn renewal_of(predecessor: LeaseId, start: Date) -> Lease {
+        let new = NewLease {
+            id: LeaseId::from_raw(2),
+            ..terms(start, start + days(365))
+        };
+        Lease::draft_renewal(predecessor, new).unwrap()
+    }
+
+    fn renewal_starting(start: Date) -> Lease {
+        renewal_of(LeaseId::from_raw(1), start)
+    }
+
     #[test]
-    fn end_as_renewal_sets_renewed() {
+    fn end_for_renewal_ends_the_day_before_the_renewal_starts() {
         for actual_end in [TERM_END - days(20), TERM_END, TERM_END + days(5)] {
             let mut lease = active();
-            let event = lease.end(actual_end, true).unwrap();
+            let event = lease
+                .end_for_renewal(&renewal_starting(actual_end + days(1)))
+                .unwrap();
             assert_eq!(event.reason, EndReason::Renewed, "{actual_end}");
+            assert_eq!(event.actual_end, Some(actual_end));
             assert_eq!(lease.end_reason(), Some(EndReason::Renewed));
+            assert_eq!(lease.actual_end(), Some(actual_end));
+            assert_eq!(lease.status(), LeaseStatus::Ended);
+        }
+    }
+
+    #[test]
+    fn end_for_renewal_starting_on_the_first_ends_on_the_last_day_of_the_previous_month() {
+        let mut lease = active();
+        lease
+            .end_for_renewal(&renewal_starting(date!(2027 - 03 - 01)))
+            .unwrap();
+        assert_eq!(lease.actual_end(), Some(date!(2027 - 02 - 28)));
+    }
+
+    #[test]
+    fn end_for_renewal_rejects_a_renewal_of_another_lease() {
+        for renewal in [
+            renewal_of(LeaseId::from_raw(9), TERM_END + days(1)),
+            Lease::draft(NewLease {
+                id: LeaseId::from_raw(2),
+                ..terms(TERM_END + days(1), TERM_END + days(366))
+            })
+            .unwrap(),
+        ] {
+            let mut lease = active();
+            let before = lease.clone();
+            assert_eq!(
+                lease.end_for_renewal(&renewal),
+                Err(LeasingError::NotARenewalOf {
+                    lease_id: LeaseId::from_raw(1),
+                    renewal_id: LeaseId::from_raw(2),
+                })
+            );
+            assert_eq!(lease, before);
+        }
+    }
+
+    #[test]
+    fn end_for_renewal_rejects_a_lease_that_is_not_active() {
+        let renewal = renewal_starting(TERM_END + days(1));
+        for mut lease in [draft(), signed(), ended(), cancelled()] {
+            assert_invalid_transition(&mut lease, |l| l.end_for_renewal(&renewal));
+        }
+    }
+
+    #[test]
+    fn end_for_renewal_rejects_a_renewal_starting_on_or_before_the_term_start() {
+        for start in [TERM_START, TERM_START - days(3)] {
+            let mut lease = active();
+            let before = lease.clone();
+            assert_eq!(
+                lease.end_for_renewal(&renewal_starting(start)),
+                Err(LeasingError::ActualEndBeforeTermStart {
+                    actual_end: start - days(1),
+                    term_start: TERM_START,
+                })
+            );
+            assert_eq!(lease, before);
         }
     }
 
@@ -593,12 +694,12 @@ mod tests {
 
     #[test]
     fn inv_l5_end_draft_rejected() {
-        assert_invalid_transition(&mut draft(), |l| l.end(TERM_END, false));
+        assert_invalid_transition(&mut draft(), |l| l.end(TERM_END));
     }
 
     #[test]
     fn inv_l5_end_signed_rejected() {
-        assert_invalid_transition(&mut signed(), |l| l.end(TERM_END, false));
+        assert_invalid_transition(&mut signed(), |l| l.end(TERM_END));
     }
 
     #[test]
@@ -607,7 +708,7 @@ mod tests {
             assert_invalid_transition(&mut lease, |l| l.sign());
             assert_invalid_transition(&mut lease, |l| l.cancel(TERM_START - days(1)));
             assert_invalid_transition(&mut lease, |l| l.activate(TERM_START));
-            assert_invalid_transition(&mut lease, |l| l.end(TERM_END, false));
+            assert_invalid_transition(&mut lease, |l| l.end(TERM_END));
             assert_invalid_transition(&mut lease, |l| {
                 l.change_rent(period("2027-06"), shekels(470_000), period("2027-06"))
             });
@@ -618,7 +719,9 @@ mod tests {
     fn inv_l5_rejected_transition_leaves_lease_unchanged() {
         let mut lease = ended();
         let (status, reason, actual_end) = (lease.status(), lease.end_reason(), lease.actual_end());
-        assert!(lease.end(TERM_END + days(10), true).is_err());
+        assert!(lease
+            .end_for_renewal(&renewal_starting(TERM_END + days(10)))
+            .is_err());
         assert!(lease.cancel(TERM_START - days(1)).is_err());
         assert_eq!(lease.status(), status);
         assert_eq!(lease.end_reason(), reason);
@@ -669,7 +772,7 @@ mod tests {
     fn early_termination_billable_periods_stop_at_actual_end_period() {
         let mut lease = active();
         let actual_end = date!(2026 - 09 - 17);
-        lease.end(actual_end, false).unwrap();
+        lease.end(actual_end).unwrap();
         assert_eq!(lease.end_reason(), Some(EndReason::Terminated));
 
         let billable = lease.billable_periods(date!(2028 - 01 - 01));
@@ -680,7 +783,7 @@ mod tests {
     #[test]
     fn ended_lease_billable_periods_never_pass_up_to() {
         let mut lease = active();
-        lease.end(date!(2026 - 09 - 17), false).unwrap();
+        lease.end(date!(2026 - 09 - 17)).unwrap();
         assert_eq!(
             lease.billable_periods(date!(2026 - 06 - 30)),
             periods("2026-03", "2026-06")
@@ -698,6 +801,58 @@ mod tests {
                 lease.status()
             );
         }
+    }
+
+    fn range(start: Date, end: Date) -> Option<DateRange> {
+        Some(DateRange::new(start, end).unwrap())
+    }
+
+    #[test]
+    fn effective_range_of_signed_is_its_term() {
+        assert_eq!(
+            signed().effective_range(TERM_END + days(30)),
+            range(TERM_START, TERM_END)
+        );
+    }
+
+    #[test]
+    fn effective_range_of_active_inside_its_term_ends_on_term_end() {
+        let today = TERM_START + days(10);
+        assert_eq!(active().effective_range(today), range(TERM_START, TERM_END));
+    }
+
+    #[test]
+    fn effective_range_of_active_in_holdover_runs_through_today() {
+        let today = TERM_END + days(30);
+        assert_eq!(active().effective_range(today), range(TERM_START, today));
+    }
+
+    #[test]
+    fn effective_range_of_ended_stops_at_actual_end() {
+        let actual_end = TERM_START + days(60);
+        let mut lease = active();
+        lease.end(actual_end).unwrap();
+        assert_eq!(
+            lease.effective_range(TERM_END),
+            range(TERM_START, actual_end)
+        );
+        assert_eq!(
+            ended().effective_range(TERM_END + days(30)),
+            range(TERM_START, TERM_END)
+        );
+    }
+
+    #[test]
+    fn effective_range_of_cancelled_is_none() {
+        let lease = cancelled();
+        assert_eq!(lease.end_reason(), Some(EndReason::Cancelled));
+        assert_eq!(lease.actual_end(), None);
+        assert_eq!(lease.effective_range(TERM_START), None);
+    }
+
+    #[test]
+    fn effective_range_of_draft_is_none() {
+        assert_eq!(draft().effective_range(TERM_START), None);
     }
 
     #[test]
@@ -731,7 +886,7 @@ mod tests {
             let up_to = TERM_START + days(up_to_offset);
             let last_day = if ends {
                 let actual_end = TERM_START + days(end_offset);
-                lease.end(actual_end, false).unwrap();
+                lease.end(actual_end).unwrap();
                 actual_end.min(up_to)
             } else {
                 up_to

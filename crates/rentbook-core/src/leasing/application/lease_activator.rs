@@ -1,0 +1,305 @@
+use crate::application::AppError;
+use crate::leasing::domain::{Lease, LeaseRenewed, LeaseStatus, LeasingEvent};
+use crate::shared::Clock;
+
+use super::ports::LeaseRepository;
+
+/// Activates every Signed lease whose term has started. Activating a renewal also ends its
+/// still-Active predecessor as Renewed; no lease is ever ended for any other reason, so
+/// holdover leases stay Active (ADR 0002). Running it again on the same day changes nothing.
+pub fn activate_due_leases(
+    leases: &mut dyn LeaseRepository,
+    clock: &dyn Clock,
+) -> Result<Vec<LeasingEvent>, AppError> {
+    let today = clock.today();
+    let mut signed: Vec<Lease> = leases
+        .all()
+        .into_iter()
+        .filter(|lease| lease.status() == LeaseStatus::Signed)
+        .collect();
+    signed.sort_by_key(|lease| lease.term().start());
+
+    let mut events = Vec::new();
+    for mut lease in signed {
+        let Some(activated) = lease.activate(today)? else {
+            continue;
+        };
+        match active_predecessor(leases, &lease) {
+            Some(mut predecessor) => {
+                let ended = predecessor.end_for_renewal(&lease)?;
+                events.push(LeasingEvent::LeaseRenewed(LeaseRenewed {
+                    predecessor_id: predecessor.id(),
+                    renewal_id: lease.id(),
+                }));
+                events.push(LeasingEvent::LeaseActivated(activated));
+                events.push(LeasingEvent::LeaseEnded(ended));
+                leases.save(predecessor);
+            }
+            None => events.push(LeasingEvent::LeaseActivated(activated)),
+        }
+        leases.save(lease);
+    }
+    Ok(events)
+}
+
+/// A predecessor ended early (or already gone) is left alone, so one stale renewal link never
+/// stops the other activations in the run.
+fn active_predecessor(leases: &dyn LeaseRepository, renewal: &Lease) -> Option<Lease> {
+    renewal
+        .renewed_from_id()
+        .and_then(|id| leases.get(id))
+        .filter(|predecessor| predecessor.status() == LeaseStatus::Active)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::application::{InMemoryUnitOfWork, Transaction};
+    use crate::leasing::application::end_lease;
+    use crate::leasing::domain::{EndReason, LeaseActivated, LeaseEnded, NewLease};
+    use crate::shared::{Currency, DateRange, FixedClock, LeaseId, Money, TenantId, UnitId};
+    use time::macros::date;
+    use time::Date;
+
+    const UNIT: u64 = 10;
+    const OTHER_UNIT: u64 = 20;
+    const RENEWAL_START: Date = date!(2027 - 03 - 15);
+
+    fn ils() -> Currency {
+        Currency::new("ILS").unwrap()
+    }
+
+    fn id(raw: u64) -> LeaseId {
+        LeaseId::from_raw(raw)
+    }
+
+    fn terms(raw: u64, unit: u64, start: Date, end: Date) -> NewLease {
+        let shekels = |minor| Money::new(minor, ils(), ils()).unwrap();
+        NewLease {
+            id: id(raw),
+            unit_id: UnitId::from_raw(unit),
+            tenant_ids: vec![TenantId::from_raw(100)],
+            term: DateRange::new(start, end).unwrap(),
+            rent: shekels(450_000),
+            due_day: 1,
+            deposit: shekels(900_000),
+        }
+    }
+
+    fn signed(mut lease: Lease) -> Lease {
+        lease.sign().unwrap();
+        lease
+    }
+
+    fn active(lease: Lease) -> Lease {
+        let mut lease = signed(lease);
+        lease.activate(lease.term().start()).unwrap();
+        lease
+    }
+
+    fn first_year() -> Lease {
+        active(Lease::draft(terms(1, UNIT, date!(2026 - 03 - 15), date!(2027 - 03 - 14))).unwrap())
+    }
+
+    fn renewal_of_first_year(start: Date) -> Lease {
+        signed(Lease::draft_renewal(id(1), terms(2, UNIT, start, date!(2028 - 03 - 14))).unwrap())
+    }
+
+    fn signed_elsewhere(raw: u64, start: Date) -> Lease {
+        signed(Lease::draft(terms(raw, OTHER_UNIT + raw, start, date!(2028 - 06 - 30))).unwrap())
+    }
+
+    fn run(
+        uow: &mut InMemoryUnitOfWork,
+        command: impl FnOnce(&mut Transaction<'_>) -> Result<Vec<LeasingEvent>, AppError>,
+    ) -> Result<Vec<LeasingEvent>, AppError> {
+        uow.run(
+            |tx| {
+                let events = command(tx)?;
+                Ok((events.clone(), events))
+            },
+            &[],
+        )
+    }
+
+    fn activate_on(uow: &mut InMemoryUnitOfWork, today: Date) -> Vec<LeasingEvent> {
+        run(uow, |tx| activate_due_leases(tx, &FixedClock::new(today))).unwrap()
+    }
+
+    fn seeded(leases: Vec<Lease>) -> InMemoryUnitOfWork {
+        let mut uow = InMemoryUnitOfWork::new();
+        run(&mut uow, |tx| {
+            for lease in leases {
+                LeaseRepository::insert(tx, lease)?;
+            }
+            Ok(Vec::new())
+        })
+        .unwrap();
+        uow
+    }
+
+    fn snapshot(uow: &InMemoryUnitOfWork) -> Vec<Option<Lease>> {
+        (1..=5).map(|raw| uow.lease(id(raw)).cloned()).collect()
+    }
+
+    fn renewed_events(predecessor_end: Date) -> Vec<LeasingEvent> {
+        vec![
+            LeasingEvent::LeaseRenewed(LeaseRenewed {
+                predecessor_id: id(1),
+                renewal_id: id(2),
+            }),
+            LeasingEvent::LeaseActivated(LeaseActivated { lease_id: id(2) }),
+            LeasingEvent::LeaseEnded(LeaseEnded {
+                lease_id: id(1),
+                reason: EndReason::Renewed,
+                actual_end: Some(predecessor_end),
+            }),
+        ]
+    }
+
+    #[test]
+    fn slice1_activating_a_renewal_ends_the_predecessor_as_renewed_in_the_same_run() {
+        let mut uow = seeded(vec![first_year(), renewal_of_first_year(RENEWAL_START)]);
+
+        let events = activate_on(&mut uow, RENEWAL_START);
+
+        let predecessor = uow.lease(id(1)).unwrap();
+        let renewal = uow.lease(id(2)).unwrap();
+        assert_eq!(events, renewed_events(date!(2027 - 03 - 14)));
+        assert_eq!(predecessor.status(), LeaseStatus::Ended);
+        assert_eq!(predecessor.end_reason(), Some(EndReason::Renewed));
+        assert_eq!(
+            predecessor.actual_end(),
+            renewal.term().start().previous_day()
+        );
+        assert_eq!(renewal.status(), LeaseStatus::Active);
+    }
+
+    #[test]
+    fn renewal_starting_on_the_first_ends_the_predecessor_on_the_last_day_of_the_previous_month() {
+        let mut uow = seeded(vec![
+            first_year(),
+            renewal_of_first_year(date!(2027 - 03 - 01)),
+        ]);
+
+        let events = activate_on(&mut uow, date!(2027 - 03 - 05));
+
+        assert_eq!(events, renewed_events(date!(2027 - 02 - 28)));
+        assert_eq!(
+            uow.lease(id(1)).unwrap().actual_end(),
+            Some(date!(2027 - 02 - 28))
+        );
+    }
+
+    #[test]
+    fn renewal_activation_failure_rolls_back_both_leases() {
+        let mut uow = seeded(vec![first_year(), renewal_of_first_year(RENEWAL_START)]);
+        let before = snapshot(&uow);
+        let fail_on_end = |event: &LeasingEvent, tx: &mut Transaction<'_>| match event {
+            LeasingEvent::LeaseEnded(_) => {
+                assert_eq!(
+                    LeaseRepository::get(tx, id(2)).unwrap().status(),
+                    LeaseStatus::Active
+                );
+                assert_eq!(
+                    LeaseRepository::get(tx, id(1)).unwrap().status(),
+                    LeaseStatus::Ended
+                );
+                Err(AppError::HandlerFailed("ledger unavailable".into()))
+            }
+            _ => Ok(()),
+        };
+
+        let result = uow.run(
+            |tx| {
+                let events = activate_due_leases(tx, &FixedClock::new(RENEWAL_START))?;
+                Ok(((), events))
+            },
+            &[&fail_on_end],
+        );
+
+        assert_eq!(
+            result,
+            Err(AppError::HandlerFailed("ledger unavailable".into()))
+        );
+        assert_eq!(snapshot(&uow), before);
+        assert_eq!(uow.lease(id(1)).unwrap().status(), LeaseStatus::Active);
+        assert_eq!(uow.lease(id(2)).unwrap().status(), LeaseStatus::Signed);
+    }
+
+    #[test]
+    fn running_the_activator_twice_changes_nothing_the_second_time() {
+        let mut uow = seeded(vec![
+            first_year(),
+            renewal_of_first_year(RENEWAL_START),
+            signed_elsewhere(3, date!(2027 - 01 - 01)),
+            signed_elsewhere(4, RENEWAL_START.next_day().unwrap()),
+        ]);
+
+        let first = activate_on(&mut uow, RENEWAL_START);
+        let after_first = snapshot(&uow);
+        let second = activate_on(&mut uow, RENEWAL_START);
+
+        assert_eq!(first.len(), 4);
+        assert_eq!(second, Vec::new());
+        assert_eq!(snapshot(&uow), after_first);
+        assert_eq!(uow.lease(id(4)).unwrap().status(), LeaseStatus::Signed);
+    }
+
+    #[test]
+    fn holdover_lease_past_its_end_stays_active() {
+        let mut uow = seeded(vec![first_year()]);
+
+        let events = activate_on(&mut uow, date!(2027 - 09 - 01));
+
+        let lease = uow.lease(id(1)).unwrap();
+        assert_eq!(events, Vec::new());
+        assert_eq!(lease.status(), LeaseStatus::Active);
+        assert_eq!(lease.end_reason(), None);
+    }
+
+    #[test]
+    fn draft_and_ended_leases_are_skipped_without_error() {
+        let mut ended = first_year();
+        ended.end(date!(2026 - 12 - 31)).unwrap();
+        let draft = Lease::draft(terms(
+            3,
+            OTHER_UNIT,
+            date!(2026 - 06 - 01),
+            date!(2027 - 05 - 31),
+        ))
+        .unwrap();
+        let mut uow = seeded(vec![ended, draft]);
+        let before = snapshot(&uow);
+
+        let events = activate_on(&mut uow, RENEWAL_START);
+
+        assert_eq!(events, Vec::new());
+        assert_eq!(snapshot(&uow), before);
+    }
+
+    #[test]
+    fn renewal_of_an_already_ended_predecessor_activates_alone() {
+        let mut uow = seeded(vec![
+            first_year(),
+            renewal_of_first_year(RENEWAL_START),
+            signed_elsewhere(3, date!(2027 - 02 - 01)),
+        ]);
+        run(&mut uow, |tx| end_lease(tx, id(1), date!(2027 - 01 - 31))).unwrap();
+
+        let events = activate_on(&mut uow, RENEWAL_START);
+
+        assert_eq!(
+            events,
+            vec![
+                LeasingEvent::LeaseActivated(LeaseActivated { lease_id: id(3) }),
+                LeasingEvent::LeaseActivated(LeaseActivated { lease_id: id(2) }),
+            ]
+        );
+        let predecessor = uow.lease(id(1)).unwrap();
+        assert_eq!(predecessor.end_reason(), Some(EndReason::Terminated));
+        assert_eq!(predecessor.actual_end(), Some(date!(2027 - 01 - 31)));
+        assert_eq!(uow.lease(id(2)).unwrap().status(), LeaseStatus::Active);
+        assert_eq!(uow.lease(id(3)).unwrap().status(), LeaseStatus::Active);
+    }
+}

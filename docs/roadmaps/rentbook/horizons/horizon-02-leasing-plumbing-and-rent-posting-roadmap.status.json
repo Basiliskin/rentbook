@@ -1,0 +1,335 @@
+{
+  "roadmapFile": "docs/roadmaps/rentbook/horizons/horizon-02-leasing-plumbing-and-rent-posting-roadmap.json",
+  "roadmapTask": "Slice 1 round 2 of Rentbook: add the lease overlap rule (INV-L2), the lease repository port with an in-memory adapter and the leasing use cases, an in-memory unit of work with forced-failure and double-delivery tests, and the renewal-activation transaction; optionally the lease terms query and an idempotent rent poster with the tracking-start cutoff. Hold back payment allocation, credit auto-apply and reversal cascading.",
+  "createdAt": "2026-12-06T12:09:20+00:00",
+  "updatedAt": "2026-12-06T12:37:17Z",
+  "roadmapRevision": 0,
+  "phases": [
+    {
+      "phaseId": "add-lease-overlap-rule",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-06T12:09:20+00:00",
+      "baseRef": "f78b92602471485b571b6b5fe15cd6e4b04a24c6",
+      "baseDirty": true,
+      "notes": "Already dirty at start (not this phase): docs/roadmaps/rentbook/{blockers,decisions,discoveries,next-horizon-brief,state}.md, horizon-02 roadmap .json/.md (untracked). | Changed: crates/rentbook-core/src/leasing/domain/{lease.rs,overlap_policy.rs (new),errors.rs,mod.rs}. Adds Lease::effective_range(today) (Signed=term, Active=[start,max(end,today)], Ended=[start,actual_end], Draft/Cancelled=None) with 6 tests, LeaseOverlapPolicy::check with 12 inv_l2_ tests, and LeasingError::LeaseOverlap.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-06T12:11:12+00:00",
+      "gateRun": "g10-cargo-gate: pass",
+      "gradeResult": {
+        "phaseId": "add-lease-overlap-rule",
+        "overallPass": true,
+        "dimensionScores": [
+          {
+            "dimensionId": "effective-range-per-status",
+            "score": 10,
+            "pass": true,
+            "evidence": "Each branch (Signed, Active before end, holdover, Ended early, Cancelled, Draft) has its own test; no unwrap on actual_end."
+          },
+          {
+            "dimensionId": "renewal-exception-is-narrow",
+            "score": 10,
+            "pass": true,
+            "evidence": "12 inv_l2_ tests pass; predecessor exception needs Active status and scanning continues; predecessor+third lease test asserts overlap(2,3); full Err compared with assert_eq!."
+          },
+          {
+            "dimensionId": "inclusive-boundaries",
+            "score": 10,
+            "pass": true,
+            "evidence": "Uses DateRange::overlaps; adjacent-day Ok, shared-day rejected, both sides of actual_end pinned."
+          },
+          {
+            "dimensionId": "pure-leasing-domain",
+            "score": 10,
+            "pass": true,
+            "evidence": "No billing/Clock/application imports; today: Date parameter; fieldless unit struct; error and re-export in place."
+          }
+        ]
+      }
+    },
+    {
+      "phaseId": "add-unit-of-work",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-06T12:13:51+00:00",
+      "baseRef": "f78b92602471485b571b6b5fe15cd6e4b04a24c6",
+      "baseDirty": true,
+      "notes": "Already dirty at start (not this phase): leasing/domain/{errors,lease,mod,overlap_policy}.rs (phase add-lease-overlap-rule, uncommitted), docs/roadmaps/rentbook/*.md, horizon-02 roadmap files. | Changed: crates/rentbook-core/src/{lib.rs, application/{mod,error,unit_of_work}.rs (new), leasing/{mod.rs, application/{mod,ports}.rs (new)}, billing/{mod.rs, application/{mod,ports}.rs (new)}}, docs/roadmaps/rentbook/blockers.md (line 10). Adds LeaseRepository (+LeaseRepositoryError) and LeaseLedgerRepository ports, AppError (manual From<LeaseRepositoryError> -> LeaseAlreadyExists), and InMemoryUnitOfWork: BTreeMap stores, Transaction stages writes/tombstones, sync handlers on the stage before commit, parts() split; 8 tests.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-06T12:16:41+00:00",
+      "gateRun": "g10-cargo-gate: pass (build, test --workspace, clippy -D warnings, fmt --check)",
+      "gradeResult": {
+        "phaseId": "add-unit-of-work",
+        "overallPass": true,
+        "dimensionScores": [
+          {
+            "dimensionId": "rollback-on-command-error",
+            "score": 10,
+            "pass": true,
+            "evidence": "Test stages signed lease, new ledger and remove(2) then Err; both stores assert_eq! snapshots; removed lease still present (10 bar)."
+          },
+          {
+            "dimensionId": "handler-failure-rolls-back",
+            "score": 10,
+            "pass": true,
+            "evidence": "Two handlers, first writes ledger, second fails; both stores equal snapshots, so first handler write discarded (10 bar); handlers get &mut Transaction; no async/thread/mpsc."
+          },
+          {
+            "dimensionId": "read-your-writes-and-duplicates",
+            "score": 10,
+            "pass": true,
+            "evidence": "Staged read, staged-remove read, duplicate vs committed and vs staged id, leases_on_unit/all with staged insert and removal all tested (10 bar)."
+          },
+          {
+            "dimensionId": "ports-owned-by-their-modules",
+            "score": 10,
+            "pass": true,
+            "evidence": "Ports in owning modules, insert returns LeaseRepositoryError; error.rs only application file naming both domain enums; no RefCell/Rc/Mutex/HashMap; deps unchanged (10 bar)."
+          }
+        ]
+      }
+    },
+    {
+      "phaseId": "add-last-posted-rent-period-query",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-06T12:17:39Z",
+      "baseRef": "f78b92602471485b571b6b5fe15cd6e4b04a24c6",
+      "baseDirty": true,
+      "notes": "Already dirty at start (horizon-02 phases 1-2 uncommitted work): crates/rentbook-core/src/billing/mod.rs crates/rentbook-core/src/leasing/domain/errors.rs crates/rentbook-core/src/leasing/domain/lease.rs crates/rentbook-core/src/leasing/domain/mod.rs crates/rentbook-core/src/leasing/mod.rs crates/rentbook-core/src/lib.rs docs/roadmaps/rentbook/blockers.md docs/roadmaps/rentbook/decisions.md docs/roadmaps/rentbook/discoveries.md docs/roadmaps/rentbook/next-horizon-brief.md docs/roadmaps/rentbook/state.md crates/rentbook-core/src/application/ crates/rentbook-core/src/billing/application/ crates/rentbook-core/src/leasing/application/ crates/rentbook-core/src/leasing/domain/overlap_policy.rs docs/roadmaps/rentbook/horizons/horizon-02-leasing-plumbing-and-rent-posting-roadmap.json docs/roadmaps/rentbook/horizons/horizon-02-leasing-plumbing-and-rent-posting-roadmap.md docs/roadmaps/rentbook/horizons/horizon-02-leasing-plumbing-and-rent-posting-roadmap.status.json docs/roadmaps/rentbook/horizons/horizon-02-leasing-plumbing-and-rent-posting-roadmap.status.last_good.json  || Change: crates/rentbook-core/src/billing/domain/lease_ledger.rs (new pub last_posted_rent_period + 3 tests), crates/rentbook-core/src/billing/application/last_posted_rent_period.rs (new: LastPostedRentPeriodQuery trait, LedgerLastPostedRentPeriod over &dyn LeaseLedgerRepository, 3 tests), crates/rentbook-core/src/billing/application/mod.rs (export), docs/roadmaps/rentbook/blockers.md (ChangeRent first_unposted blocker now points to the port). Leasing files are dirty from phases 1-2, not from this phase. Full cargo gate green.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-06T12:19:13Z",
+      "gateRun": "g10-cargo-full: pass",
+      "gradeResult": {
+        "phaseId": "add-last-posted-rent-period-query",
+        "dimensionScores": [
+          {
+            "dimensionId": "accessor-matches-already-posted-rule",
+            "score": 10,
+            "pass": true,
+            "evidence": "Filters EntryKind::RentCharge like has_rent_charge_for, max via filter_map(period).max(); tests: none-only-opening/payment/adjustment, reversed latest still counts, 06 posted before 05 returns 06 (the 10 criterion)."
+          },
+          {
+            "dimensionId": "query-port-returns-values-only",
+            "score": 10,
+            "pass": true,
+            "evidence": "Trait is LeaseId -> Option<RentPeriod>, no ledger types; no-ledger case returns None via ?; test uses &dyn LastPostedRentPeriodQuery (the 10 criterion)."
+          },
+          {
+            "dimensionId": "billing-owns-and-leasing-unaware",
+            "score": 10,
+            "pass": true,
+            "evidence": "Lives in billing/application; billing/domain has no application import; leasing/ untouched by this phase (mtimes predate phase start); field is &a dyn LeaseLedgerRepository (the 10 criterion)."
+          }
+        ],
+        "overallPass": true
+      }
+    },
+    {
+      "phaseId": "add-leasing-use-cases",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-06T12:21:08Z",
+      "baseRef": "f78b92602471485b571b6b5fe15cd6e4b04a24c6",
+      "baseDirty": true,
+      "notes": "Dirty at start (from earlier phases, uncommitted): crates/rentbook-core/src/billing/domain/lease_ledger.rs,crates/rentbook-core/src/billing/mod.rs,crates/rentbook-core/src/leasing/domain/errors.rs,crates/rentbook-core/src/leasing/domain/lease.rs,crates/rentbook-core/src/leasing/domain/mod.rs,crates/rentbook-core/src/leasing/mod.rs,crates/rentbook-core/src/lib.rs,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/next-horizon-brief.md,docs/roadmaps/rentbook/state.md,crates/rentbook-core/src/application/,crates/rentbook-core/src/billing/application/,crates/rentbook-core/src/leasing/application/,crates/rentbook-core/src/leasing/domain/overlap_policy.rs,docs/roadmaps/rentbook/horizons/horizon-02-leasing-plumbing-and-rent-posting-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-02-leasing-plumbing-and-rent-posting-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-02-leasing-plumbing-and-rent-posting-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-02-leasing-plumbing-and-rent-posting-roadmap.status.last_good.json || Changed: crates/rentbook-core/src/leasing/domain/events.rs (LeasingEvent enum), crates/rentbook-core/src/leasing/domain/mod.rs (export), crates/rentbook-core/src/leasing/application/mod.rs (mod + re-exports), crates/rentbook-core/src/leasing/application/use_cases.rs (new: draft_lease, draft_renewal, sign_lease, cancel_lease, end_lease, discard_lease, change_rent + 17 tests), crates/rentbook-core/tests/leasing_use_cases.rs (new: change_rent via tx.parts() with a real LeaseLedger; kept out of use_cases.rs so it does not name LeaseLedger), docs/roadmaps/rentbook/discoveries.md (1 line). sign_lease runs LeaseOverlapPolicy::check before sign() and save(); change_rent maps Some(last)->last.next() (overflow -> LeasingError::Period OutOfRange) and None->first schedule period; draft_renewal also requires the prior lease to exist. Gates run during implementation: cargo build, test --workspace, clippy -D warnings, fmt --check all green.",
+      "unplannedFiles": [
+        "crates/rentbook-core/tests/leasing_use_cases.rs"
+      ],
+      "completedAt": "2026-12-06T12:24:23Z",
+      "gateRun": "build: pass, test: pass, clippy: pass, fmt: pass",
+      "gradeResult": {
+        "phaseId": "add-leasing-use-cases",
+        "dimensionScores": [
+          {
+            "dimensionId": "slice1-overlap-acceptance",
+            "score": 10,
+            "pass": true,
+            "evidence": "check before sign/save; reject+unchanged-store tests vs signed and active; renewal accepted; same-run draft+sign seen by the check and rolled back"
+          },
+          {
+            "dimensionId": "change-rent-retroactive-boundary",
+            "score": 10,
+            "pass": true,
+            "evidence": "Some(P)->P.next() boundary tests, None branch proven by RentChangeNotAfterLatest at first period, overflow returns error, real ledger via tx.parts() in tests/"
+          },
+          {
+            "dimensionId": "idempotent-and-safe-commands",
+            "score": 9,
+            "pass": true,
+            "evidence": "every case tested; not-found and end_lease tests do not compare store to a snapshot"
+          },
+          {
+            "dimensionId": "application-layer-through-ports",
+            "score": 10,
+            "pass": true,
+            "evidence": "adapter/billing-domain/Clock only in cfg(test); all fns take dyn LeaseRepository and return Result<Vec<LeasingEvent>,AppError>; exercised through tx.parts()"
+          }
+        ],
+        "overallPass": true
+      }
+    },
+    {
+      "phaseId": "add-lease-activator-with-renewal",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-06T12:26:42Z",
+      "baseRef": "f78b92602471485b571b6b5fe15cd6e4b04a24c6",
+      "baseDirty": true,
+      "notes": "Already dirty at start (earlier horizon-2 phases, uncommitted): crates/rentbook-core/src/billing/domain/lease_ledger.rs,crates/rentbook-core/src/billing/mod.rs,crates/rentbook-core/src/leasing/domain/errors.rs,crates/rentbook-core/src/leasing/domain/events.rs,crates/rentbook-core/src/leasing/domain/lease.rs,crates/rentbook-core/src/leasing/domain/mod.rs,crates/rentbook-core/src/leasing/mod.rs,crates/rentbook-core/src/lib.rs,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/next-horizon-brief.md,docs/roadmaps/rentbook/state.md,crates/rentbook-core/src/application/,crates/rentbook-core/src/billing/application/,crates/rentbook-core/src/leasing/application/,crates/rentbook-core/src/leasing/domain/overlap_policy.rs,crates/rentbook-core/tests/leasing_use_cases.rs,docs/roadmaps/rentbook/horizons/horizon-02-leasing-plumbing-and-rent-posting-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-02-leasing-plumbing-and-rent-posting-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-02-leasing-plumbing-and-rent-posting-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-02-leasing-plumbing-and-rent-posting-roadmap.status.last_good.json | Changed: crates/rentbook-core/src/leasing/application/lease_activator.rs (new), leasing/application/mod.rs, leasing/application/use_cases.rs, leasing/domain/events.rs, leasing/domain/mod.rs, leasing/domain/lease.rs, leasing/domain/errors.rs, leasing/domain/overlap_policy.rs, docs/roadmaps/rentbook/blockers.md. Adds LeaseRenewed + LeasingEvent::LeaseRenewed; Lease::end(actual_end) (Terminated/MovedOut only) and Lease::end_for_renewal(&renewal) (link + Active check, actual_end = day before renewal start, new LeasingError::NotARenewalOf); activate_due_leases(&mut dyn LeaseRepository, &dyn Clock) activates due Signed leases in term-start order and ends an Active predecessor as Renewed in the same run; 7 activator tests incl. renewal_activation_failure_rolls_back_both_leases; H01 end(_, true) tests rewritten to end_for_renewal plus wrong-link / non-Active / start-not-after-term-start tests. File list is from the phase work, since every touched file was already dirty at start (git cannot separate them). The LeaseRenewed blocker was already resolved by decision; its line now also names this phase.",
+      "unplannedFiles": [
+        "crates/rentbook-core/src/leasing/domain/errors.rs",
+        "crates/rentbook-core/src/leasing/domain/overlap_policy.rs"
+      ],
+      "completedAt": "2026-12-06T12:29:55Z",
+      "gateRun": [
+        {
+          "name": "build",
+          "command": "cargo build",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "test",
+          "command": "cargo test --workspace",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "clippy",
+          "command": "cargo clippy --workspace --all-targets -- -D warnings",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "fmt",
+          "command": "cargo fmt --check",
+          "exit": 0,
+          "pass": true
+        }
+      ],
+      "gradeResult": {
+        "phaseId": "add-lease-activator-with-renewal",
+        "dimensionScores": [
+          {
+            "dimensionId": "slice1-renewal-same-transaction",
+            "score": 10,
+            "pass": true,
+            "evidence": "Happy-path test asserts Renewed, actual_end = renewal start - 1, renewal Active and exact 3 events; named rollback test runs alone and compares full snapshot after a handler fails post-staging; ended-predecessor test passes. 10: 1st-of-month renewal gives last day of previous month (activator + domain)."
+          },
+          {
+            "dimensionId": "renewed-reason-only-via-renewal",
+            "score": 10,
+            "pass": true,
+            "evidence": "No is_renewal in src; end yields only Terminated/MovedOut; end_for_renewal checks Active then link (NotARenewalOf), validates before mutating; wrong-link, non-Active and rewritten H01 tests present. 10: renewal starting on/before term start rejected with lease unchanged."
+          },
+          {
+            "dimensionId": "activator-idempotent-and-no-expiry",
+            "score": 10,
+            "pass": true,
+            "evidence": "Second run returns empty Vec and store equals post-first snapshot; holdover stays Active; Draft/Ended skipped without error; &dyn Clock read once. 10: whole-store snapshot comparison plus a Signed lease starting tomorrow shown untouched."
+          },
+          {
+            "dimensionId": "leasing-application-boundary",
+            "score": 10,
+            "pass": true,
+            "evidence": "No billing import in lease_activator.rs; LeaseRenewed declared in events.rs and re-exported from domain/mod.rs. 10: signature is exactly (&mut dyn LeaseRepository, &dyn Clock); UoW only in tests."
+          }
+        ],
+        "overallPass": true
+      }
+    },
+    {
+      "phaseId": "add-lease-terms-query",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-06T12:30:53Z",
+      "baseRef": "f78b92602471485b571b6b5fe15cd6e4b04a24c6",
+      "baseDirty": true,
+      "notes": "already dirty at start: crates/rentbook-core/src/billing/domain/lease_ledger.rs,crates/rentbook-core/src/billing/mod.rs,crates/rentbook-core/src/leasing/domain/errors.rs,crates/rentbook-core/src/leasing/domain/events.rs,crates/rentbook-core/src/leasing/domain/lease.rs,crates/rentbook-core/src/leasing/domain/mod.rs,crates/rentbook-core/src/leasing/mod.rs,crates/rentbook-core/src/lib.rs,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/next-horizon-brief.md,docs/roadmaps/rentbook/state.md,crates/rentbook-core/src/application/,crates/rentbook-core/src/billing/application/,crates/rentbook-core/src/leasing/application/,crates/rentbook-core/src/leasing/domain/overlap_policy.rs,crates/rentbook-core/tests/leasing_use_cases.rs,docs/roadmaps/rentbook/horizons/horizon-02-leasing-plumbing-and-rent-posting-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-02-leasing-plumbing-and-rent-posting-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-02-leasing-plumbing-and-rent-posting-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-02-leasing-plumbing-and-rent-posting-roadmap.status.last_good.json | changed: crates/rentbook-core/src/leasing/application/lease_terms_query.rs (new), crates/rentbook-core/src/leasing/application/mod.rs (module + re-exports). Adds LeaseTermsQuery::leases_to_post(today) -> Vec<LeaseToPost{lease_id,currency,due_day,rents:Vec<(RentPeriod,Money)>}> and RepositoryLeaseTerms(&dyn LeaseRepository), listing Active and actually-Ended leases with periods from Lease::billable_periods and rent from RentSchedule::rent_for; 9 unit tests. blockers.md enumeration blocker was already marked resolved before this phase, so no edit was needed.",
+      "completedAt": "2026-12-06T12:32:34Z",
+      "gateRun": [
+        {
+          "name": "g10-cargo-gate",
+          "command": "cargo build && cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --check",
+          "exit": 0,
+          "pass": true
+        }
+      ],
+      "gradeResult": {
+        "phaseId": "add-lease-terms-query",
+        "dimensionScores": [
+          {
+            "dimensionId": "billable-periods-respect-holdover-and-end",
+            "score": 10,
+            "pass": true,
+            "evidence": "Uses lease.billable_periods(today); holdover, early-end and actual_end-after-today tests."
+          },
+          {
+            "dimensionId": "rent-per-period-from-schedule",
+            "score": 10,
+            "pass": true,
+            "evidence": "rent_for per period with filter_map; two rent changes checked before/at/after each; currency and due_day asserted; no floats."
+          },
+          {
+            "dimensionId": "only-postable-leases-listed",
+            "score": 10,
+            "pass": true,
+            "evidence": "is_postable excludes Draft, Signed, Cancelled before mapping; separate test per excluded status plus mixed-repo exact ids."
+          },
+          {
+            "dimensionId": "leasing-owned-value-port",
+            "score": 10,
+            "pass": true,
+            "evidence": "LeaseToPost holds only LeaseId, Currency, u8, Vec<(RentPeriod, Money)>; derives Debug/Clone/PartialEq/Eq; no billing reference; holds &dyn LeaseRepository."
+          }
+        ],
+        "overallPass": true
+      }
+    },
+    {
+      "phaseId": "add-idempotent-rent-poster",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-06T12:33:25Z",
+      "baseRef": "f78b92602471485b571b6b5fe15cd6e4b04a24c6",
+      "baseDirty": true,
+      "notes": "Already dirty at start (earlier horizon-02 phases, uncommitted): crates/rentbook-core/src/billing/domain/lease_ledger.rs crates/rentbook-core/src/billing/mod.rs crates/rentbook-core/src/leasing/domain/errors.rs crates/rentbook-core/src/leasing/domain/events.rs crates/rentbook-core/src/leasing/domain/lease.rs crates/rentbook-core/src/leasing/domain/mod.rs crates/rentbook-core/src/leasing/mod.rs crates/rentbook-core/src/lib.rs docs/roadmaps/rentbook/blockers.md docs/roadmaps/rentbook/decisions.md docs/roadmaps/rentbook/discoveries.md docs/roadmaps/rentbook/next-horizon-brief.md docs/roadmaps/rentbook/state.md crates/rentbook-core/src/application/ crates/rentbook-core/src/billing/application/ crates/rentbook-core/src/leasing/application/ crates/rentbook-core/src/leasing/domain/overlap_policy.rs crates/rentbook-core/tests/leasing_use_cases.rs docs/roadmaps/rentbook/horizons/horizon-02-leasing-plumbing-and-rent-posting-roadmap.json docs/roadmaps/rentbook/horizons/horizon-02-leasing-plumbing-and-rent-posting-roadmap.md docs/roadmaps/rentbook/horizons/horizon-02-leasing-plumbing-and-rent-posting-roadmap.status.json docs/roadmaps/rentbook/horizons/horizon-02-leasing-plumbing-and-rent-posting-roadmap.status.last_good.json  | Changed: crates/rentbook-core/src/billing/domain/lease_ledger.rs (pub tracking_start replaces private opening_balance_date), crates/rentbook-core/src/billing/application/rent_poster.rs (new: post_due_rent + 10 unit tests), crates/rentbook-core/src/billing/application/mod.rs (module + re-export), crates/rentbook-core/tests/rent_poster_properties.rs (new: inv_b2_ proptest), crates/rentbook-core/src/application/error.rs (AppError::Period(RentPeriodError) so a due-date error propagates; unplanned), docs/roadmaps/rentbook/blockers.md (positive-OpeningBalance blocker annotated still open; trackingStart blocker was already resolved at planning). Base was dirty with uncommitted earlier horizon-02 phases, so a git diff against baseRef also shows their changes. Change: RentPoster posts one charge per billable period from LeaseTermsQuery, skips periods starting before tracking_start, get-or-creates the ledger in the lease currency.",
+      "unplannedFiles": [
+        "crates/rentbook-core/src/application/error.rs"
+      ],
+      "completedAt": "2026-12-06T12:37:17Z",
+      "gateRun": "build: pass, test: pass, clippy: pass, fmt: pass",
+      "gradeResult": {
+        "phaseId": "add-idempotent-rent-poster",
+        "dimensionScores": [
+          {
+            "dimensionId": "slice1-posting-twice-one-charge",
+            "score": 10,
+            "pass": true,
+            "evidence": "Named test asserts Ok(3) then Ok(0); inv_b2_ proptest with repeats and rent changes asserts <=1 charge per period and posted total == RentCharge count (the 10 criterion)."
+          },
+          {
+            "dimensionId": "slice1-tracking-start-cutoff",
+            "score": 10,
+            "pass": true,
+            "evidence": "Named test + no-opening-balance test pass; pub tracking_start used; mid-month opening balance test shows that month skipped, next billed (the 10 criterion)."
+          },
+          {
+            "dimensionId": "slice1-early-termination-and-holdover",
+            "score": 10,
+            "pass": true,
+            "evidence": "Early-termination test reruns months later; holdover test posts across a month boundary twice and gets exactly one new charge (the 10 criterion)."
+          },
+          {
+            "dimensionId": "ledger-creation-atomic-and-ported",
+            "score": 9,
+            "pass": true,
+            "evidence": "Ports-only signature, clock.today() only, rollback test proves staged ledger discarded, USD lease creates USD ledger, no leasing::domain outside cfg(test). Not 10: no test that an existing ledger's currency survives a differing lease currency."
+          }
+        ],
+        "overallPass": true
+      }
+    }
+  ]
+}

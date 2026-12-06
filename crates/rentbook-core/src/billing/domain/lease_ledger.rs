@@ -48,6 +48,25 @@ impl LeaseLedger {
         self.balance
     }
 
+    /// The date of the OpeningBalance entry: rent is billed only for periods starting on or
+    /// after it. `None` when tracking began with the lease itself.
+    pub fn tracking_start(&self) -> Option<Date> {
+        self.entries
+            .first()
+            .filter(|entry| entry.kind() == EntryKind::OpeningBalance)
+            .map(LedgerEntry::date)
+    }
+
+    /// The latest period with a rent charge. A reversed charge still counts, because
+    /// `post_rent_charge` treats its period as already posted.
+    pub fn last_posted_rent_period(&self) -> Option<RentPeriod> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.kind() == EntryKind::RentCharge)
+            .filter_map(LedgerEntry::period)
+            .max()
+    }
+
     /// Records what the lease owed (positive) or had in credit (negative) when tracking began.
     pub fn post_opening_balance(
         &mut self,
@@ -167,19 +186,12 @@ impl LeaseLedger {
     }
 
     fn ensure_not_before_opening_balance(&self, date: Date) -> Result<(), BillingError> {
-        match self.opening_balance_date() {
+        match self.tracking_start() {
             Some(opening) if date < opening => {
                 Err(BillingError::DatedBeforeOpeningBalance { date, opening })
             }
             _ => Ok(()),
         }
-    }
-
-    fn opening_balance_date(&self) -> Option<Date> {
-        self.entries
-            .first()
-            .filter(|entry| entry.kind() == EntryKind::OpeningBalance)
-            .map(LedgerEntry::date)
     }
 
     fn has_rent_charge_for(&self, period: RentPeriod) -> bool {
@@ -623,5 +635,43 @@ mod tests {
             .record_payment(date!(2026 - 02 - 15), shekels(100), None)
             .unwrap();
         assert_eq!(ledger.entries().len(), 2);
+    }
+
+    #[test]
+    fn last_posted_rent_period_is_none_without_charges() {
+        let mut ledger = ledger();
+        assert_eq!(ledger.last_posted_rent_period(), None);
+
+        ledger
+            .post_opening_balance(date!(2026 - 01 - 01), shekels(1_000), None)
+            .unwrap();
+        ledger
+            .record_payment(date!(2026 - 01 - 02), shekels(500), None)
+            .unwrap();
+        ledger
+            .add_adjustment(date!(2026 - 01 - 03), shekels(200), "late fee")
+            .unwrap();
+
+        assert_eq!(ledger.last_posted_rent_period(), None);
+    }
+
+    #[test]
+    fn last_posted_rent_period_counts_a_reversed_latest_charge() {
+        let mut ledger = ledger();
+        charge(&mut ledger, "2026-01", 5_000);
+        charge(&mut ledger, "2026-02", 5_000);
+        let latest = charge(&mut ledger, "2026-03", 5_000);
+        ledger.reverse(latest, date!(2026 - 03 - 05), None).unwrap();
+
+        assert_eq!(ledger.last_posted_rent_period(), Some(period("2026-03")));
+    }
+
+    #[test]
+    fn last_posted_rent_period_is_the_max_not_the_last_appended() {
+        let mut ledger = ledger();
+        charge(&mut ledger, "2026-06", 5_000);
+        charge(&mut ledger, "2026-05", 5_000);
+
+        assert_eq!(ledger.last_posted_rent_period(), Some(period("2026-06")));
     }
 }

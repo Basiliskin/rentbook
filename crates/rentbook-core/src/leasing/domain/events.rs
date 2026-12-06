@@ -22,3 +22,18 @@ pub struct LeaseEnded {
     pub reason: EndReason,
     pub actual_end: Option<Date>,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LeaseRenewed {
+    pub predecessor_id: LeaseId,
+    pub renewal_id: LeaseId,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LeasingEvent {
+    LeaseSigned(LeaseSigned),
+    LeaseActivated(LeaseActivated),
+    LeaseEnded(LeaseEnded),
+    LeaseRenewed(LeaseRenewed),
+    RentChanged(RentChanged),
+}
