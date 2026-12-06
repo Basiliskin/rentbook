@@ -15,8 +15,30 @@ pub enum VaultError {
     BadRecoveryChecksum,
     #[error("wrapped key has the wrong length")]
     MalformedWrappedKey,
+    #[error("the keyfile is damaged or is not a Rentbook keyfile")]
+    MalformedKeyfile,
+    #[error("keyfile format version {0} is not supported by this version of Rentbook")]
+    UnsupportedKeyfileVersion(u16),
     #[error("invalid key derivation parameters: {0}")]
     InvalidKdfParams(String),
+    #[error("the database key is wrong or the file is not a Rentbook database")]
+    WrongDatabaseKey,
+    #[error("database schema version {found} is newer than this version of Rentbook supports ({supported})")]
+    SchemaTooNew { found: i64, supported: i64 },
+    #[error("the password must not be empty")]
+    EmptyPassword,
+    #[error("a vault is already set up in this folder")]
+    AlreadySetUp,
+    #[error("no vault is set up in this folder yet")]
+    NotSetUp,
+    #[error("the retyped recovery words do not match the ones shown; nothing was saved")]
+    NotConfirmed,
+    #[error("this folder holds a database from an unfinished setup; it was left untouched")]
+    LeftoverDatabase,
+    #[error("the keyfile exists but the database file is missing")]
+    MissingDatabase,
+    #[error("the stored settings are damaged")]
+    CorruptSettings,
     #[error(transparent)]
     Io(#[from] std::io::Error),
     #[error(transparent)]

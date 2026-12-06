@@ -14,7 +14,7 @@ pub const KEY_LEN: usize = 32;
 pub const SALT_LEN: usize = 16;
 pub const NONCE_LEN: usize = 24;
 const TAG_LEN: usize = 16;
-const WRAPPED_LEN: usize = NONCE_LEN + KEY_LEN + TAG_LEN;
+pub const WRAPPED_LEN: usize = NONCE_LEN + KEY_LEN + TAG_LEN;
 
 /// HKDF-SHA256 info strings for the subkeys. They are part of the on-disk format and must never change.
 const DB_INFO: &[u8] = b"db";
@@ -78,6 +78,11 @@ secret_key!(
 impl MasterKey {
     pub fn generate() -> Self {
         Self(random_bytes())
+    }
+
+    /// Deliberately not `Clone`: every copy of the master key should be visible at its call site.
+    pub(crate) fn clone_secret(&self) -> Self {
+        Self(self.0)
     }
 
     pub fn db_key(&self) -> DbKey {
@@ -317,6 +322,29 @@ mod tests {
             hex(mk.backup_key().as_bytes()),
             "5b9fd7c8be9adf7ed709843feda39fc27aade978b941307d1ff340b8bb94c195"
         );
+    }
+
+    #[test]
+    fn inv_s10_zeroize_clears_every_key_holder() {
+        let mut mk = MasterKey::generate();
+        let mut db = mk.db_key();
+        let mut blobs = mk.blobs_key();
+        let mut backup = mk.backup_key();
+        let mut recovery = RecoveryKey::generate();
+        mk.zeroize();
+        db.zeroize();
+        blobs.zeroize();
+        backup.zeroize();
+        recovery.zeroize();
+        for bytes in [
+            mk.as_bytes(),
+            db.as_bytes(),
+            blobs.as_bytes(),
+            backup.as_bytes(),
+            recovery.as_bytes(),
+        ] {
+            assert_eq!(bytes, &[0u8; KEY_LEN]);
+        }
     }
 
     #[test]

@@ -108,3 +108,4 @@
 - 2026-12-06 | horizon 5 | needs: UnitOfWork seam for the next horizon | present, in-memory only. `InMemoryUnitOfWork::run` and `Transaction::parts() -> (&mut dyn LeaseRepository, &mut dyn — see horizon-05 roadmap.md
 - 2026-12-06 | horizon 5 | needs: GLOSSARY structure | present. GLOSSARY.md has '# Rentbook' and '## Language', then '###' groups (Leases and rent, Money in, Deposits, Places, Closing out debt, Reporting). Each — see horizon-05 roadmap.md
 - 2026-12-06 | horizon 5 | guard g11: no push | decisions.md records that pushing to origin happens only on the user's explicit request. Git log shows one commit per horizon, for example 'Horizon 03 — Payment — see horizon-05 roadmap.md
+- 2026-12-06 | horizon 5 | keyfile: a damaged wrap ciphertext is indistinguishable from a wrong secret under AEAD (no checksum allowed by INV-S3), so unlock UI should offer the recovery key on WrongPassword

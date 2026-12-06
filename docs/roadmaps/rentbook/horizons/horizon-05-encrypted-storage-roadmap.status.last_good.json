@@ -2,51 +2,371 @@
   "roadmapFile": "docs/roadmaps/rentbook/horizons/horizon-05-encrypted-storage-roadmap.json",
   "roadmapTask": "Rentbook Slice 1: encrypted local storage with setup, unlock and recovery",
   "createdAt": "2026-12-06T16:17:43Z",
-  "updatedAt": "2026-12-06T16:22:12Z",
+  "updatedAt": "2026-12-06T18:35:26Z",
   "roadmapRevision": 0,
   "phases": [
     {
       "phaseId": "vault-crate-key-hierarchy",
-      "status": "awaiting-verification",
+      "status": "done",
       "attempts": 1,
       "compensationInvoked": false,
       "startedAt": "2026-12-06T16:17:43Z",
       "baseRef": "41a817d828995dba6bb1a62b45cc50a8d393c259",
       "baseDirty": true,
-      "notes": "Already dirty at start: horizon-05 roadmap .json/.md (untracked plan files). Changed: Cargo.toml, Cargo.lock, crates/rentbook-vault/{Cargo.toml,src/lib.rs,src/error.rs,src/keys.rs,src/recovery_words.rs,src/bip39_english.txt,tests/key_properties.rs}, decisions.md (INV-S1–S10 list, 2 lines), GLOSSARY.md (Security and storage group). New rentbook-vault crate: MK generate, HKDF db/blobs/backup subkeys (KAT pinned), Argon2id KEK_pw, XChaCha20-Poly1305 wrap/unwrap via sealed KeyEncryptionKey trait (wrong KEK -> WrongPassword/WrongRecoveryKey), 24-word BIP39 recovery encoding over the embedded official English list (sha256 2f5eed…dbda; no bip39 crate, so no pbkdf2). Contract-wording deviation, not an amendment: to_words returns Zeroizing<[String; 24]> (derefs to [String; 24]) so the words are wiped on drop. Unplanned file bip39_english.txt is the embedded word list the contract allows. Horizon 4 committed first as 41a817d at user request.",
+      "notes": "Already dirty at start: horizon-05 roadmap .json/.md (untracked plan files). Changed: Cargo.toml, Cargo.lock, crates/rentbook-vault/{Cargo.toml,src/lib.rs,src/error.rs,src/keys.rs,src/recovery_words.rs,src/bip39_english.txt,tests/key_properties.rs}, decisions.md (INV-S1–S10 list, 2 lines), GLOSSARY.md (Security and storage group). New rentbook-vault crate: MK generate, HKDF db/blobs/backup subkeys (KAT pinned), Argon2id KEK_pw, XChaCha20-Poly1305 wrap/unwrap via sealed KeyEncryptionKey trait (wrong KEK -> WrongPassword/WrongRecoveryKey), 24-word BIP39 recovery encoding over the embedded official English list (sha256 2f5eed…dbda; no bip39 crate, so no pbkdf2). Contract-wording deviation, not an amendment: to_words returns Zeroizing<[String; 24]> (derefs to [String; 24]) so the words are wiped on drop. Unplanned file bip39_english.txt is the embedded word list the contract allows. Horizon 4 committed first as 41a817d at user request. Graded 10/9/10/10/9, all pass. Compensation known: drop crates/rentbook-vault from members, delete the crate, revert Cargo.lock and the decisions.md/GLOSSARY.md entries.",
       "unplannedFiles": [
         "crates/rentbook-vault/src/bip39_english.txt"
-      ]
+      ],
+      "completedAt": "2026-12-06T16:23:24Z",
+      "gateRun": "build: pass; test: pass; clippy: pass; fmt: pass",
+      "gradeResult": {
+        "phaseId": "vault-crate-key-hierarchy",
+        "dimensionScores": [
+          {
+            "dimensionId": "kdf-labels-and-params-exact",
+            "score": 10,
+            "pass": true,
+            "evidence": "Exact db/blobs/backup HKDF labels; known-answer hex pinned for all three subkeys; Argon2id 64MiB/3/1 default asserted; insecure_for_tests separate."
+          },
+          {
+            "dimensionId": "key-material-never-leaks",
+            "score": 9,
+            "pass": true,
+            "evidence": "All six key types ZeroizeOnDrop + redacted Debug, tested; forbid(unsafe_code). Not 10: transient stack copies (entropy, kek, random_bytes) not wiped; argon2 zeroize feature off."
+          },
+          {
+            "dimensionId": "recovery-words-bip39-correct",
+            "score": 10,
+            "pass": true,
+            "evidence": "5 official 256-bit vectors both directions; every error variant tested with position; word-list integrity test; no pbkdf2 in tree."
+          },
+          {
+            "dimensionId": "wrap-unwrap-authenticated",
+            "score": 10,
+            "pass": true,
+            "evidence": "Random nonce per wrap; typed error per KEK kind; tamper, truncation, padding, empty, nonce uniqueness and round-trip proptest covered."
+          },
+          {
+            "dimensionId": "core-stays-crypto-free",
+            "score": 9,
+            "pass": true,
+            "evidence": "rentbook-core untouched, tree shows only thiserror+time; vendored SQLCipher feature; Cargo.lock updated but not yet committed; no clean-checkout build run."
+          }
+        ],
+        "overallPass": true
+      }
     },
     {
       "phaseId": "vault-keyfile-format",
-      "status": "not-started",
-      "attempts": 0,
-      "compensationInvoked": false
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-06T16:29:19Z",
+      "baseRef": "a8ff73dbb7677325942e63d702b1c80e1edf7738",
+      "baseDirty": false,
+      "notes": "Files: crates/rentbook-vault/src/keyfile.rs (new), tests/keyfile.rs (new), src/error.rs, src/lib.rs, src/keys.rs, GLOSSARY.md. Adds Keyfile: 178-byte v1 layout (RBKF magic, u16 version, salt, Argon2 m/t/p, two 72-byte wraps), bounds-checked parse with MalformedKeyfile/UnsupportedKeyfileVersion, write_atomic (same-dir temp, fsync, rename, dir fsync), seal/open_with_password/open_with_recovery_key/with_new_password. Secret-byte, failure-before-rename and recovery-wrap equality tests are unit tests in keyfile.rs because key bytes are crate-private. keys.rs: WRAPPED_LEN made pub (one word) so parse reuses it. Re-graded parse-errors-distinct only (others carried forward); still 6, done with a user override. Compensation known: revert the module; after any real keyfile exists, bump the format version and keep the v1 parser.",
+      "unplannedFiles": [
+        "crates/rentbook-vault/src/keys.rs"
+      ],
+      "gateRun": "cargo build && cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --check (all green)",
+      "gradeResult": {
+        "phaseId": "vault-keyfile-format",
+        "overallPass": false,
+        "dimensionScores": [
+          {
+            "dimensionId": "keyfile-no-plaintext-secrets",
+            "score": 10,
+            "pass": true
+          },
+          {
+            "dimensionId": "atomic-write-preserves-old",
+            "score": 10,
+            "pass": true
+          },
+          {
+            "dimensionId": "parse-errors-distinct",
+            "score": 6,
+            "pass": false,
+            "evidence": "Re-graded after healer fix (every truncation length asserts MalformedKeyfile): all four passCriteria met, still 6 because corrupted wrap ciphertext surfaces as WrongPassword; needs an integrity field that keyfile-no-plaintext-secrets and g5 forbid (rubric conflict)."
+          },
+          {
+            "dimensionId": "rewrap-keeps-recovery-wrap",
+            "score": 10,
+            "pass": true
+          }
+        ]
+      },
+      "failures": [
+        {
+          "at": "2026-12-06T16:32:54Z",
+          "attempt": 1,
+          "by": "execute",
+          "kind": "grade",
+          "dimensionIds": [
+            "parse-errors-distinct"
+          ],
+          "detail": "parse-errors-distinct 6 < minScore 7: corrupted wrap ciphertext surfaces as WrongPassword; truncation coverage sampled, asserts is_err only",
+          "resolvedBy": "override",
+          "resolution": "User accepted corrupt-wrap-as-WrongPassword; healer fix made truncation tests exhaustive; rubric conflict with keyfile-no-plaintext-secrets/g5 left as is"
+        }
+      ],
+      "override": {
+        "authorizedBy": "user",
+        "at": "2026-12-06T16:34:22Z",
+        "dimensionIds": [
+          "parse-errors-distinct"
+        ],
+        "reason": "User accepted that a damaged password wrap reads as wrong password (recovery words still open the data); keyfile format stays as the spec lists it, unlock UI offers recovery words on WrongPassword.",
+        "gradeResultBefore": {
+          "phaseId": "vault-keyfile-format",
+          "overallPass": false,
+          "dimensionScores": [
+            {
+              "dimensionId": "keyfile-no-plaintext-secrets",
+              "score": 10,
+              "pass": true
+            },
+            {
+              "dimensionId": "atomic-write-preserves-old",
+              "score": 10,
+              "pass": true
+            },
+            {
+              "dimensionId": "parse-errors-distinct",
+              "score": 6,
+              "pass": false,
+              "evidence": "Re-graded after healer fix (every truncation length asserts MalformedKeyfile): all four passCriteria met, still 6 because corrupted wrap ciphertext surfaces as WrongPassword; needs an integrity field that keyfile-no-plaintext-secrets and g5 forbid (rubric conflict)."
+            },
+            {
+              "dimensionId": "rewrap-keeps-recovery-wrap",
+              "score": 10,
+              "pass": true
+            }
+          ]
+        }
+      },
+      "completedAt": "2026-12-06T16:34:22Z"
     },
     {
       "phaseId": "vault-sqlcipher-migrations",
-      "status": "not-started",
-      "attempts": 0,
-      "compensationInvoked": false
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-06T16:47:17Z",
+      "baseRef": "a8ff73dbb7677325942e63d702b1c80e1edf7738",
+      "baseDirty": true,
+      "notes": "Already dirty at start: phase vault-keyfile-format work (uncommitted): GLOSSARY.md, crates/rentbook-vault/src/{error.rs,keys.rs,lib.rs,keyfile.rs}, tests/keyfile.rs, discoveries.md, horizon-05 ledger files. Files: crates/rentbook-vault/src/database.rs (new), src/migrations/mod.rs (new), src/migrations/0001_init.sql (new), src/error.rs, src/lib.rs, tests/database.rs (new). Adds open_database (raw x-hex PRAGMA key built in a pre-sized Zeroizing<String>, then a sqlite_master read; NotADatabase -> VaultError::WrongDatabaseKey) and run_migrations, the only public schema path (embedded include_str! list, one transaction per migration plus its schema_migrations row, skips recorded versions, SchemaTooNew{found,supported}); LATEST_SCHEMA_VERSION exported for tests. Unplanned: lib.rs (module wiring and re-exports). Failing-migration rollback test is a unit test in migrations/mod.rs because the migration list is private. Graded 9/10/10 first pass, all gates green. Compensation known: revert the module; once a real database exists never edit 0001_init.sql, fix forward with a new numbered migration.",
+      "unplannedFiles": [
+        "crates/rentbook-vault/src/lib.rs"
+      ],
+      "completedAt": "2026-12-06T16:49:43Z",
+      "gateRun": [
+        {
+          "name": "build",
+          "command": "cargo build",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "test",
+          "command": "cargo test --workspace",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "clippy",
+          "command": "cargo clippy --workspace --all-targets -- -D warnings",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "fmt",
+          "command": "cargo fmt --check",
+          "exit": 0,
+          "pass": true
+        }
+      ],
+      "gradeResult": {
+        "phaseId": "vault-sqlcipher-migrations",
+        "dimensionScores": [
+          {
+            "dimensionId": "raw-key-open-verified",
+            "score": 9,
+            "pass": true,
+            "evidence": "Raw x'hex' PRAGMA in pre-sized Zeroizing<String>, executed first, then sqlite_master read; NotADatabase -> WrongDatabaseKey; inv_s4 header/different-key/no-key tests and no-realloc unit test pass. Not 10: no test asserts the buffer is wiped on drop."
+          },
+          {
+            "dimensionId": "migrations-idempotent-and-guarded",
+            "score": 10,
+            "pass": true,
+            "evidence": "Each migration plus its schema_migrations row in one transaction; table presence checked via sqlite_master, errors propagate; SchemaTooNew with exact values and unchanged DB; wrong-key connection errors. 10: failing-migration unit test proves partial DDL rolled back and version not recorded."
+          },
+          {
+            "dimensionId": "single-public-migration-path",
+            "score": 10,
+            "pass": true,
+            "evidence": "0001_init.sql has exactly the two tables; include_str!; run_migrations is the only pub fn; open_database runs no DDL; no leasing_/billing_ SQL. 10: test asserts sqlite_master tables are exactly {schema_migrations, settings} and NULL settings.value is rejected."
+          }
+        ],
+        "overallPass": true
+      }
     },
     {
       "phaseId": "vault-setup-and-unlock",
-      "status": "not-started",
-      "attempts": 0,
-      "compensationInvoked": false
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-06T16:55:17Z",
+      "baseRef": "a8ff73dbb7677325942e63d702b1c80e1edf7738",
+      "baseDirty": true,
+      "notes": "Already dirty at start (uncommitted phases 1-3 of this horizon): GLOSSARY.md, crates/rentbook-vault/src/{error.rs,keys.rs,lib.rs,keyfile.rs,database.rs,migrations/}, tests/{keyfile.rs,database.rs}, discoveries.md, horizon-05 ledger files. Files this phase: crates/rentbook-vault/src/vault.rs (new), src/settings.rs (new), src/error.rs, src/lib.rs, src/keys.rs, tests/setup_and_unlock.rs (new), GLOSSARY.md. Adds begin_setup (keys + sealed keyfile + 24 words in memory only; AlreadySetUp/LeftoverDatabase/EmptyPassword), confirm_setup(&PendingSetup, typed words) (all 24 words or NotConfirmed before any I/O; DB built under .rentbook.db.setup-tmp-<hex>, migrated, currency inserted, renamed to rentbook.db, reopened, keyfile written last), unlock_with_password / unlock_with_recovery_words (MK unwrapped before the DB is opened; NotSetUp / MissingDatabase), UnlockedVault (private fields, &/&mut Connection, installation_currency), settings.rs insert-only currency with CorruptSettings on bad/missing value. Unplanned: keys.rs adds pub(crate) MasterKey::clone_secret so confirm_setup can take &PendingSetup and still hand MK to UnlockedVault. Graded 9/10/10/10/10 first pass, all gates green. No compensation defined (new files; revert by removing vault.rs/settings.rs and the added variants).",
+      "unplannedFiles": [
+        "crates/rentbook-vault/src/keys.rs"
+      ],
+      "completedAt": "2026-12-06T16:58:23Z",
+      "gradeResult": {
+        "phaseId": "vault-setup-and-unlock",
+        "dimensionScores": [
+          {
+            "dimensionId": "setup-requires-recovery-confirmation",
+            "score": 9,
+            "pass": true,
+            "evidence": "All 24 words checked before any I/O; begin_setup writes nothing; 23+1 and 23-word confirms give NotConfirmed with dir empty and retry succeeds; keyfile written last; LeftoverDatabase refused and kept. Not 10: no test simulates an interrupted confirm."
+          },
+          {
+            "dimensionId": "wrong-secret-no-data-loss",
+            "score": 10,
+            "pass": true,
+            "evidence": "MK unwrapped before DB open; 3 repeated wrong passwords each re-compare a full-directory byte snapshot; same for wrong recovery words and malformed phrases; Display text asserted; NotSetUp distinct."
+          },
+          {
+            "dimensionId": "recovery-unlocks-without-password",
+            "score": 10,
+            "pass": true,
+            "evidence": "No password parameter; uppercased double-spaced words unlock and read back a row written before; foreign words WrongRecoveryKey; WrongWordCount/UnknownRecoveryWord/BadRecoveryChecksum tested."
+          },
+          {
+            "dimensionId": "currency-immutable-and-validated",
+            "score": 10,
+            "pass": true,
+            "evidence": "Takes Currency; plain INSERT and second write fails keeping ILS; stored text 'ILS'; 'ils' in settings gives CorruptSettings; no update fn."
+          },
+          {
+            "dimensionId": "vault-layer-boundaries",
+            "score": 10,
+            "pass": true,
+            "evidence": "rentbook-core untouched; private fields; connection only lent by &/&mut; no key-returning pub fn; clone_secret pub(crate); Debug redaction tested."
+          }
+        ],
+        "overallPass": true
+      },
+      "gateRun": [
+        {
+          "name": "build",
+          "command": "cargo build",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "test",
+          "command": "cargo test --workspace",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "clippy",
+          "command": "cargo clippy --workspace --all-targets -- -D warnings",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "fmt",
+          "command": "cargo fmt --check",
+          "exit": 0,
+          "pass": true
+        }
+      ]
     },
     {
       "phaseId": "vault-password-change",
-      "status": "not-started",
-      "attempts": 0,
-      "compensationInvoked": false
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-06T18:30:52Z",
+      "baseRef": "a8ff73dbb7677325942e63d702b1c80e1edf7738",
+      "baseDirty": true,
+      "notes": "already dirty at start: GLOSSARY.md,crates/rentbook-vault/src/error.rs,crates/rentbook-vault/src/keys.rs,crates/rentbook-vault/src/lib.rs,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/horizons/horizon-05-encrypted-storage-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-05-encrypted-storage-roadmap.status.last_good.json,crates/rentbook-vault/src/database.rs,crates/rentbook-vault/src/keyfile.rs,crates/rentbook-vault/src/migrations/,crates/rentbook-vault/src/settings.rs,crates/rentbook-vault/src/vault.rs,crates/rentbook-vault/tests/database.rs,crates/rentbook-vault/tests/keyfile.rs,crates/rentbook-vault/tests/setup_and_unlock.rs | Changed: crates/rentbook-vault/src/vault.rs (already untracked at start; added dir field + UnlockedVault::change_password), crates/rentbook-vault/tests/password_change.rs (new, inv_s9_*/inv_s7_* tests). blockers.md not edited: the export-deferral line was already present. change_password re-reads the keyfile, checks the current password, builds the replacement with Keyfile::with_new_password, opens it in memory with the new password, then write_atomic; no PRAGMA rekey; rejects an empty new password.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-06T18:32:34Z",
+      "gateRun": [
+        {
+          "name": "build",
+          "command": "cargo build",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "test",
+          "command": "cargo test --workspace",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "clippy",
+          "command": "cargo clippy --workspace --all-targets -- -D warnings",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "fmt",
+          "command": "cargo fmt --check",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "inv_s9",
+          "command": "cargo test -p rentbook-vault inv_s9",
+          "exit": 0,
+          "pass": true
+        }
+      ],
+      "gradeResult": {
+        "phaseId": "vault-password-change",
+        "dimensionScores": [
+          {
+            "dimensionId": "password-change-no-reencrypt",
+            "score": 10,
+            "pass": true,
+            "evidence": "No rekey; with_new_password keeps recovery wrap; in-memory open before write_atomic; inv_s9 compares DB bytes with connection closed both times and recovery-wrap bytes. 10 not 9: the rubric's 10 criterion (wrong current password changes nothing) is proven byte-for-byte by inv_s7_wrong_current_password_changes_no_byte."
+          },
+          {
+            "dimensionId": "password-change-secrets-keep-working",
+            "score": 9,
+            "pass": true,
+            "evidence": "One test: new password unlocks and reads pre-change data, old returns WrongPassword, recovery words unlock. All criteria met."
+          },
+          {
+            "dimensionId": "password-change-guards-current-password",
+            "score": 9,
+            "pass": true,
+            "evidence": "Current password checked against the keyfile re-read from disk before any write; wrong current password gives WrongPassword with keyfile and DB bytes unchanged. All criteria met."
+          }
+        ],
+        "overallPass": true
+      }
     },
     {
       "phaseId": "vault-lock-and-inactivity",
-      "status": "not-started",
-      "attempts": 0,
-      "compensationInvoked": false
+      "status": "awaiting-verification",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-06T18:33:21Z",
+      "baseRef": "a8ff73dbb7677325942e63d702b1c80e1edf7738",
+      "baseDirty": true,
+      "notes": "Already dirty at start (phases 2-5 uncommitted): GLOSSARY.md,crates/rentbook-vault/src/error.rs,crates/rentbook-vault/src/keys.rs,crates/rentbook-vault/src/lib.rs,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/horizons/horizon-05-encrypted-storage-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-05-encrypted-storage-roadmap.status.last_good.json,crates/rentbook-vault/src/database.rs,crates/rentbook-vault/src/keyfile.rs,crates/rentbook-vault/src/migrations/,crates/rentbook-vault/src/settings.rs,crates/rentbook-vault/src/vault.rs,crates/rentbook-vault/tests/database.rs,crates/rentbook-vault/tests/keyfile.rs,crates/rentbook-vault/tests/password_change.rs,crates/rentbook-vault/tests/setup_and_unlock.rs || Changed: crates/rentbook-vault/src/activity_clock.rs (new), src/vault.rs, src/lib.rs, src/keys.rs (unit test only), tests/lock_and_inactivity.rs (new), docs/roadmaps/rentbook/decisions.md, GLOSSARY.md. New files per git: activity_clock.rs, lock_and_inactivity.rs, decisions.md; vault.rs/lib.rs/keys.rs/GLOSSARY.md were already dirty from phases 2-5. Change: ActivityClock trait + System/Fake clocks; UnlockedVault stores the clock (with_clock, record_activity), lock(self)->LockedVault closes the connection and drops MK, lock_if_inactive(self, timeout)->LockOutcome locks at idle >= timeout; DEFAULT_INACTIVITY_TIMEOUT = 15 min; compile_fail doctests (E0277 not Clone, E0382 use after lock, E0599 LockedVault has no connection). keys.rs is unplanned: key bytes are pub(crate), so the zeroize-and-read-back test is a unit test there. decisions.md: the ActivityClock decision was already recorded by PLAN, so only the wipe-scope line was added.",
+      "unplannedFiles": [
+        "crates/rentbook-vault/src/keys.rs"
+      ]
     }
   ]
 }

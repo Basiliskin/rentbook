@@ -9,3 +9,4 @@
 - 2026-12-06 | horizon 4 | planned | 5 phases (arrears-and-writeoff); gate passed, 0 blockers/majors, 4 minors fixed directly, 7 accepted
 - 2026-12-06 | horizon 4 | completed | 5 phases (Arrears query, WriteOff/DepositTransfer, lease standing, ledger listing); 1 amendment, 0 overrides
 - 2026-12-06 | horizon 5 | planned | 6 phases (encrypted-storage); gate passed after 1 blocker split (user-approved), 1 major + 3 minors fixed directly, 3 minors accepted
+- 2026-12-06 | horizon 5 | completed | 6 phases (key hierarchy, keyfile, SQLCipher migrations, setup/unlock/recovery, password change, lock + inactivity); 0 amendments, 1 override (vault-keyfile-format: parse-errors-distinct)

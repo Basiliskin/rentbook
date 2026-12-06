@@ -149,3 +149,15 @@ _Avoid_: Seed phrase, mnemonic, backup code
 **Wrap / re-wrap**:
 To store the master key encrypted under a key-encryption key; a password change re-wraps the master key and re-encrypts nothing else.
 _Avoid_: Re-encrypt (when only the master key is re-locked)
+
+**Keyfile**:
+The small file beside the database that holds the master key wrapped twice (once under the password, once under the recovery key) plus the salt and settings needed to rebuild the password key; it holds no plaintext secret.
+_Avoid_: Key store, wallet, password file
+
+**Vault (Locked / Unlocked)**:
+The encrypted database plus its keyfile in one profile folder. It exists once setup is confirmed; it is Unlocked while the master key is in memory and the database is open, and Locked otherwise.
+_Avoid_: Account, login, session
+
+**Lock / inactivity timeout**:
+Locking closes the database and wipes the master key from memory, leaving the vault Locked until the password or recovery words are entered again. The vault locks itself once the inactivity timeout (15 minutes by default) has passed with no recorded activity.
+_Avoid_: Log out, sign out, sleep

@@ -33,3 +33,4 @@
 - 2026-12-06 | horizon 5 | Security invariants use a new INV-S series (S1–S10, listed in horizon-05 roadmap); tests named inv_s<n>_… — because g10 requires id-named tests
 - 2026-12-06 | horizon 5 | INV-S1–S5: S1 subkeys distinct and stable; S2 recovery words are standard BIP39; S3 keyfile has no plaintext secret, atomic write; S4 DB unreadable without key; S5 migrations idempotent, newer schema rejected
 - 2026-12-06 | horizon 5 | INV-S6–S10: S6 no unlock before setup confirmation; S7 a wrong secret changes nothing; S8 installation currency immutable; S9 password change keeps DB and recovery wrap; S10 lock wipes keys and blocks access
+- 2026-12-06 | horizon 5 | INV-S10 wipe scope: lock drops MK (ZeroizeOnDrop, wipe guaranteed by type, not observed by a test); subkeys are derived per use, never stored. Copies inside SQLCipher or left by moves are out of reach
