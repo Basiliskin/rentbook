@@ -13,3 +13,10 @@
 - 2026-12-06 | horizon 2 | Provider-owned ports return module-local errors; the shared AppError wraps them, so leasing/ and billing/ never import crate::application — because it avoids module cycles
 - 2026-12-06 | horizon 2 | Only renewal activation ends a lease with endReason Renewed (actualEnd = day before renewal start, only while predecessor Active) — because a public renewal flag lets any caller misuse it
 - 2026-12-06 | horizon 2 | RentPoster creates a lease's LeaseLedger on first post and bills from the first period starting on/after trackingStart, never before term.start — because it is the simplest path and matches spec §6.2
+- 2026-12-06 | horizon 3 | Allocations are separate append-only LeaseLedger records (Allocation: credit entry → charge + amount; Release cancels one Allocation by position); entries carry no allocations — one path for payment and auto-apply
+- 2026-12-06 | horizon 3 | After any reversal, spare Credit is re-applied at once to the oldest open charge, so a ledger never holds an open charge and unallocated Credit together — by the user's choice
+- 2026-12-06 | horizon 3 | Positive Adjustment and positive OpeningBalance are charges; negative ones are credit-side; an Adjustment sorts by the RentPeriod of its date; a zero OpeningBalance is neither — by the user's choice
+- 2026-12-06 | horizon 3 | A positive OpeningBalance covers the RentPeriod containing trackingStart − 1 day (start 2025-03-15 → 2025-03; start 2025-03-01 → 2025-02), the month RentPoster skips — user-confirmed
+- 2026-12-06 | horizon 3 | Oldest-first means RentPeriod then LedgerEntryId; when several credit-side entries hold Credit, the oldest by LedgerEntryId pays first — because it is deterministic and auditable
+- 2026-12-06 | horizon 3 | Credit auto-apply runs inside LeaseLedger (post_rent_charge Posted branch, positive add_adjustment), not in RentPoster; outstanding and Credit are derived on read, never cached
+- 2026-12-06 | horizon 3 | Manual allocation override, PaymentRecorded/RentPosted events and an AllocationId stay out of this round — override held back by the user; no consumer for events or ids yet

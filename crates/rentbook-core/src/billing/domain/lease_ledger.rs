@@ -2,6 +2,7 @@ use time::Date;
 
 use crate::shared::{Currency, LeaseId, LedgerEntryId, Money, MoneyError, RentPeriod};
 
+use super::allocation::{self, Allocation};
 use super::errors::BillingError;
 use super::ledger_entry::{EntryKind, LedgerEntry, NewEntry};
 
@@ -19,6 +20,7 @@ pub struct LeaseLedger {
     currency: Currency,
     entries: Vec<LedgerEntry>,
     balance: Money,
+    allocations: Vec<Allocation>,
 }
 
 impl LeaseLedger {
@@ -28,6 +30,7 @@ impl LeaseLedger {
             currency,
             entries: Vec::new(),
             balance: Money::zero(currency),
+            allocations: Vec::new(),
         }
     }
 
@@ -46,6 +49,25 @@ impl LeaseLedger {
     /// The sum of every entry's signed amount; positive means the tenant owes money.
     pub fn balance(&self) -> Money {
         self.balance
+    }
+
+    pub fn allocations(&self) -> &[Allocation] {
+        &self.allocations
+    }
+
+    /// What is still owed on one Charge: its amount minus the allocations to it.
+    pub fn outstanding(&self, charge: LedgerEntryId) -> Result<Money, BillingError> {
+        allocation::outstanding(&self.entries, &self.allocations, charge)
+    }
+
+    /// The part of one payment or other credit-side entry not yet applied to a Charge.
+    pub fn unallocated(&self, credit_entry: LedgerEntryId) -> Result<Money, BillingError> {
+        allocation::unallocated(&self.entries, &self.allocations, credit_entry)
+    }
+
+    /// Money paid but not yet applied to any Charge, across the whole ledger.
+    pub fn credit(&self) -> Result<Money, BillingError> {
+        allocation::credit(&self.entries, &self.allocations, Money::zero(self.currency))
     }
 
     /// The date of the OpeningBalance entry: rent is billed only for periods starting on or
@@ -83,9 +105,10 @@ impl LeaseLedger {
         })
     }
 
-    /// Posts rent for `period` once. Posting again for a period that already has a charge,
-    /// even a reversed one or with a different amount, changes nothing and returns
-    /// `AlreadyPosted`. A wrong charge is corrected with an adjustment, not by re-posting.
+    /// Posts rent for `period` once; existing Credit pays it at once. Posting again for a
+    /// period that already has a charge, even a reversed one or with a different amount,
+    /// changes nothing and returns `AlreadyPosted`. A wrong charge is corrected with an
+    /// adjustment, not by re-posting.
     pub fn post_rent_charge(
         &mut self,
         period: RentPeriod,
@@ -98,14 +121,18 @@ impl LeaseLedger {
         if self.has_rent_charge_for(period) {
             return Ok(PostOutcome::AlreadyPosted);
         }
-        self.append(NewEntry {
-            period: Some(period),
-            ..NewEntry::new(EntryKind::RentCharge, amount, date)
-        })
+        self.append_and_settle(
+            NewEntry {
+                period: Some(period),
+                ..NewEntry::new(EntryKind::RentCharge, amount, date)
+            },
+            Vec::new(),
+        )
         .map(PostOutcome::Posted)
     }
 
-    /// Records money received; it is stored as a negative amount.
+    /// Records money received; it is stored as a negative amount and pays the oldest open
+    /// Charges first. Whatever is left over stays as Credit.
     pub fn record_payment(
         &mut self,
         date: Date,
@@ -115,12 +142,17 @@ impl LeaseLedger {
         if !amount.is_positive() {
             return Err(BillingError::NonPositivePayment(amount));
         }
-        self.append(NewEntry {
-            payer,
-            ..NewEntry::new(EntryKind::Payment, amount.checked_neg()?, date)
-        })
+        self.append_and_settle(
+            NewEntry {
+                payer,
+                ..NewEntry::new(EntryKind::Payment, amount.checked_neg()?, date)
+            },
+            Vec::new(),
+        )
     }
 
+    /// A negative adjustment pays open Charges oldest-first, like a payment; a positive one
+    /// is a Charge that existing Credit pays at once.
     pub fn add_adjustment(
         &mut self,
         date: Date,
@@ -133,12 +165,17 @@ impl LeaseLedger {
         if note.trim().is_empty() {
             return Err(BillingError::MissingAdjustmentNote);
         }
-        self.append(NewEntry {
-            note: Some(note.to_owned()),
-            ..NewEntry::new(EntryKind::Adjustment, signed_amount, date)
-        })
+        self.append_and_settle(
+            NewEntry {
+                note: Some(note.to_owned()),
+                ..NewEntry::new(EntryKind::Adjustment, signed_amount, date)
+            },
+            Vec::new(),
+        )
     }
 
+    /// Cancels an entry by appending its mirror. The entry stops paying and being paid: every
+    /// live Allocation from or to it is released, and spare Credit is re-applied at once.
     pub fn reverse(
         &mut self,
         target_id: LedgerEntryId,
@@ -157,21 +194,55 @@ impl LeaseLedger {
             return Err(BillingError::AlreadyReversed(target_id));
         }
         let signed_amount = target.signed_amount().checked_neg()?;
-        self.append(NewEntry {
-            note,
-            reverses_entry_id: Some(target_id),
-            ..NewEntry::new(EntryKind::Reversal, signed_amount, date)
-        })
+        let releases = allocation::release(&self.allocations, target_id)?;
+        self.append_and_settle(
+            NewEntry {
+                note,
+                reverses_entry_id: Some(target_id),
+                ..NewEntry::new(EntryKind::Reversal, signed_amount, date)
+            },
+            releases,
+        )
     }
 
     fn append(&mut self, new: NewEntry) -> Result<LedgerEntryId, BillingError> {
+        let (entry, balance) = self.prepare(new)?;
+        Ok(self.commit(entry, balance, Vec::new()))
+    }
+
+    /// Appends `new` with `records`, then whatever Allocations leave no open Charge and
+    /// Credit together, or changes nothing on error.
+    fn append_and_settle(
+        &mut self,
+        new: NewEntry,
+        mut records: Vec<Allocation>,
+    ) -> Result<LedgerEntryId, BillingError> {
+        let (entry, balance) = self.prepare(new)?;
+        let with_new: Vec<&LedgerEntry> = self.entries.iter().chain([&entry]).collect();
+        let staged: Vec<Allocation> = self.allocations.iter().chain(&records).copied().collect();
+        records.extend(allocation::settle(&with_new, &staged)?);
+        Ok(self.commit(entry, balance, records))
+    }
+
+    fn prepare(&self, new: NewEntry) -> Result<(LedgerEntry, Money), BillingError> {
         self.ensure_ledger_currency(new.signed_amount)?;
         self.ensure_not_before_opening_balance(new.date)?;
         let balance = self.balance.checked_add(new.signed_amount)?;
         let id = LedgerEntryId::from_raw(self.entries.len() as u64 + 1);
-        self.entries.push(LedgerEntry::new(id, new));
+        Ok((LedgerEntry::new(id, new), balance))
+    }
+
+    fn commit(
+        &mut self,
+        entry: LedgerEntry,
+        balance: Money,
+        records: Vec<Allocation>,
+    ) -> LedgerEntryId {
+        let id = entry.id();
+        self.entries.push(entry);
         self.balance = balance;
-        Ok(id)
+        self.allocations.extend(records);
+        id
     }
 
     fn ensure_ledger_currency(&self, amount: Money) -> Result<(), BillingError> {
@@ -210,6 +281,7 @@ impl LeaseLedger {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::billing::domain::AllocationKind;
     use time::macros::date;
 
     fn ils() -> Currency {
@@ -673,5 +745,757 @@ mod tests {
         charge(&mut ledger, "2026-05", 5_000);
 
         assert_eq!(ledger.last_posted_rent_period(), Some(period("2026-06")));
+    }
+
+    fn pay(ledger: &mut LeaseLedger, minor: i64) -> LedgerEntryId {
+        ledger
+            .record_payment(date!(2026 - 06 - 01), shekels(minor), None)
+            .unwrap()
+    }
+
+    fn signed_minor(record: &Allocation) -> i64 {
+        match record.kind() {
+            AllocationKind::Applied => record.amount().minor(),
+            AllocationKind::Released { .. } => -record.amount().minor(),
+        }
+    }
+
+    fn allocated_to(ledger: &LeaseLedger, charge: LedgerEntryId) -> i64 {
+        ledger
+            .allocations()
+            .iter()
+            .filter(|a| a.charge_entry() == charge)
+            .map(signed_minor)
+            .sum()
+    }
+
+    fn allocated_from(ledger: &LeaseLedger, credit: LedgerEntryId) -> i64 {
+        ledger
+            .allocations()
+            .iter()
+            .filter(|a| a.credit_entry() == credit)
+            .map(signed_minor)
+            .sum()
+    }
+
+    fn live_minor(records: &[Allocation], position: usize) -> i64 {
+        records[position].amount().minor()
+            - records
+                .iter()
+                .filter(|r| {
+                    r.kind()
+                        == AllocationKind::Released {
+                            allocation: position,
+                        }
+                })
+                .map(|r| r.amount().minor())
+                .sum::<i64>()
+    }
+
+    fn is_reversed(ledger: &LeaseLedger, id: LedgerEntryId) -> bool {
+        ledger
+            .entries()
+            .iter()
+            .any(|e| e.reverses_entry_id() == Some(id))
+    }
+
+    fn applied_records(records: &[Allocation]) -> Vec<(LedgerEntryId, LedgerEntryId, i64)> {
+        records
+            .iter()
+            .map(|a| (a.credit_entry(), a.charge_entry(), a.amount().minor()))
+            .collect()
+    }
+
+    fn assert_allocation_identities(ledger: &LeaseLedger) {
+        assert!(ledger
+            .allocations()
+            .iter()
+            .all(|a| a.amount().is_positive()));
+        let mut open_charge = false;
+        for entry in ledger.entries() {
+            if is_reversed(ledger, entry.id()) {
+                assert_eq!(allocated_to(ledger, entry.id()), 0);
+                assert_eq!(allocated_from(ledger, entry.id()), 0);
+                continue;
+            }
+            let amount = entry.signed_amount().minor();
+            if let Ok(outstanding) = ledger.outstanding(entry.id()) {
+                assert_eq!(
+                    amount - allocated_to(ledger, entry.id()),
+                    outstanding.minor()
+                );
+                assert!(
+                    outstanding.minor() >= 0,
+                    "charge {:?} over-allocated",
+                    entry.id()
+                );
+                open_charge |= outstanding.is_positive();
+            }
+            if let Ok(unallocated) = ledger.unallocated(entry.id()) {
+                assert_eq!(
+                    -amount,
+                    allocated_from(ledger, entry.id()) + unallocated.minor()
+                );
+                assert!(
+                    unallocated.minor() >= 0,
+                    "credit {:?} over-allocated",
+                    entry.id()
+                );
+            }
+        }
+        let credit = ledger.credit().unwrap();
+        assert!(
+            !(open_charge && credit.is_positive()),
+            "open charge and credit {credit:?} coexist"
+        );
+    }
+
+    #[test]
+    fn inv_b3_exact_payment_clears_the_charge() {
+        let mut ledger = ledger();
+        let rent = charge(&mut ledger, "2026-01", 5_000);
+        let payment = pay(&mut ledger, 5_000);
+
+        assert_eq!(ledger.outstanding(rent), Ok(shekels(0)));
+        assert_eq!(ledger.unallocated(payment), Ok(shekels(0)));
+        assert_eq!(ledger.credit(), Ok(shekels(0)));
+        assert_allocation_identities(&ledger);
+    }
+
+    #[test]
+    fn inv_b3_partial_payment_leaves_the_rest_outstanding() {
+        let mut ledger = ledger();
+        let rent = charge(&mut ledger, "2026-01", 5_000);
+        let payment = pay(&mut ledger, 2_000);
+
+        assert_eq!(ledger.outstanding(rent), Ok(shekels(3_000)));
+        assert_eq!(ledger.unallocated(payment), Ok(shekels(0)));
+        assert_eq!(ledger.credit(), Ok(shekels(0)));
+        assert_allocation_identities(&ledger);
+    }
+
+    #[test]
+    fn inv_b4_overpayment_keeps_the_leftover_as_credit() {
+        let mut ledger = ledger();
+        let rent = charge(&mut ledger, "2026-01", 5_000);
+        let payment = pay(&mut ledger, 7_500);
+
+        assert_eq!(5_000 - allocated_to(&ledger, rent), 0);
+        assert_eq!(ledger.outstanding(rent), Ok(shekels(0)));
+        assert_eq!(7_500, allocated_from(&ledger, payment) + 2_500);
+        assert_eq!(ledger.unallocated(payment), Ok(shekels(2_500)));
+        assert_eq!(ledger.credit(), Ok(shekels(2_500)));
+        assert_allocation_identities(&ledger);
+    }
+
+    #[test]
+    fn inv_b4_one_payment_spans_two_charges() {
+        let mut ledger = ledger();
+        let january = charge(&mut ledger, "2026-01", 5_000);
+        let february = charge(&mut ledger, "2026-02", 5_000);
+        let payment = pay(&mut ledger, 7_000);
+
+        assert_eq!(5_000 - allocated_to(&ledger, january), 0);
+        assert_eq!(5_000 - allocated_to(&ledger, february), 3_000);
+        assert_eq!(ledger.outstanding(january), Ok(shekels(0)));
+        assert_eq!(ledger.outstanding(february), Ok(shekels(3_000)));
+        assert_eq!(7_000, allocated_from(&ledger, payment));
+        assert_eq!(ledger.unallocated(payment), Ok(shekels(0)));
+        assert_eq!(ledger.allocations().len(), 2);
+        assert_allocation_identities(&ledger);
+    }
+
+    #[test]
+    fn inv_b4_older_credit_pays_before_a_newer_payment() {
+        let mut ledger = ledger();
+        let first = pay(&mut ledger, 1_000);
+        let rent = charge(&mut ledger, "2026-01", 5_000);
+        let second = pay(&mut ledger, 4_500);
+
+        assert_eq!(allocated_from(&ledger, first), 1_000);
+        assert_eq!(allocated_from(&ledger, second), 4_000);
+        assert_eq!(ledger.outstanding(rent), Ok(shekels(0)));
+        assert_eq!(ledger.credit(), Ok(shekels(500)));
+        assert_allocation_identities(&ledger);
+    }
+
+    #[test]
+    fn inv_b4_charges_are_paid_by_period_not_by_posting_order() {
+        let mut ledger = ledger();
+        let april = charge(&mut ledger, "2026-04", 5_000);
+        let march = charge(&mut ledger, "2026-03", 5_000);
+        pay(&mut ledger, 5_000);
+
+        assert_eq!(ledger.outstanding(march), Ok(shekels(0)));
+        assert_eq!(ledger.outstanding(april), Ok(shekels(5_000)));
+        assert_eq!(allocated_to(&ledger, april), 0);
+        assert_allocation_identities(&ledger);
+    }
+
+    #[test]
+    fn inv_b4_same_period_charges_are_paid_by_entry_id() {
+        let mut ledger = ledger();
+        let fee = ledger
+            .add_adjustment(date!(2026 - 03 - 20), shekels(800), "broken window")
+            .unwrap();
+        let rent = charge(&mut ledger, "2026-03", 5_000);
+        pay(&mut ledger, 800);
+
+        assert!(fee < rent);
+        assert_eq!(ledger.outstanding(fee), Ok(shekels(0)));
+        assert_eq!(ledger.outstanding(rent), Ok(shekels(5_000)));
+        assert_allocation_identities(&ledger);
+    }
+
+    #[test]
+    fn inv_b4_negative_adjustment_allocates_like_a_payment() {
+        let mut ledger = ledger();
+        let january = charge(&mut ledger, "2026-01", 5_000);
+        let february = charge(&mut ledger, "2026-02", 5_000);
+        let discount = ledger
+            .add_adjustment(date!(2026 - 02 - 05), shekels(-6_000), "overbilled")
+            .unwrap();
+
+        assert_eq!(ledger.outstanding(january), Ok(shekels(0)));
+        assert_eq!(ledger.outstanding(february), Ok(shekels(4_000)));
+        assert_eq!(allocated_from(&ledger, discount), 6_000);
+        assert_eq!(ledger.unallocated(discount), Ok(shekels(0)));
+        assert_allocation_identities(&ledger);
+    }
+
+    #[test]
+    fn positive_adjustment_is_a_charge_and_allocates_nothing_by_itself() {
+        let mut ledger = ledger();
+        let fee = ledger
+            .add_adjustment(date!(2026 - 02 - 05), shekels(300), "late key return")
+            .unwrap();
+
+        assert!(ledger.allocations().is_empty());
+        assert_eq!(ledger.outstanding(fee), Ok(shekels(300)));
+    }
+
+    #[test]
+    fn inv_b4_positive_opening_balance_is_paid_before_later_rent() {
+        let mut ledger = ledger();
+        let opening = ledger
+            .post_opening_balance(date!(2025 - 03 - 15), shekels(2_000), None)
+            .unwrap();
+        let april =
+            match ledger.post_rent_charge(period("2025-04"), date!(2025 - 04 - 01), shekels(5_000))
+            {
+                Ok(PostOutcome::Posted(id)) => id,
+                other => panic!("expected a posted charge, got {other:?}"),
+            };
+        pay(&mut ledger, 3_000);
+
+        assert_eq!(ledger.outstanding(opening), Ok(shekels(0)));
+        assert_eq!(ledger.outstanding(april), Ok(shekels(4_000)));
+        assert_allocation_identities(&ledger);
+    }
+
+    #[test]
+    fn inv_b4_opening_balance_sorts_under_the_month_before_tracking_start() {
+        let mut ledger = ledger();
+        ledger
+            .post_opening_balance(date!(2025 - 03 - 15), shekels(2_000), None)
+            .unwrap();
+        let february = charge(&mut ledger, "2025-02", 1_000);
+        pay(&mut ledger, 1_000);
+
+        assert_eq!(ledger.outstanding(february), Ok(shekels(0)));
+        assert_allocation_identities(&ledger);
+    }
+
+    #[test]
+    fn inv_b4_opening_balance_on_the_first_shares_the_previous_month_and_wins_on_id() {
+        let mut ledger = ledger();
+        let opening = ledger
+            .post_opening_balance(date!(2025 - 04 - 01), shekels(2_000), None)
+            .unwrap();
+        let march = charge(&mut ledger, "2025-03", 1_000);
+        let april = charge(&mut ledger, "2025-04", 1_000);
+        pay(&mut ledger, 2_000);
+
+        assert_eq!(ledger.outstanding(opening), Ok(shekels(0)));
+        assert_eq!(ledger.outstanding(march), Ok(shekels(1_000)));
+        assert_eq!(ledger.outstanding(april), Ok(shekels(1_000)));
+        assert_allocation_identities(&ledger);
+    }
+
+    #[test]
+    fn inv_b4_negative_opening_balance_is_credit() {
+        let mut ledger = ledger();
+        let opening = ledger
+            .post_opening_balance(date!(2025 - 03 - 15), shekels(-1_500), None)
+            .unwrap();
+
+        assert!(ledger.allocations().is_empty());
+        assert_eq!(ledger.unallocated(opening), Ok(shekels(1_500)));
+        assert_eq!(ledger.credit(), Ok(shekels(1_500)));
+    }
+
+    #[test]
+    fn inv_b4_negative_opening_balance_pays_the_next_posted_charge() {
+        let mut ledger = ledger();
+        let opening = ledger
+            .post_opening_balance(date!(2025 - 03 - 15), shekels(-1_500), None)
+            .unwrap();
+        let rent = charge(&mut ledger, "2026-01", 5_000);
+        let payment = pay(&mut ledger, 1_000);
+
+        assert_eq!(allocated_from(&ledger, opening), 1_500);
+        assert_eq!(allocated_from(&ledger, payment), 1_000);
+        assert_eq!(ledger.outstanding(rent), Ok(shekels(2_500)));
+        assert_allocation_identities(&ledger);
+    }
+
+    #[test]
+    fn zero_opening_balance_is_neither_charge_nor_credit() {
+        let mut ledger = ledger();
+        let opening = ledger
+            .post_opening_balance(date!(2025 - 03 - 15), shekels(0), None)
+            .unwrap();
+
+        assert_eq!(
+            ledger.outstanding(opening),
+            Err(BillingError::NotACharge(opening))
+        );
+        assert_eq!(
+            ledger.unallocated(opening),
+            Err(BillingError::NotCreditSide(opening))
+        );
+    }
+
+    #[test]
+    fn inv_b4_credit_auto_applies_to_next_posted_rent_charge() {
+        let mut ledger = ledger();
+        charge(&mut ledger, "2026-01", 5_000);
+        let payment = pay(&mut ledger, 7_500);
+        let records_before = ledger.allocations().len();
+
+        let february = charge(&mut ledger, "2026-02", 5_000);
+
+        assert_eq!(ledger.outstanding(february), Ok(shekels(2_500)));
+        assert_eq!(ledger.credit(), Ok(shekels(0)));
+        assert_eq!(
+            applied_records(&ledger.allocations()[records_before..]),
+            [(payment, february, 2_500)]
+        );
+        assert_allocation_identities(&ledger);
+    }
+
+    #[test]
+    fn inv_b4_credit_larger_than_the_new_charge_clears_it_and_keeps_the_rest() {
+        let mut ledger = ledger();
+        pay(&mut ledger, 7_000);
+
+        let january = charge(&mut ledger, "2026-01", 5_000);
+
+        assert_eq!(ledger.outstanding(january), Ok(shekels(0)));
+        assert_eq!(ledger.credit(), Ok(shekels(2_000)));
+        assert_allocation_identities(&ledger);
+    }
+
+    #[test]
+    fn inv_b4_partial_credit_leaves_the_new_charge_open() {
+        let mut ledger = ledger();
+        charge(&mut ledger, "2026-01", 5_000);
+        pay(&mut ledger, 6_200);
+        let credit_before = ledger.credit().unwrap();
+
+        let february = charge(&mut ledger, "2026-02", 5_000);
+
+        assert_eq!(credit_before, shekels(1_200));
+        assert_eq!(ledger.outstanding(february), Ok(shekels(3_800)));
+        assert_eq!(ledger.credit(), Ok(shekels(0)));
+        assert_allocation_identities(&ledger);
+    }
+
+    #[test]
+    fn inv_b4_already_posted_rerun_creates_no_allocation() {
+        let mut ledger = ledger();
+        let january = charge(&mut ledger, "2026-01", 5_000);
+        ledger
+            .reverse(january, date!(2026 - 01 - 02), None)
+            .unwrap();
+        charge(&mut ledger, "2026-02", 5_000);
+        pay(&mut ledger, 8_000);
+        let (entries, allocations) = (ledger.entries().len(), ledger.allocations().len());
+        assert_eq!(ledger.credit(), Ok(shekels(3_000)));
+
+        let rerun =
+            ledger.post_rent_charge(period("2026-01"), date!(2026 - 01 - 01), shekels(5_000));
+
+        assert_eq!(rerun, Ok(PostOutcome::AlreadyPosted));
+        assert_eq!(ledger.entries().len(), entries);
+        assert_eq!(ledger.allocations().len(), allocations);
+        assert_eq!(ledger.credit(), Ok(shekels(3_000)));
+    }
+
+    #[test]
+    fn inv_b4_positive_adjustment_consumes_existing_credit() {
+        let mut ledger = ledger();
+        charge(&mut ledger, "2026-01", 5_000);
+        let payment = pay(&mut ledger, 5_500);
+        let credit_before = ledger.credit().unwrap();
+        let records_before = ledger.allocations().len();
+
+        let fee = ledger
+            .add_adjustment(date!(2026 - 02 - 05), shekels(300), "late key return")
+            .unwrap();
+
+        assert_eq!(credit_before, shekels(500));
+        assert_eq!(ledger.outstanding(fee), Ok(shekels(0)));
+        assert_eq!(ledger.credit(), Ok(shekels(200)));
+        assert_eq!(
+            applied_records(&ledger.allocations()[records_before..]),
+            [(payment, fee, 300)]
+        );
+        assert_allocation_identities(&ledger);
+    }
+
+    #[test]
+    fn failed_charge_with_credit_leaves_entries_allocations_and_balance_unchanged() {
+        let mut ledger = ledger();
+        ledger
+            .post_opening_balance(date!(2025 - 03 - 15), shekels(-1_500), None)
+            .unwrap();
+        let (entries, allocations, balance) = (
+            ledger.entries().to_vec(),
+            ledger.allocations().to_vec(),
+            ledger.balance(),
+        );
+
+        let failures = [
+            ledger
+                .post_rent_charge(period("2026-01"), date!(2026 - 01 - 01), dollars(5_000))
+                .map(|_| ()),
+            ledger
+                .post_rent_charge(period("2025-02"), date!(2025 - 02 - 01), shekels(5_000))
+                .map(|_| ()),
+            ledger
+                .add_adjustment(date!(2026 - 01 - 05), dollars(300), "fee")
+                .map(|_| ()),
+        ];
+
+        assert!(failures.iter().all(Result::is_err), "{failures:?}");
+        assert_eq!(ledger.entries(), entries.as_slice());
+        assert_eq!(ledger.allocations(), allocations.as_slice());
+        assert_eq!(ledger.balance(), balance);
+        assert_eq!(ledger.credit(), Ok(shekels(1_500)));
+    }
+
+    #[test]
+    fn inv_b3_reads_on_unknown_or_wrong_side_entries_are_errors() {
+        let mut ledger = ledger();
+        let rent = charge(&mut ledger, "2026-01", 5_000);
+        let payment = pay(&mut ledger, 1_000);
+        let unknown = LedgerEntryId::from_raw(99);
+
+        assert_eq!(
+            ledger.outstanding(payment),
+            Err(BillingError::NotACharge(payment))
+        );
+        assert_eq!(
+            ledger.unallocated(rent),
+            Err(BillingError::NotCreditSide(rent))
+        );
+        assert_eq!(
+            ledger.outstanding(unknown),
+            Err(BillingError::UnknownEntry(unknown))
+        );
+        assert_eq!(
+            ledger.unallocated(unknown),
+            Err(BillingError::UnknownEntry(unknown))
+        );
+    }
+
+    #[test]
+    fn failed_payment_leaves_entries_allocations_and_balance_unchanged() {
+        let mut ledger = ledger();
+        ledger
+            .post_opening_balance(date!(2025 - 03 - 15), shekels(2_000), None)
+            .unwrap();
+        charge(&mut ledger, "2026-01", 5_000);
+        pay(&mut ledger, 6_000);
+        charge(&mut ledger, "2026-02", 5_000);
+        let (entries, allocations, balance) = (
+            ledger.entries().to_vec(),
+            ledger.allocations().to_vec(),
+            ledger.balance(),
+        );
+
+        let failures = [
+            ledger.record_payment(date!(2026 - 06 - 01), dollars(100), None),
+            ledger.record_payment(date!(2025 - 03 - 01), shekels(100), None),
+            ledger.add_adjustment(date!(2026 - 06 - 01), dollars(-100), "refund"),
+        ];
+
+        assert!(failures.iter().all(Result::is_err), "{failures:?}");
+        assert_eq!(ledger.entries(), entries.as_slice());
+        assert_eq!(ledger.allocations(), allocations.as_slice());
+        assert_eq!(ledger.balance(), balance);
+    }
+
+    fn reverse_on(ledger: &mut LeaseLedger, id: LedgerEntryId) {
+        ledger.reverse(id, date!(2026 - 07 - 01), None).unwrap();
+    }
+
+    fn releases_since(
+        ledger: &LeaseLedger,
+        start: usize,
+    ) -> Vec<(usize, LedgerEntryId, LedgerEntryId, i64)> {
+        ledger.allocations()[start..]
+            .iter()
+            .filter_map(|r| match r.kind() {
+                AllocationKind::Released { allocation } => Some((
+                    allocation,
+                    r.credit_entry(),
+                    r.charge_entry(),
+                    r.amount().minor(),
+                )),
+                AllocationKind::Applied => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn inv_b4_reversing_a_fully_allocated_payment_reopens_its_charges() {
+        let mut ledger = ledger();
+        let jan = charge(&mut ledger, "2026-01", 5_000);
+        let feb = charge(&mut ledger, "2026-02", 5_000);
+        let payment = pay(&mut ledger, 10_000);
+
+        reverse_on(&mut ledger, payment);
+
+        assert_eq!(
+            releases_since(&ledger, 2),
+            vec![(0, payment, jan, 5_000), (1, payment, feb, 5_000)]
+        );
+        assert_eq!(ledger.outstanding(jan), Ok(shekels(5_000)));
+        assert_eq!(ledger.outstanding(feb), Ok(shekels(5_000)));
+        assert_eq!(ledger.unallocated(payment), Ok(shekels(0)));
+        assert_eq!(ledger.credit(), Ok(shekels(0)));
+        assert_allocation_identities(&ledger);
+    }
+
+    #[test]
+    fn inv_b4_reversing_a_payment_releases_its_later_auto_applied_allocation() {
+        let mut ledger = ledger();
+        let jan = charge(&mut ledger, "2026-01", 5_000);
+        let payment = pay(&mut ledger, 8_000);
+        let feb = charge(&mut ledger, "2026-02", 5_000);
+        assert_eq!(
+            applied_records(ledger.allocations()),
+            vec![(payment, jan, 5_000), (payment, feb, 3_000)]
+        );
+
+        reverse_on(&mut ledger, payment);
+
+        assert_eq!(
+            releases_since(&ledger, 2),
+            vec![(0, payment, jan, 5_000), (1, payment, feb, 3_000)]
+        );
+        assert_eq!(live_minor(ledger.allocations(), 0), 0);
+        assert_eq!(live_minor(ledger.allocations(), 1), 0);
+        assert_eq!(ledger.outstanding(jan), Ok(shekels(5_000)));
+        assert_eq!(ledger.outstanding(feb), Ok(shekels(5_000)));
+        assert_allocation_identities(&ledger);
+    }
+
+    #[test]
+    fn inv_b4_reversing_an_allocated_rent_charge_reapplies_its_credit_to_the_next_open_charge() {
+        let mut ledger = ledger();
+        let jan = charge(&mut ledger, "2026-01", 5_000);
+        let feb = charge(&mut ledger, "2026-02", 5_000);
+        let payment = pay(&mut ledger, 5_000);
+
+        reverse_on(&mut ledger, jan);
+
+        assert_eq!(releases_since(&ledger, 1), vec![(0, payment, jan, 5_000)]);
+        assert_eq!(
+            ledger.allocations().last().map(|a| (
+                a.kind(),
+                a.credit_entry(),
+                a.charge_entry(),
+                a.amount()
+            )),
+            Some((AllocationKind::Applied, payment, feb, shekels(5_000)))
+        );
+        assert_eq!(ledger.outstanding(feb), Ok(shekels(0)));
+        assert_eq!(ledger.outstanding(jan), Ok(shekels(0)));
+        assert_eq!(ledger.credit(), Ok(shekels(0)));
+        assert_allocation_identities(&ledger);
+    }
+
+    #[test]
+    fn inv_b4_reversing_an_allocated_rent_charge_without_other_open_charges_leaves_credit() {
+        let mut ledger = ledger();
+        let jan = charge(&mut ledger, "2026-01", 5_000);
+        let payment = pay(&mut ledger, 5_000);
+
+        reverse_on(&mut ledger, jan);
+
+        assert_eq!(ledger.unallocated(payment), Ok(shekels(5_000)));
+        assert_eq!(ledger.credit(), Ok(shekels(5_000)));
+        assert_eq!(
+            ledger.post_rent_charge(period("2026-01"), date!(2026 - 07 - 02), shekels(5_000)),
+            Ok(PostOutcome::AlreadyPosted)
+        );
+        assert_allocation_identities(&ledger);
+    }
+
+    #[test]
+    fn inv_b4_reversing_a_positive_opening_balance_frees_the_payment_for_rent() {
+        let mut ledger = ledger();
+        let opening = ledger
+            .post_opening_balance(date!(2025 - 12 - 15), shekels(2_000), None)
+            .unwrap();
+        let jan = charge(&mut ledger, "2026-01", 5_000);
+        let payment = pay(&mut ledger, 4_000);
+        assert_eq!(ledger.outstanding(jan), Ok(shekels(3_000)));
+
+        reverse_on(&mut ledger, opening);
+
+        assert_eq!(ledger.outstanding(opening), Ok(shekels(0)));
+        assert_eq!(ledger.outstanding(jan), Ok(shekels(1_000)));
+        assert_eq!(ledger.unallocated(payment), Ok(shekels(0)));
+        assert_allocation_identities(&ledger);
+    }
+
+    #[test]
+    fn inv_b4_reversing_a_negative_opening_balance_reopens_the_rent_it_paid() {
+        let mut ledger = ledger();
+        let opening = ledger
+            .post_opening_balance(date!(2025 - 12 - 15), shekels(-1_500), None)
+            .unwrap();
+        let jan = charge(&mut ledger, "2026-01", 5_000);
+        assert_eq!(ledger.outstanding(jan), Ok(shekels(3_500)));
+
+        reverse_on(&mut ledger, opening);
+
+        assert_eq!(ledger.outstanding(jan), Ok(shekels(5_000)));
+        assert_eq!(ledger.unallocated(opening), Ok(shekels(0)));
+        assert_eq!(ledger.credit(), Ok(shekels(0)));
+        assert_allocation_identities(&ledger);
+    }
+
+    #[test]
+    fn inv_b4_reversing_a_positive_adjustment_returns_its_credit_to_open_rent() {
+        let mut ledger = ledger();
+        let payment = pay(&mut ledger, 300);
+        let fee = ledger
+            .add_adjustment(date!(2026 - 06 - 02), shekels(250), "late fee")
+            .unwrap();
+        let jul = ledger
+            .post_rent_charge(period("2026-07"), date!(2026 - 06 - 03), shekels(5_000))
+            .unwrap();
+        let PostOutcome::Posted(jul) = jul else {
+            panic!("expected a posted charge");
+        };
+        assert_eq!(ledger.outstanding(jul), Ok(shekels(4_950)));
+
+        reverse_on(&mut ledger, fee);
+
+        assert_eq!(ledger.outstanding(fee), Ok(shekels(0)));
+        assert_eq!(ledger.outstanding(jul), Ok(shekels(4_700)));
+        assert_eq!(ledger.unallocated(payment), Ok(shekels(0)));
+        assert_allocation_identities(&ledger);
+    }
+
+    #[test]
+    fn inv_b4_reversing_a_negative_adjustment_reopens_the_charge_it_paid() {
+        let mut ledger = ledger();
+        let jan = charge(&mut ledger, "2026-01", 5_000);
+        let refund = ledger
+            .add_adjustment(date!(2026 - 06 - 02), shekels(-700), "broken heater")
+            .unwrap();
+        assert_eq!(ledger.outstanding(jan), Ok(shekels(4_300)));
+
+        reverse_on(&mut ledger, refund);
+
+        assert_eq!(ledger.outstanding(jan), Ok(shekels(5_000)));
+        assert_eq!(ledger.unallocated(refund), Ok(shekels(0)));
+        assert_allocation_identities(&ledger);
+    }
+
+    #[test]
+    fn inv_b4_reversed_entry_never_pays_or_is_paid_again() {
+        let mut ledger = ledger();
+        let jan = charge(&mut ledger, "2026-01", 5_000);
+        let payment = pay(&mut ledger, 9_000);
+        reverse_on(&mut ledger, payment);
+        reverse_on(&mut ledger, jan);
+        let after_reversals = ledger.allocations().len();
+
+        let feb = charge(&mut ledger, "2026-02", 5_000);
+        let refund = pay(&mut ledger, 2_000);
+        ledger
+            .add_adjustment(date!(2026 - 07 - 02), shekels(-500), "repair")
+            .unwrap();
+
+        assert!(ledger.allocations()[after_reversals..]
+            .iter()
+            .all(|a| !a.involves(payment) && !a.involves(jan)));
+        assert_eq!(ledger.outstanding(feb), Ok(shekels(2_500)));
+        assert_eq!(ledger.unallocated(refund), Ok(shekels(0)));
+        assert_allocation_identities(&ledger);
+    }
+
+    #[test]
+    fn correction_via_reversal_leaves_full_audit_trail_original_untouched() {
+        let mut ledger = ledger();
+        charge(&mut ledger, "2026-01", 5_000);
+        let payment = pay(&mut ledger, 8_000);
+        charge(&mut ledger, "2026-02", 5_000);
+        let entries_before = ledger.entries().to_vec();
+        let records_before = ledger.allocations().to_vec();
+        let original = ledger.entries()[1].clone();
+
+        let reversal = ledger
+            .reverse(payment, date!(2026 - 07 - 01), Some("bounced".into()))
+            .unwrap();
+
+        assert!(ledger.entries().starts_with(&entries_before));
+        assert!(ledger.allocations().starts_with(&records_before));
+        assert_eq!(ledger.entries()[1], original);
+        let reversal_entry = ledger.entries().last().unwrap();
+        assert_eq!(reversal_entry.id(), reversal);
+        assert_eq!(reversal_entry.reverses_entry_id(), Some(payment));
+        let releases = releases_since(&ledger, records_before.len());
+        assert_eq!(releases.len(), 2);
+        for (position, credit_entry, charge_entry, amount) in releases {
+            let released = &records_before[position];
+            assert_eq!(released.kind(), AllocationKind::Applied);
+            assert_eq!(
+                (released.credit_entry(), released.charge_entry()),
+                (credit_entry, charge_entry)
+            );
+            assert!(amount > 0 && amount <= live_minor(&records_before, position));
+        }
+    }
+
+    #[test]
+    fn failed_reversal_of_an_allocated_entry_leaves_entries_allocations_and_balance_unchanged() {
+        let mut ledger = ledger();
+        ledger
+            .post_opening_balance(date!(2026 - 01 - 01), shekels(0), None)
+            .unwrap();
+        charge(&mut ledger, "2026-01", 5_000);
+        let payment = pay(&mut ledger, 8_000);
+        charge(&mut ledger, "2026-02", 5_000);
+        let (entries, allocations, balance) = (
+            ledger.entries().to_vec(),
+            ledger.allocations().to_vec(),
+            ledger.balance(),
+        );
+
+        assert!(matches!(
+            ledger.reverse(payment, date!(2025 - 12 - 31), None),
+            Err(BillingError::DatedBeforeOpeningBalance { .. })
+        ));
+        assert_eq!(ledger.entries(), entries.as_slice());
+        assert_eq!(ledger.allocations(), allocations.as_slice());
+        assert_eq!(ledger.balance(), balance);
     }
 }

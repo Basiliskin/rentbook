@@ -2,12 +2,14 @@ use thiserror::Error;
 
 use time::Date;
 
-use crate::shared::{LedgerEntryId, Money, MoneyError};
+use crate::shared::{LedgerEntryId, Money, MoneyError, RentPeriodError};
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum BillingError {
     #[error(transparent)]
     Money(#[from] MoneyError),
+    #[error(transparent)]
+    Period(#[from] RentPeriodError),
     #[error("a rent charge must be greater than zero, got {0:?}")]
     NonPositiveRentCharge(Money),
     #[error("a payment must be greater than zero, got {0:?}")]
@@ -26,4 +28,8 @@ pub enum BillingError {
     CannotReverseReversal(LedgerEntryId),
     #[error("entry {0:?} has already been reversed")]
     AlreadyReversed(LedgerEntryId),
+    #[error("entry {0:?} is not a charge")]
+    NotACharge(LedgerEntryId),
+    #[error("entry {0:?} is not a payment or other credit-side entry")]
+    NotCreditSide(LedgerEntryId),
 }

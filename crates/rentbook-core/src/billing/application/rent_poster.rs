@@ -47,7 +47,8 @@ mod tests {
     };
     use crate::leasing::domain::NewLease;
     use crate::shared::{
-        Currency, DateRange, FixedClock, LeaseId, Money, RentPeriod, TenantId, UnitId,
+        Currency, DateRange, FixedClock, LeaseId, LedgerEntryId, Money, RentPeriod, TenantId,
+        UnitId,
     };
 
     fn lease_id() -> LeaseId {
@@ -317,6 +318,53 @@ mod tests {
         assert_eq!(ledger.entries()[0].kind(), EntryKind::OpeningBalance);
         assert_eq!(ledger.tracking_start(), Some(date!(2026 - 03 - 01)));
         assert_eq!(ledger.balance(), shekels(70_000 + 450_000));
+    }
+
+    fn record_payment(uow: &mut InMemoryUnitOfWork, date: Date, amount: Money) -> LedgerEntryId {
+        uow.run(
+            |tx| {
+                let (_, ledgers) = tx.parts();
+                let mut ledger = ledgers.get(lease_id()).unwrap();
+                let payment = ledger.record_payment(date, amount, None)?;
+                ledgers.save(ledger);
+                Ok((payment, Vec::<()>::new()))
+            },
+            &[],
+        )
+        .unwrap()
+    }
+
+    fn rent_charge_for(ledger: &LeaseLedger, month: &str) -> LedgerEntryId {
+        ledger
+            .entries()
+            .iter()
+            .find(|entry| {
+                entry.kind() == EntryKind::RentCharge && entry.period() == Some(period(month))
+            })
+            .map(|entry| entry.id())
+            .unwrap()
+    }
+
+    #[test]
+    fn overpayment_leaves_a_credit_that_auto_applies_to_the_next_posted_charge() {
+        let mut uow = Setup::new(date!(2026 - 03 - 01), date!(2027 - 02 - 28)).active();
+        assert_eq!(post(&mut uow, date!(2026 - 03 - 10)), Ok(1));
+        let payment = record_payment(&mut uow, date!(2026 - 03 - 05), shekels(600_000));
+        let credit_before = uow.ledger(lease_id()).unwrap().credit().unwrap();
+        let records_before = uow.ledger(lease_id()).unwrap().allocations().len();
+
+        assert_eq!(post(&mut uow, date!(2026 - 04 - 10)), Ok(1));
+
+        let ledger = uow.ledger(lease_id()).unwrap();
+        let april = rent_charge_for(ledger, "2026-04");
+        assert_eq!(credit_before, shekels(150_000));
+        assert_eq!(ledger.outstanding(april), Ok(shekels(450_000 - 150_000)));
+        assert_eq!(ledger.credit(), Ok(shekels(0)));
+        let applied = &ledger.allocations()[records_before..];
+        assert_eq!(applied.len(), 1);
+        assert_eq!(applied[0].credit_entry(), payment);
+        assert_eq!(applied[0].charge_entry(), april);
+        assert_eq!(applied[0].amount(), shekels(150_000));
     }
 
     #[test]

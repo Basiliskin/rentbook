@@ -37,8 +37,28 @@ Free-text note on a payment saying who sent the money, which may be a tenant or 
 _Avoid_: Tenant (when meaning whoever paid)
 
 **Outstanding**:
-What a lease still owes, tracked per lease as a whole, never split per tenant.
+What a lease still owes, tracked per lease as a whole, never split per tenant. Each Charge also has its own outstanding amount: the Charge minus the Allocations made to it.
 _Avoid_: Tenant balance, debt
+
+**Charge**:
+A ledger entry that adds to what a lease owes and can be paid off: a rent charge, a positive adjustment, or a positive opening balance.
+_Avoid_: Bill, invoice, debit
+
+**Credit-side entry**:
+A ledger entry whose money can pay off Charges: a payment, a negative adjustment, or a negative opening balance.
+_Avoid_: Credit note, refund
+
+**Allocation**:
+A record that part of one credit-side entry paid part of one Charge. Payments pay the oldest open Charge first, by rent period and then by entry order.
+_Avoid_: Application, matching, settlement
+
+**Release**:
+A record that cancels all or part of an earlier Allocation, so its money is free again. Allocations are never edited or deleted.
+_Avoid_: Unallocation, undo
+
+**Credit**:
+Money from credit-side entries that has not yet been allocated to any Charge.
+_Avoid_: Overpayment (as the record name), prepayment, balance (when meaning credit)
 
 ### Deposits
 

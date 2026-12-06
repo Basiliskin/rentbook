@@ -1,0 +1,227 @@
+{
+  "roadmapFile": "docs/roadmaps/rentbook/horizons/horizon-03-payment-allocation-roadmap.json",
+  "roadmapTask": "Slice 1 round 3 of Rentbook: payment allocation. First settle the open questions about how allocations are stored, how payment and charge reversals unwind them, and what month a positive opening balance covers. Then record a payment that pays the oldest charges first and keeps any leftover as credit, apply that credit automatically when the rent poster posts a new charge, reverse payments and charges that have allocations, and add the INV-B4 property test. Hold back manual allocation override, DepositTransfer/WriteOff, the Arrears view, persistence and UI.",
+  "createdAt": "2026-12-06T12:59:30Z",
+  "updatedAt": "2026-12-06T13:16:08Z",
+  "roadmapRevision": 0,
+  "phases": [
+    {
+      "phaseId": "allocation-records-and-oldest-first-payment",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-06T12:59:30Z",
+      "baseRef": "a942361246c4729996e2aee6f6201abd003f9662",
+      "baseDirty": true,
+      "notes": "Already dirty at start: docs/roadmaps/rentbook/{blockers,decisions,discoveries,state}.md, horizons/horizon-03-payment-allocation-roadmap.{json,md} (PLAN output). Changed: crates/rentbook-core/src/billing/domain/{allocation.rs (new), lease_ledger.rs, errors.rs, mod.rs}, GLOSSARY.md. New allocation.rs: Allocation record (kind Applied, slot for Release), charge/credit-side classification, sort period (OB = month of date-1, Adjustment = month of date), settle oldest-first by (RentPeriod, LedgerEntryId) against oldest credit by id. LeaseLedger: private allocations Vec; record_payment and negative add_adjustment go through prepare -> settle on entries+new entry -> commit, so a failure mutates nothing; read methods allocations(), outstanding(), unallocated(), credit(). BillingError gains Period, NotACharge, NotCreditSide. Amendment 1: credit() returns Result (see amendments). Local gates green: cargo test --workspace, clippy -D warnings, fmt --check.",
+      "unplannedFiles": [],
+      "amendments": [
+        {
+          "at": "2026-12-06T13:03:10Z",
+          "by": "execute",
+          "reason": "Contract said credit() -> Money. Total Credit is a sum of per-entry unallocated amounts in checked i64 Money math, which can overflow; the repo forbids unwrap in production code, so it returns Result<Money, BillingError>.",
+          "grounding": "Money API: checked_add returns Result<Money, MoneyError> (crates/rentbook-core/src/shared/money.rs); guard g5 requires checked arithmetic.",
+          "before": {
+            "changes": [
+              "Create billing/domain/allocation.rs. Define an immutable Allocation record { credit_entry: LedgerEntryId, charge_entry: LedgerEntryId, amount: Money (always > 0) } deriving Debug, Clone, PartialEq, Eq, the same traits as LeaseLedger. Leave a record kind or enum slot so the next-but-one phase can add a Release record (an append-only cancellation of all or part of an earlier Allocation) without reshaping the list.",
+              "In allocation.rs add pure functions that take the entries and records slices: classify an entry as a Charge (RentCharge, positive Adjustment, positive OpeningBalance) or a credit-side entry (Payment, negative Adjustment, negative OpeningBalance). Zero OpeningBalance and Reversal entries are neither, and a reversed entry is inactive. Derive the sort period: RentCharge uses its stored period, Adjustment uses RentPeriod::of(date), and OpeningBalance uses RentPeriod::of(date.previous_day()), i.e. the month containing trackingStart − 1 day. Every derivation is fallible, so no unwrap or expect in production code.",
+              "In allocation.rs add a pure settle function that returns the new Allocation records needed so that no open Charge and Credit exist together. It pairs the oldest credit-side entry with Credit (ordered by LedgerEntryId) with the oldest open Charge (ordered by RentPeriod, then LedgerEntryId; do not assume the OpeningBalance is the earliest). It computes everything before anything is mutated and uses only checked i64 Money arithmetic. Money has no Ord, so compare via .minor() or add one small checked helper.",
+              "Add BillingError::Period(#[from] RentPeriodError) to errors.rs if period derivation needs it. Do not change AppError.",
+              "In LeaseLedger add a private allocations: Vec<Allocation> field. Call settle in record_payment and add_adjustment (negative amount) after the entry is built, and push the entry and its records together so that a failed operation leaves neither. Keep every public signature unchanged and keep balance = Σ entries exactly as it is.",
+              "Add public derived read methods to LeaseLedger: allocations() -> &[Allocation], outstanding(charge_id) -> Result<Money> (Charge amount minus live allocations, INV-B3), unallocated(credit_id) -> Result<Money>, and credit() -> Money (total Credit). Re-export Allocation from billing/domain/mod.rs.",
+              "Add inline tests in allocation.rs and lease_ledger.rs named inv_b3_… / inv_b4_… for: exact payment, partial payment, overpayment leaving Credit, a payment spanning two Charges, a same-period tie-break by entry id, a negative Adjustment allocating like a payment, a positive OpeningBalance being paid before later rent, a negative OpeningBalance showing as Credit, and the OpeningBalance-period rule with a mid-month trackingStart example (trackingStart 2025-03-15 gives OpeningBalance period 2025-03).",
+              "In GLOSSARY.md add Allocation, Release, Charge, Credit-side entry and Credit, and clarify Outstanding per Charge next to the existing per-lease Outstanding."
+            ]
+          },
+          "after": {
+            "changes": [
+              "Create billing/domain/allocation.rs. Define an immutable Allocation record { credit_entry: LedgerEntryId, charge_entry: LedgerEntryId, amount: Money (always > 0) } deriving Debug, Clone, PartialEq, Eq, the same traits as LeaseLedger. Leave a record kind or enum slot so the next-but-one phase can add a Release record (an append-only cancellation of all or part of an earlier Allocation) without reshaping the list.",
+              "In allocation.rs add pure functions that take the entries and records slices: classify an entry as a Charge (RentCharge, positive Adjustment, positive OpeningBalance) or a credit-side entry (Payment, negative Adjustment, negative OpeningBalance). Zero OpeningBalance and Reversal entries are neither, and a reversed entry is inactive. Derive the sort period: RentCharge uses its stored period, Adjustment uses RentPeriod::of(date), and OpeningBalance uses RentPeriod::of(date.previous_day()), i.e. the month containing trackingStart − 1 day. Every derivation is fallible, so no unwrap or expect in production code.",
+              "In allocation.rs add a pure settle function that returns the new Allocation records needed so that no open Charge and Credit exist together. It pairs the oldest credit-side entry with Credit (ordered by LedgerEntryId) with the oldest open Charge (ordered by RentPeriod, then LedgerEntryId; do not assume the OpeningBalance is the earliest). It computes everything before anything is mutated and uses only checked i64 Money arithmetic. Money has no Ord, so compare via .minor() or add one small checked helper.",
+              "Add BillingError::Period(#[from] RentPeriodError) to errors.rs if period derivation needs it. Do not change AppError.",
+              "In LeaseLedger add a private allocations: Vec<Allocation> field. Call settle in record_payment and add_adjustment (negative amount) after the entry is built, and push the entry and its records together so that a failed operation leaves neither. Keep every public signature unchanged and keep balance = Σ entries exactly as it is.",
+              "Add public derived read methods to LeaseLedger: allocations() -> &[Allocation], outstanding(charge_id) -> Result<Money> (Charge amount minus live allocations, INV-B3), unallocated(credit_id) -> Result<Money>, and credit() -> Result<Money, BillingError> (total Credit). Re-export Allocation from billing/domain/mod.rs.",
+              "Add inline tests in allocation.rs and lease_ledger.rs named inv_b3_… / inv_b4_… for: exact payment, partial payment, overpayment leaving Credit, a payment spanning two Charges, a same-period tie-break by entry id, a negative Adjustment allocating like a payment, a positive OpeningBalance being paid before later rent, a negative OpeningBalance showing as Credit, and the OpeningBalance-period rule with a mid-month trackingStart example (trackingStart 2025-03-15 gives OpeningBalance period 2025-03).",
+              "In GLOSSARY.md add Allocation, Release, Charge, Credit-side entry and Credit, and clarify Outstanding per Charge next to the existing per-lease Outstanding."
+            ]
+          }
+        }
+      ],
+      "completedAt": "2026-12-06T13:04:24Z",
+      "gateRun": "build: pass; test: pass; clippy: pass; fmt: pass",
+      "gradeResult": {
+        "phaseId": "allocation-records-and-oldest-first-payment",
+        "dimensionScores": [
+          {
+            "dimensionId": "oldest-first-ordering-and-period-rule",
+            "score": 10,
+            "pass": true,
+            "evidence": "Every ordering rule has a named test, plus extra tests for the 1st-of-month OB tie, an earlier-period charge ahead of the OB, credit-side ordering and Date::MIN -> BillingError::Period."
+          },
+          {
+            "dimensionId": "inv-b3-b4-on-read",
+            "score": 9,
+            "pass": true,
+            "evidence": "Derived reads, no cached fields; identity helper sums allocations(); errors on unknown/wrong side tested. Not 10: a few tests skip the identity helper."
+          },
+          {
+            "dimensionId": "all-or-nothing-checked-money",
+            "score": 9,
+            "pass": true,
+            "evidence": "prepare -> settle -> commit; failure test asserts entries/allocations/balance unchanged. Not 10: settle error path not exercised by a test."
+          },
+          {
+            "dimensionId": "domain-layer-purity-and-compat",
+            "score": 9,
+            "pass": true,
+            "evidence": "Imports only std/crate::shared/super; public signatures unchanged; re-exports and glossary present."
+          }
+        ],
+        "overallPass": true
+      }
+    },
+    {
+      "phaseId": "credit-auto-apply-on-new-charge",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-06T13:05:40Z",
+      "baseRef": "a942361246c4729996e2aee6f6201abd003f9662",
+      "baseDirty": true,
+      "notes": "Already dirty at start (phase allocation-records-and-oldest-first-payment, uncommitted, plus planning docs): GLOSSARY.md, billing/domain/{errors.rs,lease_ledger.rs,mod.rs,allocation.rs}, docs/roadmaps/rentbook/{blockers,decisions,discoveries,state}.md, horizon-03 roadmap files. | Changed (this phase): crates/rentbook-core/src/billing/domain/lease_ledger.rs, crates/rentbook-core/src/billing/application/rent_poster.rs. post_rent_charge's Posted branch and every add_adjustment now go through append_and_settle, so existing Credit pays a newly posted RentCharge or positive Adjustment within the same call; the AlreadyPosted early return comes before it. post_due_rent unchanged. Added 6 inline lease_ledger tests plus the rent_poster AC test overpayment_leaves_a_credit_that_auto_applies_to_the_next_posted_charge; renamed phase-0 test inv_b4_negative_opening_balance_pays_on_the_next_payment to ..._pays_the_next_posted_charge (OB credit now pays on charge post). Phase-only diff (lease_ledger.rs was already dirty from phase 0): /private/tmp/claude-501/s/413369320802/scratchpad/phase1.diff",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-06T13:07:57Z",
+      "gateRun": "build: pass, test: pass, clippy: pass, fmt: pass",
+      "gradeResult": {
+        "phaseId": "credit-auto-apply-on-new-charge",
+        "dimensionScores": [
+          {
+            "dimensionId": "slice1-overpayment-auto-applies",
+            "score": 10,
+            "pass": true,
+            "evidence": "AC test passes via post()/post_due_rent; asserts outstanding(april)=450_000-150_000, credit()=0 and the single new Allocation (payment -> April, 150_000) — the 10 descriptor. post_due_rent unchanged (diff touches tests only)."
+          },
+          {
+            "dimensionId": "already-posted-is-a-no-op",
+            "score": 8,
+            "pass": true,
+            "evidence": "AlreadyPosted early return precedes append_and_settle; inv_b4_already_posted_rerun_creates_no_allocation asserts entries/allocations/credit unchanged. Gaps: aggregate-level only, and the re-run scenario has no open charge for Credit to pay, so the test would not catch settle running on AlreadyPosted."
+          },
+          {
+            "dimensionId": "positive-adjustment-and-partial-credit",
+            "score": 10,
+            "pass": true,
+            "evidence": "Positive adjustment consumes credit (500->200, record payment->fee 300); partial credit leaves Feb outstanding 3,800 and credit 0; failed_charge_with_credit test covers all-or-nothing on both entry points (foreign currency, before-OB date) — the 10 descriptor."
+          }
+        ],
+        "overallPass": true
+      }
+    },
+    {
+      "phaseId": "reversal-releases-allocations",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-06T13:09:33Z",
+      "baseRef": "a942361246c4729996e2aee6f6201abd003f9662",
+      "baseDirty": true,
+      "notes": "Already dirty at start (phases 0-1 uncommitted, plus planning docs): GLOSSARY.md, billing/application/rent_poster.rs, billing/domain/{errors.rs,lease_ledger.rs,mod.rs,allocation.rs}, docs/roadmaps/rentbook/{blockers,decisions,discoveries,state}.md, horizon-03 roadmap files. Phase-start copies of allocation.rs and lease_ledger.rs: /private/tmp/claude-501/s/754663295118/scratchpad/p2/ | Changed (this phase): crates/rentbook-core/src/billing/domain/allocation.rs, crates/rentbook-core/src/billing/domain/lease_ledger.rs. AllocationKind gains Released{allocation: position}; a Release repeats the Applied record's credit/charge entries with a positive amount. Live = applied minus released; outstanding/unallocated/credit/settle use live sums; a reversed entry reports outstanding/unallocated 0. New pure release(records, id) returns Releases for every live Applied record from or to the entry, in record order. reverse() computes releases, then append_and_settle(entry, releases) stages releases + settle re-apply before committing anything; signature unchanged. 14 new tests (3 in allocation.rs, 11 in lease_ledger.rs incl. correction_via_reversal_leaves_full_audit_trail_original_untouched); test helpers now count live amounts. Local gates green: cargo test, clippy -D warnings, fmt --check. Phase-only diff: /private/tmp/claude-501/s/754663295118/scratchpad/p2/phase2.diff | Graded by helper: 4/4 dimensions 10, all evidence cites the rubric's stated 10; none re-scored.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-06T13:12:40Z",
+      "gateRun": [
+        {
+          "name": "build",
+          "command": "cargo build",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "test",
+          "command": "cargo test --workspace",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "clippy",
+          "command": "cargo clippy --workspace --all-targets -- -D warnings",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "fmt",
+          "command": "cargo fmt --check",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "g10-repo-guard",
+          "command": "covered by the four gates above",
+          "exit": 0,
+          "pass": true
+        }
+      ],
+      "gradeResult": {
+        "phaseId": "reversal-releases-allocations",
+        "dimensionScores": [
+          {
+            "dimensionId": "slice1-audit-trail-original-untouched",
+            "score": 10,
+            "pass": true,
+            "evidence": "Test clones entries() and allocations() and asserts starts_with on both; original entry equal; each Release points at an earlier Applied record with 0 < amount <= live amount and repeats its pair. Rubric 10 (prefix snapshot) met."
+          },
+          {
+            "dimensionId": "cascade-covers-auto-applied-allocations",
+            "score": 10,
+            "pass": true,
+            "evidence": "Reversal tests for all six kinds/signs end with assert_allocation_identities (INV-B3/INV-B4 on live sums, no open charge with Credit); auto-applied allocation released; RentCharge reversal re-applies in the same call; reversed entries never appear in later records. Rubric 10 met."
+          },
+          {
+            "dimensionId": "reverse-is-atomic-and-existing-rules-hold",
+            "score": 10,
+            "pass": true,
+            "evidence": "Existing inv_b1/inv_b2/inv_b3 reversal tests pass unchanged; releases and settle staged before infallible commit; forced-failure test (DatedBeforeOpeningBalance on an allocated payment) shows entries, allocations and balance unchanged. Rubric 10 met."
+          },
+          {
+            "dimensionId": "release-stays-in-domain",
+            "score": 10,
+            "pass": true,
+            "evidence": "allocation.rs imports only std, crate::shared and billing domain siblings; pure release(records, id) ordered by record position, with three direct unit tests incl. partially released records; reverse signature unchanged. Rubric 10 met."
+          }
+        ],
+        "overallPass": true
+      }
+    },
+    {
+      "phaseId": "inv-b4-property-test",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-06T13:13:56Z",
+      "baseRef": "a942361246c4729996e2aee6f6201abd003f9662",
+      "baseDirty": true,
+      "notes": "already dirty at start: GLOSSARY.md,crates/rentbook-core/src/billing/application/rent_poster.rs,crates/rentbook-core/src/billing/domain/errors.rs,crates/rentbook-core/src/billing/domain/lease_ledger.rs,crates/rentbook-core/src/billing/domain/mod.rs,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/state.md,crates/rentbook-core/src/billing/domain/allocation.rs,docs/roadmaps/rentbook/horizons/horizon-03-payment-allocation-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-03-payment-allocation-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-03-payment-allocation-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-03-payment-allocation-roadmap.status.last_good.json | changed: crates/rentbook-core/tests/lease_ledger_properties.rs (file was already dirty from earlier phases of this horizon; this phase adds allocation_op(), apply_reversing_any_entry(), Side/side_of, assert_allocations_consistent(), the deterministic test reversing_a_payment_whose_credit_was_auto_applied_hands_charges_to_the_next_credit and the proptest inv_b4_allocations_stay_consistent_after_every_operation; existing op() and proptest untouched). No unplanned files.",
+      "completedAt": "2026-12-06T13:16:08Z",
+      "gateRun": "cargo build && cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --check",
+      "gradeResult": {
+        "phaseId": "inv-b4-property-test",
+        "dimensionScores": [
+          {
+            "dimensionId": "spec14-invariants-after-every-step",
+            "score": 10,
+            "pass": true,
+            "evidence": "All five invariants checked after every op; allocated amounts rebuilt independently from allocations() records, so neither getter is checked against its own formula; release structure checked."
+          },
+          {
+            "dimensionId": "generator-coverage",
+            "score": 10,
+            "pass": true,
+            "evidence": "Signed Adjust/opening ranges kept; Pay up to 150_000; Reverse weight 2 over any entry via modulo; deterministic test proves reversal of an auto-applied payment is reached."
+          },
+          {
+            "dimensionId": "bounded-and-existing-proptest-unchanged",
+            "score": 10,
+            "pass": true,
+            "evidence": "Additions only; existing op() and proptest unchanged; ops <=60; file runs in 0.25s; Cargo.toml unchanged."
+          }
+        ],
+        "overallPass": true
+      }
+    }
+  ]
+}
