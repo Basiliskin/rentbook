@@ -7,13 +7,15 @@ use crate::shared::{LeaseId, UnitId};
 pub enum LeaseRepositoryError {
     #[error("lease {0:?} already exists")]
     AlreadyExists(LeaseId),
+    #[error("lease storage failed: {0}")]
+    Storage(String),
 }
 
 pub trait LeaseRepository {
-    fn get(&self, id: LeaseId) -> Option<Lease>;
+    fn get(&self, id: LeaseId) -> Result<Option<Lease>, LeaseRepositoryError>;
     fn insert(&mut self, lease: Lease) -> Result<(), LeaseRepositoryError>;
-    fn save(&mut self, lease: Lease);
-    fn remove(&mut self, id: LeaseId);
-    fn leases_on_unit(&self, unit_id: UnitId) -> Vec<Lease>;
-    fn all(&self) -> Vec<Lease>;
+    fn save(&mut self, lease: Lease) -> Result<(), LeaseRepositoryError>;
+    fn remove(&mut self, id: LeaseId) -> Result<(), LeaseRepositoryError>;
+    fn leases_on_unit(&self, unit_id: UnitId) -> Result<Vec<Lease>, LeaseRepositoryError>;
+    fn all(&self) -> Result<Vec<Lease>, LeaseRepositoryError>;
 }

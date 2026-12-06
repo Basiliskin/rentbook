@@ -592,6 +592,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "rentbook-store"
+version = "0.1.0"
+dependencies = [
+ "rentbook-core",
+ "rentbook-vault",
+ "rusqlite",
+ "tempfile",
+ "thiserror",
+ "time",
+]
+
+[[package]]
 name = "rentbook-vault"
 version = "0.1.0"
 dependencies = [

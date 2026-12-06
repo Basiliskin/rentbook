@@ -1,0 +1,15 @@
+[package]
+name = "rentbook-store"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+rentbook-core = { path = "../rentbook-core" }
+rentbook-vault = { path = "../rentbook-vault" }
+rusqlite = { version = "=0.43.0", features = ["bundled-sqlcipher-vendored-openssl"] }
+thiserror = "=2.0.21"
+time = { version = "=0.3.55", default-features = false }
+
+[dev-dependencies]
+tempfile = "=3.27.0"

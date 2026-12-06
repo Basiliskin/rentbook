@@ -1,5 +1,6 @@
 use time::Date;
 
+use crate::application::AppError;
 use crate::leasing::domain::{Lease, LeaseStatus};
 use crate::shared::{Currency, LeaseId, Money, RentPeriod};
 
@@ -27,31 +28,32 @@ pub struct LeaseStanding {
 pub trait LeaseTermsQuery {
     /// Active leases (holdover included) and leases that actually ended; Draft, Signed and
     /// Cancelled leases are never listed.
-    fn leases_to_post(&self, today: Date) -> Vec<LeaseToPost>;
+    fn leases_to_post(&self, today: Date) -> Result<Vec<LeaseToPost>, AppError>;
 
     /// None for an unknown lease. A lease counts as ended for every end reason, Cancelled
     /// and Renewed included.
-    fn lease_standing(&self, lease_id: LeaseId) -> Option<LeaseStanding>;
+    fn lease_standing(&self, lease_id: LeaseId) -> Result<Option<LeaseStanding>, AppError>;
 }
 
 pub struct RepositoryLeaseTerms<'a>(pub &'a dyn LeaseRepository);
 
 impl LeaseTermsQuery for RepositoryLeaseTerms<'_> {
-    fn leases_to_post(&self, today: Date) -> Vec<LeaseToPost> {
-        self.0
-            .all()
+    fn leases_to_post(&self, today: Date) -> Result<Vec<LeaseToPost>, AppError> {
+        Ok(self
+            .0
+            .all()?
             .iter()
             .filter(|lease| is_postable(lease))
             .map(|lease| to_post(lease, today))
-            .collect()
+            .collect())
     }
 
-    fn lease_standing(&self, lease_id: LeaseId) -> Option<LeaseStanding> {
-        self.0.get(lease_id).map(|lease| LeaseStanding {
+    fn lease_standing(&self, lease_id: LeaseId) -> Result<Option<LeaseStanding>, AppError> {
+        Ok(self.0.get(lease_id)?.map(|lease| LeaseStanding {
             lease_id,
             due_day: lease.due_day(),
             ended: lease.status() == LeaseStatus::Ended,
-        })
+        }))
     }
 }
 
@@ -80,6 +82,7 @@ fn to_post(lease: &Lease, today: Date) -> LeaseToPost {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::application::broken_storage::{storage_fault, BrokenLeases};
     use crate::leasing::application::LeaseRepositoryError;
     use crate::leasing::domain::{EndReason, NewLease};
     use crate::shared::{DateRange, TenantId, UnitId};
@@ -90,29 +93,32 @@ mod tests {
     struct Leases(Vec<Lease>);
 
     impl LeaseRepository for Leases {
-        fn get(&self, id: LeaseId) -> Option<Lease> {
-            self.0.iter().find(|lease| lease.id() == id).cloned()
+        fn get(&self, id: LeaseId) -> Result<Option<Lease>, LeaseRepositoryError> {
+            Ok(self.0.iter().find(|lease| lease.id() == id).cloned())
         }
         fn insert(&mut self, lease: Lease) -> Result<(), LeaseRepositoryError> {
             self.0.push(lease);
             Ok(())
         }
-        fn save(&mut self, lease: Lease) {
+        fn save(&mut self, lease: Lease) -> Result<(), LeaseRepositoryError> {
             self.0.retain(|stored| stored.id() != lease.id());
             self.0.push(lease);
+            Ok(())
         }
-        fn remove(&mut self, id: LeaseId) {
+        fn remove(&mut self, id: LeaseId) -> Result<(), LeaseRepositoryError> {
             self.0.retain(|lease| lease.id() != id);
+            Ok(())
         }
-        fn leases_on_unit(&self, unit_id: UnitId) -> Vec<Lease> {
-            self.0
+        fn leases_on_unit(&self, unit_id: UnitId) -> Result<Vec<Lease>, LeaseRepositoryError> {
+            Ok(self
+                .0
                 .iter()
                 .filter(|lease| lease.unit_id() == unit_id)
                 .cloned()
-                .collect()
+                .collect())
         }
-        fn all(&self) -> Vec<Lease> {
-            self.0.clone()
+        fn all(&self) -> Result<Vec<Lease>, LeaseRepositoryError> {
+            Ok(self.0.clone())
         }
     }
 
@@ -169,7 +175,9 @@ mod tests {
     }
 
     fn listed(leases: Vec<Lease>) -> Vec<LeaseToPost> {
-        RepositoryLeaseTerms(&Leases(leases)).leases_to_post(TODAY)
+        RepositoryLeaseTerms(&Leases(leases))
+            .leases_to_post(TODAY)
+            .unwrap()
     }
 
     fn only(leases: Vec<Lease>) -> LeaseToPost {
@@ -322,7 +330,9 @@ mod tests {
     }
 
     fn standing(leases: Vec<Lease>, raw: u64) -> Option<LeaseStanding> {
-        RepositoryLeaseTerms(&Leases(leases)).lease_standing(LeaseId::from_raw(raw))
+        RepositoryLeaseTerms(&Leases(leases))
+            .lease_standing(LeaseId::from_raw(raw))
+            .unwrap()
     }
 
     fn is_ended(lease: Lease) -> bool {
@@ -428,5 +438,16 @@ mod tests {
         let leases = vec![active(1, date!(2026 - 03 - 15), date!(2027 - 03 - 14))];
 
         assert_eq!(standing(leases, 42), None);
+    }
+
+    #[test]
+    fn storage_fault_is_reported_not_read_as_an_unknown_lease_or_an_empty_list() {
+        let terms = RepositoryLeaseTerms(&BrokenLeases);
+
+        assert_eq!(
+            terms.lease_standing(LeaseId::from_raw(1)),
+            Err(storage_fault())
+        );
+        assert_eq!(terms.leases_to_post(TODAY), Err(storage_fault()));
     }
 }

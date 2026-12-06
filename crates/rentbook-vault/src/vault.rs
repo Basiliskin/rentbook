@@ -18,7 +18,7 @@ use crate::database::open_database;
 use crate::error::VaultError;
 use crate::keyfile::Keyfile;
 use crate::keys::{Argon2Params, MasterKey, RecoveryKey};
-use crate::migrations::run_migrations;
+use crate::migrations::{run_migrations_with, Migration};
 use crate::recovery_words::WORD_COUNT;
 use crate::settings::{read_installation_currency, write_installation_currency};
 
@@ -221,9 +221,22 @@ pub fn begin_setup(
 /// The database is built under a temporary name and renamed into place, then the keyfile is
 /// written. An interruption leaves at most a dot-prefixed temporary file, or a database without a
 /// keyfile, which the next setup refuses with [`VaultError::LeftoverDatabase`] rather than delete.
+///
+/// Runs the vault's own migrations only. Once any extra migrations are applied, unlocking with
+/// [`unlock_with_password`] or [`unlock_with_recovery_words`] fails with
+/// [`VaultError::SchemaTooNew`]; use [`confirm_setup_with`] to apply them at setup.
 pub fn confirm_setup(
     pending: &PendingSetup,
     typed_words: &str,
+) -> Result<UnlockedVault, VaultError> {
+    confirm_setup_with(pending, typed_words, &[])
+}
+
+/// [`confirm_setup`], also applying `extra` after the vault's own migrations.
+pub fn confirm_setup_with(
+    pending: &PendingSetup,
+    typed_words: &str,
+    extra: &[Migration],
 ) -> Result<UnlockedVault, VaultError> {
     if !words_match(&pending.words, typed_words) {
         return Err(VaultError::NotConfirmed);
@@ -231,7 +244,7 @@ pub fn confirm_setup(
     ensure_empty_profile(&pending.dir)?;
 
     let temp_db = pending.dir.join(temp_database_name());
-    if let Err(error) = build_database(&temp_db, pending) {
+    if let Err(error) = build_database(&temp_db, pending, extra) {
         remove_temp_database(&temp_db);
         return Err(error);
     }
@@ -253,18 +266,42 @@ pub fn confirm_setup(
 }
 
 /// Unwraps the master key before touching the database, so a wrong password changes nothing.
+///
+/// Runs the vault's own migrations only, so it fails with [`VaultError::SchemaTooNew`] on a
+/// vault with extra migrations applied; use [`unlock_with_password_with`] for those.
 pub fn unlock_with_password(dir: &Path, password: &str) -> Result<UnlockedVault, VaultError> {
+    unlock_with_password_with(dir, password, &[])
+}
+
+/// [`unlock_with_password`], also applying `extra` after the vault's own migrations.
+pub fn unlock_with_password_with(
+    dir: &Path,
+    password: &str,
+    extra: &[Migration],
+) -> Result<UnlockedVault, VaultError> {
     let keyfile = read_keyfile(dir)?;
     let master = keyfile.open_with_password(password)?;
-    open_unlocked(dir, master)
+    open_unlocked(dir, master, extra)
 }
 
 /// Needs only the 24 words, in any letter case and with any spacing.
+///
+/// Runs the vault's own migrations only, so it fails with [`VaultError::SchemaTooNew`] on a
+/// vault with extra migrations applied; use [`unlock_with_recovery_words_with`] for those.
 pub fn unlock_with_recovery_words(dir: &Path, words: &str) -> Result<UnlockedVault, VaultError> {
+    unlock_with_recovery_words_with(dir, words, &[])
+}
+
+/// [`unlock_with_recovery_words`], also applying `extra` after the vault's own migrations.
+pub fn unlock_with_recovery_words_with(
+    dir: &Path,
+    words: &str,
+    extra: &[Migration],
+) -> Result<UnlockedVault, VaultError> {
     let keyfile = read_keyfile(dir)?;
     let recovery_key = RecoveryKey::from_words(words)?;
     let master = keyfile.open_with_recovery_key(&recovery_key)?;
-    open_unlocked(dir, master)
+    open_unlocked(dir, master, extra)
 }
 
 fn ensure_empty_profile(dir: &Path) -> Result<(), VaultError> {
@@ -290,9 +327,13 @@ fn temp_database_name() -> String {
     format!(".{DATABASE_NAME}.setup-tmp-{suffix}")
 }
 
-fn build_database(path: &Path, pending: &PendingSetup) -> Result<(), VaultError> {
+fn build_database(
+    path: &Path,
+    pending: &PendingSetup,
+    extra: &[Migration],
+) -> Result<(), VaultError> {
     let mut conn = open_database(path, &pending.master.db_key())?;
-    run_migrations(&mut conn)?;
+    run_migrations_with(&mut conn, extra)?;
     write_installation_currency(&conn, pending.currency)?;
     conn.close().map_err(|(_, error)| error)?;
     Ok(())
@@ -313,13 +354,17 @@ fn read_keyfile(dir: &Path) -> Result<Keyfile, VaultError> {
     }
 }
 
-fn open_unlocked(dir: &Path, master: MasterKey) -> Result<UnlockedVault, VaultError> {
+fn open_unlocked(
+    dir: &Path,
+    master: MasterKey,
+    extra: &[Migration],
+) -> Result<UnlockedVault, VaultError> {
     let db_path = dir.join(DATABASE_NAME);
     if !db_path.try_exists()? {
         return Err(VaultError::MissingDatabase);
     }
     let mut conn = open_database(&db_path, &master.db_key())?;
-    run_migrations(&mut conn)?;
+    run_migrations_with(&mut conn, extra)?;
     let currency = read_installation_currency(&conn)?;
     Ok(UnlockedVault::new(
         dir.to_path_buf(),

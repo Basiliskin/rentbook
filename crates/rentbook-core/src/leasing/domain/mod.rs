@@ -5,11 +5,11 @@ mod lease_status;
 mod overlap_policy;
 mod rent_schedule;
 
-pub use errors::LeasingError;
+pub use errors::{InconsistentParts, LeasingError};
 pub use events::{
     LeaseActivated, LeaseEnded, LeaseRenewed, LeaseSigned, LeasingEvent, RentChanged,
 };
-pub use lease::{Lease, NewLease};
+pub use lease::{Lease, LeaseParts, NewLease};
 pub use lease_status::{EndReason, LeaseStatus};
 pub use overlap_policy::LeaseOverlapPolicy;
 pub use rent_schedule::{RentSchedule, RentScheduleEntry};

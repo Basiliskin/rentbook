@@ -42,7 +42,7 @@ fn change_rent_reads_the_last_posted_period_from_the_ledger_in_the_same_transact
             ledger
                 .post_rent_charge(period("2026-04"), date!(2026 - 04 - 01), shekels(450_000))
                 .unwrap();
-            ledgers.save(ledger);
+            ledgers.save(ledger)?;
             Ok(((), events))
         },
         &[],

@@ -25,6 +25,8 @@ pub enum VaultError {
     WrongDatabaseKey,
     #[error("database schema version {found} is newer than this version of Rentbook supports ({supported})")]
     SchemaTooNew { found: i64, supported: i64 },
+    #[error("migration version {version} must be above every earlier version, with no repeats")]
+    InvalidMigrationList { version: i64 },
     #[error("the password must not be empty")]
     EmptyPassword,
     #[error("a vault is already set up in this folder")]

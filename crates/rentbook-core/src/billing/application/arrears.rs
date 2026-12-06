@@ -35,10 +35,10 @@ pub fn arrears(
 ) -> Result<Vec<ArrearsRow>, AppError> {
     let today = clock.today();
     let mut rows = Vec::new();
-    for ledger in ledgers.all() {
+    for ledger in ledgers.all()? {
         let lease_id = ledger.lease_id();
         let standing = terms
-            .lease_standing(lease_id)
+            .lease_standing(lease_id)?
             .ok_or(AppError::LeaseNotFound(lease_id))?;
         let overdue = overdue_charges(&ledger, standing.due_day, today)?;
         if !overdue.is_empty() {
@@ -79,21 +79,25 @@ mod tests {
     use time::macros::date;
 
     use super::*;
+    use crate::application::broken_storage::{storage_fault, BrokenLeases, BrokenLedgers};
+    use crate::billing::application::LedgerRepositoryError;
+    use crate::leasing::application::RepositoryLeaseTerms;
     use crate::leasing::application::{LeaseStanding, LeaseToPost};
     use crate::shared::{Currency, FixedClock};
 
     struct Terms(Vec<LeaseStanding>);
 
     impl LeaseTermsQuery for Terms {
-        fn leases_to_post(&self, _today: Date) -> Vec<LeaseToPost> {
-            Vec::new()
+        fn leases_to_post(&self, _today: Date) -> Result<Vec<LeaseToPost>, AppError> {
+            Ok(Vec::new())
         }
 
-        fn lease_standing(&self, lease_id: LeaseId) -> Option<LeaseStanding> {
-            self.0
+        fn lease_standing(&self, lease_id: LeaseId) -> Result<Option<LeaseStanding>, AppError> {
+            Ok(self
+                .0
                 .iter()
                 .find(|standing| standing.lease_id == lease_id)
-                .cloned()
+                .cloned())
         }
     }
 
@@ -101,16 +105,17 @@ mod tests {
     struct Ledgers(BTreeMap<LeaseId, LeaseLedger>);
 
     impl LeaseLedgerRepository for Ledgers {
-        fn get(&self, lease_id: LeaseId) -> Option<LeaseLedger> {
-            self.0.get(&lease_id).cloned()
+        fn get(&self, lease_id: LeaseId) -> Result<Option<LeaseLedger>, LedgerRepositoryError> {
+            Ok(self.0.get(&lease_id).cloned())
         }
 
-        fn save(&mut self, ledger: LeaseLedger) {
+        fn save(&mut self, ledger: LeaseLedger) -> Result<(), LedgerRepositoryError> {
             self.0.insert(ledger.lease_id(), ledger);
+            Ok(())
         }
 
-        fn all(&self) -> Vec<LeaseLedger> {
-            self.0.values().cloned().collect()
+        fn all(&self) -> Result<Vec<LeaseLedger>, LedgerRepositoryError> {
+            Ok(self.0.values().cloned().collect())
         }
     }
 
@@ -283,5 +288,32 @@ mod tests {
 
         let listed: Vec<LeaseId> = rows.iter().map(|row| row.lease_id).collect();
         assert_eq!(listed, vec![lease(1), lease(3)]);
+    }
+
+    #[test]
+    fn unreadable_ledgers_fail_the_view_instead_of_showing_no_debtors() {
+        let result = arrears(
+            &Terms(vec![standing(1, 5)]),
+            &BrokenLedgers,
+            &FixedClock::new(date!(2026 - 03 - 10)),
+        );
+
+        assert_eq!(result, Err(storage_fault()));
+    }
+
+    #[test]
+    fn unreadable_lease_terms_fail_the_view_as_a_storage_fault_not_an_unknown_lease() {
+        let owing = ledgers(vec![ledger_with_rent(
+            1,
+            &[("2026-03", date!(2026 - 03 - 05))],
+        )]);
+
+        let result = arrears(
+            &RepositoryLeaseTerms(&BrokenLeases),
+            &owing,
+            &FixedClock::new(date!(2026 - 03 - 10)),
+        );
+
+        assert_eq!(result, Err(storage_fault()));
     }
 }

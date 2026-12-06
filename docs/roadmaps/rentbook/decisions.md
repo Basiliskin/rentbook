@@ -34,3 +34,10 @@
 - 2026-12-06 | horizon 5 | INV-S1–S5: S1 subkeys distinct and stable; S2 recovery words are standard BIP39; S3 keyfile has no plaintext secret, atomic write; S4 DB unreadable without key; S5 migrations idempotent, newer schema rejected
 - 2026-12-06 | horizon 5 | INV-S6–S10: S6 no unlock before setup confirmation; S7 a wrong secret changes nothing; S8 installation currency immutable; S9 password change keeps DB and recovery wrap; S10 lock wipes keys and blocks access
 - 2026-12-06 | horizon 5 | INV-S10 wipe scope: lock drops MK (ZeroizeOnDrop, wipe guaranteed by type, not observed by a test); subkeys are derived per use, never stored. Copies inside SQLCipher or left by moves are out of reach
+- 2026-12-06 | horizon 6 | SQLite repositories and unit of work live in a new crate crates/rentbook-store (depends on rentbook-core + rentbook-vault); the vault never learns about leases — user-confirmed
+- 2026-12-06 | horizon 6 | Repository and read-port methods return Result; storage faults travel as Storage(String) variants wrapped by AppError::Storage, never mapped to domain errors — user-confirmed
+- 2026-12-06 | horizon 6 | Aggregates are persisted as current state (incl. allocation rows) and rebuilt by public restore constructors that re-check invariants; no event replay — user-confirmed
+- 2026-12-06 | horizon 6 | One shared unit-of-work interface in rentbook-core, implemented by InMemoryUnitOfWork and the SQLite unit of work, proven by one shared contract test suite — user-confirmed
+- 2026-12-06 | horizon 6 | The store supplies its own migrations (versions 2+); the vault's single run_migrations path runs them after its own via *_with setup/unlock variants — user-confirmed
+- 2026-12-06 | horizon 6 | A backstop unique-index violation (one_active_lease_per_unit, one_rent_charge_per_period) is an internal storage fault, not a domain error — user-confirmed
+- 2026-12-06 | horizon 6 | Store row mapping: status/kind text by fixed match ('ACTIVE','RENT_CHARGE'), never Display; dates 'YYYY-MM-DD' hand-parsed; money INTEGER minor + TEXT currency; deps pinned '='

@@ -4,9 +4,19 @@ use rusqlite::{params, Connection};
 
 use crate::error::VaultError;
 
-struct Migration {
+/// A numbered SQL script recorded in `schema_migrations` once applied.
+///
+/// The vault treats the SQL as opaque, so other crates can supply their own migrations.
+#[derive(Debug, Clone, Copy)]
+pub struct Migration {
     version: i64,
     sql: &'static str,
+}
+
+impl Migration {
+    pub const fn new(version: i64, sql: &'static str) -> Self {
+        Self { version, sql }
+    }
 }
 
 const MIGRATIONS: &[Migration] = &[Migration {
@@ -17,12 +27,39 @@ const MIGRATIONS: &[Migration] = &[Migration {
 /// The highest schema version this build knows how to create.
 pub const LATEST_SCHEMA_VERSION: i64 = 1;
 
-/// Brings the database up to [`LATEST_SCHEMA_VERSION`]; the only way the schema changes.
+/// Brings the database up to [`LATEST_SCHEMA_VERSION`] with the vault's own migrations only.
 ///
-/// Each pending migration runs in its own transaction together with its `schema_migrations`
-/// row, so a failed migration leaves neither its tables nor its version behind.
+/// Fails with [`VaultError::SchemaTooNew`] on a database that already has caller-supplied
+/// migrations applied; use [`run_migrations_with`] for those.
 pub fn run_migrations(conn: &mut Connection) -> Result<(), VaultError> {
-    apply(conn, MIGRATIONS)
+    run_migrations_with(conn, &[])
+}
+
+/// Applies the vault's migrations, then `extra`; the only way the schema changes.
+///
+/// `extra` must be strictly increasing and every version must be above
+/// [`LATEST_SCHEMA_VERSION`]; otherwise [`VaultError::InvalidMigrationList`] is returned before
+/// anything is applied. Each pending migration runs in its own transaction together with its
+/// `schema_migrations` row, so a failed migration leaves neither its tables nor its version
+/// behind. A database whose highest applied version is above the last one in the combined list
+/// is refused with [`VaultError::SchemaTooNew`].
+pub fn run_migrations_with(conn: &mut Connection, extra: &[Migration]) -> Result<(), VaultError> {
+    validate_extra(extra)?;
+    let combined: Vec<Migration> = MIGRATIONS.iter().chain(extra).copied().collect();
+    apply(conn, &combined)
+}
+
+fn validate_extra(extra: &[Migration]) -> Result<(), VaultError> {
+    let mut previous = LATEST_SCHEMA_VERSION;
+    for migration in extra {
+        if migration.version <= previous {
+            return Err(VaultError::InvalidMigrationList {
+                version: migration.version,
+            });
+        }
+        previous = migration.version;
+    }
+    Ok(())
 }
 
 fn apply(conn: &mut Connection, migrations: &[Migration]) -> Result<(), VaultError> {

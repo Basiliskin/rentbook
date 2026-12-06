@@ -2,7 +2,7 @@ use time::Date;
 
 use crate::shared::{DateRange, LeaseId, Money, RentPeriod, TenantId, UnitId};
 
-use super::errors::LeasingError;
+use super::errors::{InconsistentParts, LeasingError};
 use super::events::{LeaseActivated, LeaseEnded, LeaseSigned, RentChanged};
 use super::lease_status::{EndReason, LeaseStatus};
 use super::rent_schedule::RentSchedule;
@@ -17,6 +17,22 @@ pub struct NewLease {
     pub rent: Money,
     pub due_day: u8,
     pub deposit: Money,
+}
+
+/// Every value of a stored lease, as `Lease::restore` takes it back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeaseParts {
+    pub id: LeaseId,
+    pub unit_id: UnitId,
+    pub tenant_ids: Vec<TenantId>,
+    pub term: DateRange,
+    pub rent_schedule: Vec<(RentPeriod, Money)>,
+    pub due_day: u8,
+    pub deposit: Money,
+    pub status: LeaseStatus,
+    pub end_reason: Option<EndReason>,
+    pub actual_end: Option<Date>,
+    pub renewed_from_id: Option<LeaseId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,17 +61,8 @@ impl Lease {
     }
 
     fn build(new: NewLease, renewed_from_id: Option<LeaseId>) -> Result<Self, LeasingError> {
-        let (start, end) = (new.term.start(), new.term.end());
-        if start >= end {
-            return Err(LeasingError::TermStartNotBeforeEnd { start, end });
-        }
-        if !(1..=28).contains(&new.due_day) {
-            return Err(LeasingError::InvalidDueDay(new.due_day));
-        }
-        if new.deposit.is_negative() {
-            return Err(LeasingError::NegativeDeposit(new.deposit));
-        }
-        let rent_schedule = RentSchedule::new(RentPeriod::of(start)?, new.rent)?;
+        check_terms(new.term, new.due_day, new.deposit)?;
+        let rent_schedule = RentSchedule::new(RentPeriod::of(new.term.start())?, new.rent)?;
         Ok(Self {
             id: new.id,
             unit_id: new.unit_id,
@@ -68,6 +75,50 @@ impl Lease {
             end_reason: None,
             actual_end: None,
             renewed_from_id,
+        })
+    }
+
+    /// Rebuilds a stored lease exactly as given, re-checking every invariant. It emits no
+    /// event and never moves the lease on: an Active lease past its term stays Active.
+    pub fn restore(parts: LeaseParts) -> Result<Self, LeasingError> {
+        check_terms(parts.term, parts.due_day, parts.deposit)?;
+        let rent_schedule = RentSchedule::restore(parts.rent_schedule)?;
+        let schedule_start = rent_schedule.entries()[0].effective_from();
+        let term_start = RentPeriod::of(parts.term.start())?;
+        if schedule_start != term_start {
+            return Err(LeasingError::InconsistentParts(
+                InconsistentParts::ScheduleNotAtTermStart {
+                    schedule_start,
+                    term_start,
+                },
+            ));
+        }
+        check_ending(parts.status, parts.end_reason, parts.actual_end)?;
+        if let Some(actual_end) = parts.actual_end {
+            if actual_end < parts.term.start() {
+                return Err(LeasingError::ActualEndBeforeTermStart {
+                    actual_end,
+                    term_start: parts.term.start(),
+                });
+            }
+        }
+        if parts.renewed_from_id == Some(parts.id) {
+            return Err(LeasingError::InconsistentParts(
+                InconsistentParts::RenewedFromItself(parts.id),
+            ));
+        }
+        Ok(Self {
+            id: parts.id,
+            unit_id: parts.unit_id,
+            tenant_ids: parts.tenant_ids,
+            term: parts.term,
+            rent_schedule,
+            due_day: parts.due_day,
+            deposit: parts.deposit,
+            status: parts.status,
+            end_reason: parts.end_reason,
+            actual_end: parts.actual_end,
+            renewed_from_id: parts.renewed_from_id,
         })
     }
 
@@ -265,6 +316,48 @@ impl Lease {
             status: self.status,
             operation,
         }
+    }
+}
+
+fn check_terms(term: DateRange, due_day: u8, deposit: Money) -> Result<(), LeasingError> {
+    let (start, end) = (term.start(), term.end());
+    if start >= end {
+        return Err(LeasingError::TermStartNotBeforeEnd { start, end });
+    }
+    if !(1..=28).contains(&due_day) {
+        return Err(LeasingError::InvalidDueDay(due_day));
+    }
+    if deposit.is_negative() {
+        return Err(LeasingError::NegativeDeposit(deposit));
+    }
+    Ok(())
+}
+
+/// Only an Ended lease has an end reason, and every Ended lease except a Cancelled one
+/// has an actual end.
+fn check_ending(
+    status: LeaseStatus,
+    end_reason: Option<EndReason>,
+    actual_end: Option<Date>,
+) -> Result<(), LeasingError> {
+    let consistent = match (status, end_reason) {
+        (LeaseStatus::Ended, Some(EndReason::Cancelled)) => actual_end.is_none(),
+        (LeaseStatus::Ended, Some(_)) => actual_end.is_some(),
+        (LeaseStatus::Ended, None) => false,
+        (LeaseStatus::Draft | LeaseStatus::Signed | LeaseStatus::Active, reason) => {
+            reason.is_none() && actual_end.is_none()
+        }
+    };
+    if consistent {
+        Ok(())
+    } else {
+        Err(LeasingError::InconsistentParts(
+            InconsistentParts::StatusMismatch {
+                status,
+                end_reason,
+                actual_end,
+            },
+        ))
     }
 }
 
@@ -872,6 +965,309 @@ mod tests {
                 effective_from: period("2026-06"),
                 first_unposted: period("2026-07"),
             })
+        );
+    }
+
+    fn parts_of(lease: &Lease) -> LeaseParts {
+        LeaseParts {
+            id: lease.id(),
+            unit_id: lease.unit_id(),
+            tenant_ids: lease.tenant_ids().to_vec(),
+            term: lease.term(),
+            rent_schedule: lease
+                .rent_schedule()
+                .entries()
+                .iter()
+                .map(|entry| (entry.effective_from(), entry.amount()))
+                .collect(),
+            due_day: lease.due_day(),
+            deposit: lease.deposit(),
+            status: lease.status(),
+            end_reason: lease.end_reason(),
+            actual_end: lease.actual_end(),
+            renewed_from_id: lease.renewed_from_id(),
+        }
+    }
+
+    fn assert_round_trips(lease: &Lease) {
+        assert_eq!(Lease::restore(parts_of(lease)), Ok(lease.clone()));
+    }
+
+    fn mismatch(
+        status: LeaseStatus,
+        end_reason: Option<EndReason>,
+        actual_end: Option<Date>,
+    ) -> Result<Lease, LeasingError> {
+        Err(LeasingError::InconsistentParts(
+            InconsistentParts::StatusMismatch {
+                status,
+                end_reason,
+                actual_end,
+            },
+        ))
+    }
+
+    fn restore_with(edit: impl FnOnce(&mut LeaseParts)) -> Result<Lease, LeasingError> {
+        let mut parts = parts_of(&ended());
+        edit(&mut parts);
+        Lease::restore(parts)
+    }
+
+    #[test]
+    fn restore_round_trips_every_status_and_end_reason() {
+        let mut terminated = active();
+        terminated.end(TERM_END - days(30)).unwrap();
+        let mut renewed = active();
+        renewed
+            .end_for_renewal(&renewal_starting(TERM_END + days(1)))
+            .unwrap();
+        assert_eq!(ended().end_reason(), Some(EndReason::MovedOut));
+        assert_eq!(terminated.end_reason(), Some(EndReason::Terminated));
+        assert_eq!(renewed.end_reason(), Some(EndReason::Renewed));
+
+        for lease in [
+            draft(),
+            signed(),
+            active(),
+            ended(),
+            terminated,
+            renewed,
+            cancelled(),
+        ] {
+            assert_round_trips(&lease);
+        }
+    }
+
+    #[test]
+    fn restore_round_trips_a_cancelled_lease_without_actual_end() {
+        let lease = cancelled();
+        assert_eq!(lease.status(), LeaseStatus::Ended);
+        assert_eq!(lease.end_reason(), Some(EndReason::Cancelled));
+        assert_eq!(lease.actual_end(), None);
+        assert_round_trips(&lease);
+    }
+
+    #[test]
+    fn restore_round_trips_a_renewal_with_unsorted_tenants_and_rent_changes() {
+        let mut lease = Lease::draft_renewal(
+            LeaseId::from_raw(7),
+            NewLease {
+                tenant_ids: vec![TenantId::from_raw(3), TenantId::from_raw(1)],
+                ..standard_terms()
+            },
+        )
+        .unwrap();
+        lease.sign().unwrap();
+        lease.activate(TERM_START).unwrap();
+        lease
+            .change_rent(period("2026-06"), shekels(460_000), period("2026-04"))
+            .unwrap();
+        lease
+            .change_rent(period("2026-10"), shekels(470_000), period("2026-07"))
+            .unwrap();
+        assert_eq!(lease.rent_schedule().entries().len(), 3);
+
+        let restored = Lease::restore(parts_of(&lease)).unwrap();
+        assert_eq!(
+            restored.tenant_ids(),
+            &[TenantId::from_raw(3), TenantId::from_raw(1)]
+        );
+        assert_eq!(restored.renewed_from_id(), Some(LeaseId::from_raw(7)));
+        assert_eq!(restored, lease);
+    }
+
+    #[test]
+    fn restore_keeps_an_active_lease_past_its_term_active() {
+        let lease = active();
+        assert!(lease.is_holdover(TERM_END + days(90)));
+
+        let restored = Lease::restore(parts_of(&lease)).unwrap();
+        assert_eq!(restored.status(), LeaseStatus::Active);
+        assert_eq!(restored.end_reason(), None);
+        assert_eq!(restored.actual_end(), None);
+    }
+
+    #[test]
+    fn inv_l1_restore_rejects_a_term_that_does_not_start_before_it_ends() {
+        let result = restore_with(|parts| {
+            parts.term = DateRange::new(TERM_START, TERM_START).unwrap();
+            parts.actual_end = Some(TERM_START);
+        });
+        assert_eq!(
+            result,
+            Err(LeasingError::TermStartNotBeforeEnd {
+                start: TERM_START,
+                end: TERM_START,
+            })
+        );
+    }
+
+    #[test]
+    fn inv_l1_restore_rejects_an_actual_end_before_the_term_start() {
+        let result = restore_with(|parts| parts.actual_end = Some(TERM_START - days(1)));
+        assert_eq!(
+            result,
+            Err(LeasingError::ActualEndBeforeTermStart {
+                actual_end: TERM_START - days(1),
+                term_start: TERM_START,
+            })
+        );
+    }
+
+    #[test]
+    fn inv_l3_restore_rejects_a_due_day_out_of_range() {
+        for due_day in [0, 29] {
+            assert_eq!(
+                restore_with(|parts| parts.due_day = due_day),
+                Err(LeasingError::InvalidDueDay(due_day))
+            );
+        }
+    }
+
+    #[test]
+    fn inv_l4_restore_rejects_a_negative_deposit() {
+        assert_eq!(
+            restore_with(|parts| parts.deposit = shekels(-1)),
+            Err(LeasingError::NegativeDeposit(shekels(-1)))
+        );
+    }
+
+    #[test]
+    fn inv_l4_restore_rejects_a_zero_rent() {
+        assert_eq!(
+            restore_with(|parts| parts.rent_schedule[0].1 = shekels(0)),
+            Err(LeasingError::NonPositiveRent(shekels(0)))
+        );
+    }
+
+    #[test]
+    fn inv_l5_restore_rejects_an_end_reason_on_a_lease_that_has_not_ended() {
+        for status in [LeaseStatus::Draft, LeaseStatus::Signed, LeaseStatus::Active] {
+            let result = restore_with(|parts| {
+                parts.status = status;
+                parts.actual_end = None;
+            });
+            assert_eq!(result, mismatch(status, Some(EndReason::MovedOut), None));
+        }
+    }
+
+    #[test]
+    fn inv_l5_restore_rejects_an_actual_end_on_a_lease_that_has_not_ended() {
+        let result = restore_with(|parts| {
+            parts.status = LeaseStatus::Signed;
+            parts.end_reason = None;
+        });
+        assert_eq!(result, mismatch(LeaseStatus::Signed, None, Some(TERM_END)));
+    }
+
+    #[test]
+    fn inv_l5_restore_rejects_an_ended_lease_without_end_reason() {
+        let result = restore_with(|parts| parts.end_reason = None);
+        assert_eq!(result, mismatch(LeaseStatus::Ended, None, Some(TERM_END)));
+    }
+
+    #[test]
+    fn inv_l5_restore_rejects_a_moved_out_lease_without_actual_end() {
+        let result = restore_with(|parts| parts.actual_end = None);
+        assert_eq!(
+            result,
+            mismatch(LeaseStatus::Ended, Some(EndReason::MovedOut), None)
+        );
+    }
+
+    #[test]
+    fn inv_l5_restore_rejects_a_cancelled_lease_with_actual_end() {
+        let result = restore_with(|parts| parts.end_reason = Some(EndReason::Cancelled));
+        assert_eq!(
+            result,
+            mismatch(
+                LeaseStatus::Ended,
+                Some(EndReason::Cancelled),
+                Some(TERM_END)
+            )
+        );
+    }
+
+    #[test]
+    fn inv_l6_restore_rejects_a_schedule_starting_before_the_term() {
+        let result = restore_with(|parts| parts.rent_schedule[0].0 = period("2026-02"));
+        assert_eq!(
+            result,
+            Err(LeasingError::InconsistentParts(
+                InconsistentParts::ScheduleNotAtTermStart {
+                    schedule_start: period("2026-02"),
+                    term_start: period("2026-03"),
+                }
+            ))
+        );
+    }
+
+    #[test]
+    fn inv_l6_restore_rejects_a_schedule_starting_after_the_term() {
+        let result = restore_with(|parts| parts.rent_schedule[0].0 = period("2026-04"));
+        assert_eq!(
+            result,
+            Err(LeasingError::InconsistentParts(
+                InconsistentParts::ScheduleNotAtTermStart {
+                    schedule_start: period("2026-04"),
+                    term_start: period("2026-03"),
+                }
+            ))
+        );
+    }
+
+    #[test]
+    fn inv_l6_restore_rejects_an_empty_schedule() {
+        assert_eq!(
+            restore_with(|parts| parts.rent_schedule.clear()),
+            Err(LeasingError::InconsistentParts(
+                InconsistentParts::EmptyRentSchedule
+            ))
+        );
+    }
+
+    #[test]
+    fn inv_l6_restore_rejects_an_unsorted_schedule() {
+        let result = restore_with(|parts| {
+            parts.rent_schedule = vec![
+                (period("2026-03"), shekels(450_000)),
+                (period("2026-05"), shekels(460_000)),
+                (period("2026-04"), shekels(470_000)),
+            ];
+        });
+        assert_eq!(
+            result,
+            Err(LeasingError::RentChangeNotAfterLatest {
+                effective_from: period("2026-04"),
+                latest: period("2026-05"),
+            })
+        );
+    }
+
+    #[test]
+    fn inv_l6_restore_rejects_mixed_currencies() {
+        let usd = Currency::new("USD").unwrap();
+        let dollars = Money::new(120_000, usd, usd).unwrap();
+        let result = restore_with(|parts| {
+            parts.rent_schedule.push((period("2026-06"), dollars));
+        });
+        assert_eq!(
+            result,
+            Err(LeasingError::RentCurrencyMismatch {
+                expected: ils(),
+                found: usd,
+            })
+        );
+    }
+
+    #[test]
+    fn inv_l5_restore_rejects_a_lease_renewed_from_itself() {
+        let result = restore_with(|parts| parts.renewed_from_id = Some(parts.id));
+        assert_eq!(
+            result,
+            Err(LeasingError::InconsistentParts(
+                InconsistentParts::RenewedFromItself(LeaseId::from_raw(1))
+            ))
         );
     }
 

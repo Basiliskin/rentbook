@@ -33,9 +33,9 @@ pub fn sign_lease(
     today: Date,
 ) -> Result<Vec<LeasingEvent>, AppError> {
     let mut lease = load(leases, lease_id)?;
-    LeaseOverlapPolicy::check(&lease, &leases.leases_on_unit(lease.unit_id()), today)?;
+    LeaseOverlapPolicy::check(&lease, &leases.leases_on_unit(lease.unit_id())?, today)?;
     let signed = lease.sign()?;
-    leases.save(lease);
+    leases.save(lease)?;
     Ok(vec![LeasingEvent::LeaseSigned(signed)])
 }
 
@@ -46,7 +46,7 @@ pub fn cancel_lease(
 ) -> Result<Vec<LeasingEvent>, AppError> {
     let mut lease = load(leases, lease_id)?;
     let ended = lease.cancel(today)?;
-    leases.save(lease);
+    leases.save(lease)?;
     Ok(vec![LeasingEvent::LeaseEnded(ended)])
 }
 
@@ -57,7 +57,7 @@ pub fn end_lease(
 ) -> Result<Vec<LeasingEvent>, AppError> {
     let mut lease = load(leases, lease_id)?;
     let ended = lease.end(actual_end)?;
-    leases.save(lease);
+    leases.save(lease)?;
     Ok(vec![LeasingEvent::LeaseEnded(ended)])
 }
 
@@ -73,7 +73,7 @@ pub fn discard_lease(
         }
         .into());
     }
-    leases.remove(lease_id);
+    leases.remove(lease_id)?;
     Ok(Vec::new())
 }
 
@@ -85,7 +85,7 @@ pub fn change_rent(
     amount: Money,
 ) -> Result<Vec<LeasingEvent>, AppError> {
     let mut lease = load(leases, lease_id)?;
-    let first_unposted = match last_posted.last_posted_period(lease_id) {
+    let first_unposted = match last_posted.last_posted_period(lease_id)? {
         Some(last) => last
             .next()
             .ok_or(LeasingError::Period(RentPeriodError::OutOfRange {
@@ -95,19 +95,20 @@ pub fn change_rent(
         None => lease.rent_schedule().entries()[0].effective_from(),
     };
     let changed = lease.change_rent(effective_from, amount, first_unposted)?;
-    leases.save(lease);
+    leases.save(lease)?;
     Ok(vec![LeasingEvent::RentChanged(changed)])
 }
 
 fn load(leases: &dyn LeaseRepository, lease_id: LeaseId) -> Result<Lease, AppError> {
     leases
-        .get(lease_id)
+        .get(lease_id)?
         .ok_or(AppError::LeaseNotFound(lease_id))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::application::broken_storage::{storage_fault, BrokenLeases};
     use crate::application::{InMemoryUnitOfWork, Transaction};
     use crate::leasing::domain::{EndReason, LeaseStatus};
     use crate::shared::{Currency, DateRange, TenantId, UnitId};
@@ -120,8 +121,8 @@ mod tests {
     struct LastPosted(Option<RentPeriod>);
 
     impl LastPostedRentPeriodQuery for LastPosted {
-        fn last_posted_period(&self, _: LeaseId) -> Option<RentPeriod> {
-            self.0
+        fn last_posted_period(&self, _: LeaseId) -> Result<Option<RentPeriod>, AppError> {
+            Ok(self.0)
         }
     }
 
@@ -543,5 +544,55 @@ mod tests {
                 RentPeriodError::OutOfRange { .. }
             )))
         ));
+    }
+
+    #[test]
+    fn every_command_reports_a_storage_fault_instead_of_a_missing_lease() {
+        let leases = &mut BrokenLeases;
+        let fault = Err(storage_fault());
+
+        assert_eq!(draft_lease(leases, first_year(1, UNIT)), fault);
+        assert_eq!(draft_renewal(leases, id(1), first_year(2, UNIT)), fault);
+        assert_eq!(sign_lease(leases, id(1), TODAY), fault);
+        assert_eq!(cancel_lease(leases, id(1), TODAY), fault);
+        assert_eq!(end_lease(leases, id(1), TODAY), fault);
+        assert_eq!(discard_lease(leases, id(1)), fault);
+        assert_eq!(
+            change_rent(
+                leases,
+                &LastPosted(None),
+                id(1),
+                period("2026-06"),
+                shekels(500_000)
+            ),
+            fault
+        );
+    }
+
+    struct BrokenLastPosted;
+
+    impl LastPostedRentPeriodQuery for BrokenLastPosted {
+        fn last_posted_period(&self, _: LeaseId) -> Result<Option<RentPeriod>, AppError> {
+            Err(storage_fault())
+        }
+    }
+
+    #[test]
+    fn change_rent_fails_when_the_last_posted_period_cannot_be_read() {
+        let mut uow = seeded(vec![active(Lease::draft(first_year(1, UNIT)).unwrap())]);
+        let before = snapshot(&uow);
+
+        let result = run(&mut uow, |tx| {
+            change_rent(
+                tx,
+                &BrokenLastPosted,
+                id(1),
+                period("2026-06"),
+                shekels(500_000),
+            )
+        });
+
+        assert_eq!(result, Err(storage_fault()));
+        assert_eq!(snapshot(&uow), before);
     }
 }

@@ -1,17 +1,21 @@
+use crate::application::AppError;
 use crate::shared::{LeaseId, RentPeriod};
 
 use super::ports::LeaseLedgerRepository;
 
 /// Read-only view of which rent periods Billing has already charged a lease for.
 pub trait LastPostedRentPeriodQuery {
-    fn last_posted_period(&self, lease_id: LeaseId) -> Option<RentPeriod>;
+    fn last_posted_period(&self, lease_id: LeaseId) -> Result<Option<RentPeriod>, AppError>;
 }
 
 pub struct LedgerLastPostedRentPeriod<'a>(pub &'a dyn LeaseLedgerRepository);
 
 impl LastPostedRentPeriodQuery for LedgerLastPostedRentPeriod<'_> {
-    fn last_posted_period(&self, lease_id: LeaseId) -> Option<RentPeriod> {
-        self.0.get(lease_id)?.last_posted_rent_period()
+    fn last_posted_period(&self, lease_id: LeaseId) -> Result<Option<RentPeriod>, AppError> {
+        Ok(self
+            .0
+            .get(lease_id)?
+            .and_then(|ledger| ledger.last_posted_rent_period()))
     }
 }
 
@@ -22,6 +26,8 @@ mod tests {
     use time::macros::date;
 
     use super::*;
+    use crate::application::broken_storage::{storage_fault, BrokenLedgers};
+    use crate::billing::application::LedgerRepositoryError;
     use crate::billing::domain::{LeaseLedger, PostOutcome};
     use crate::shared::{Currency, Money};
 
@@ -29,16 +35,17 @@ mod tests {
     struct Ledgers(BTreeMap<LeaseId, LeaseLedger>);
 
     impl LeaseLedgerRepository for Ledgers {
-        fn get(&self, lease_id: LeaseId) -> Option<LeaseLedger> {
-            self.0.get(&lease_id).cloned()
+        fn get(&self, lease_id: LeaseId) -> Result<Option<LeaseLedger>, LedgerRepositoryError> {
+            Ok(self.0.get(&lease_id).cloned())
         }
 
-        fn save(&mut self, ledger: LeaseLedger) {
+        fn save(&mut self, ledger: LeaseLedger) -> Result<(), LedgerRepositoryError> {
             self.0.insert(ledger.lease_id(), ledger);
+            Ok(())
         }
 
-        fn all(&self) -> Vec<LeaseLedger> {
-            self.0.values().cloned().collect()
+        fn all(&self) -> Result<Vec<LeaseLedger>, LedgerRepositoryError> {
+            Ok(self.0.values().cloned().collect())
         }
     }
 
@@ -63,7 +70,7 @@ mod tests {
         let ledgers = Ledgers::default();
         let query = LedgerLastPostedRentPeriod(&ledgers);
 
-        assert_eq!(query.last_posted_period(LeaseId::from_raw(7)), None);
+        assert_eq!(query.last_posted_period(LeaseId::from_raw(7)), Ok(None));
     }
 
     #[test]
@@ -74,11 +81,11 @@ mod tests {
             .post_opening_balance(date!(2026 - 01 - 01), Money::zero(ils()), None)
             .unwrap();
         let mut ledgers = Ledgers::default();
-        ledgers.save(ledger);
+        ledgers.save(ledger).unwrap();
 
         let query = LedgerLastPostedRentPeriod(&ledgers);
 
-        assert_eq!(query.last_posted_period(lease_id), None);
+        assert_eq!(query.last_posted_period(lease_id), Ok(None));
     }
 
     #[test]
@@ -89,12 +96,27 @@ mod tests {
         post(&mut ledger, "2026-04");
         post(&mut ledger, "2026-03");
         let mut ledgers = Ledgers::default();
-        ledgers.save(ledger);
-        ledgers.save(LeaseLedger::new(LeaseId::from_raw(2), ils()));
+        ledgers.save(ledger).unwrap();
+        ledgers
+            .save(LeaseLedger::new(LeaseId::from_raw(2), ils()))
+            .unwrap();
 
         let query: &dyn LastPostedRentPeriodQuery = &LedgerLastPostedRentPeriod(&ledgers);
 
-        assert_eq!(query.last_posted_period(lease_id), Some(period("2026-04")));
-        assert_eq!(query.last_posted_period(LeaseId::from_raw(2)), None);
+        assert_eq!(
+            query.last_posted_period(lease_id),
+            Ok(Some(period("2026-04")))
+        );
+        assert_eq!(query.last_posted_period(LeaseId::from_raw(2)), Ok(None));
+    }
+
+    #[test]
+    fn storage_fault_is_reported_not_read_as_nothing_posted() {
+        let query = LedgerLastPostedRentPeriod(&BrokenLedgers);
+
+        assert_eq!(
+            query.last_posted_period(LeaseId::from_raw(1)),
+            Err(storage_fault())
+        );
     }
 }

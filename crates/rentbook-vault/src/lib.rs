@@ -22,8 +22,9 @@ pub use keys::{
     derive_password_kek, unwrap_master_key, wrap_master_key, Argon2Params, BackupKey, BlobsKey,
     DbKey, KeyEncryptionKey, MasterKey, PasswordKek, PasswordSalt, RecoveryKey, WrappedKey,
 };
-pub use migrations::{run_migrations, LATEST_SCHEMA_VERSION};
+pub use migrations::{run_migrations, run_migrations_with, Migration, LATEST_SCHEMA_VERSION};
 pub use vault::{
-    begin_setup, confirm_setup, unlock_with_password, unlock_with_recovery_words, LockOutcome,
-    LockedVault, PendingSetup, UnlockedVault, DEFAULT_INACTIVITY_TIMEOUT,
+    begin_setup, confirm_setup, confirm_setup_with, unlock_with_password,
+    unlock_with_password_with, unlock_with_recovery_words, unlock_with_recovery_words_with,
+    LockOutcome, LockedVault, PendingSetup, UnlockedVault, DEFAULT_INACTIVITY_TIMEOUT,
 };

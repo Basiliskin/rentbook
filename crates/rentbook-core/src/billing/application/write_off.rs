@@ -16,13 +16,13 @@ pub fn write_off(
     reason: &str,
 ) -> Result<LedgerEntryId, AppError> {
     let standing = terms
-        .lease_standing(lease_id)
+        .lease_standing(lease_id)?
         .ok_or(AppError::LeaseNotFound(lease_id))?;
     let mut ledger = ledgers
-        .get(lease_id)
+        .get(lease_id)?
         .ok_or(AppError::Billing(BillingError::NoOpenCharge))?;
     let entry = ledger.post_write_off(standing.ended, amount, reason, clock.today())?;
-    ledgers.save(ledger);
+    ledgers.save(ledger)?;
     Ok(entry)
 }
 
@@ -34,7 +34,10 @@ mod tests {
     use time::Date;
 
     use super::*;
+    use crate::application::broken_storage::{storage_fault, BrokenLeases, BrokenLedgers};
+    use crate::billing::application::LedgerRepositoryError;
     use crate::billing::domain::{EntryKind, LeaseLedger};
+    use crate::leasing::application::RepositoryLeaseTerms;
     use crate::leasing::application::{LeaseStanding, LeaseToPost};
     use crate::shared::{Currency, FixedClock, RentPeriod};
 
@@ -44,15 +47,16 @@ mod tests {
     struct Terms(Vec<LeaseStanding>);
 
     impl LeaseTermsQuery for Terms {
-        fn leases_to_post(&self, _today: Date) -> Vec<LeaseToPost> {
-            Vec::new()
+        fn leases_to_post(&self, _today: Date) -> Result<Vec<LeaseToPost>, AppError> {
+            Ok(Vec::new())
         }
 
-        fn lease_standing(&self, lease_id: LeaseId) -> Option<LeaseStanding> {
-            self.0
+        fn lease_standing(&self, lease_id: LeaseId) -> Result<Option<LeaseStanding>, AppError> {
+            Ok(self
+                .0
                 .iter()
                 .find(|standing| standing.lease_id == lease_id)
-                .cloned()
+                .cloned())
         }
     }
 
@@ -63,17 +67,18 @@ mod tests {
     }
 
     impl LeaseLedgerRepository for Ledgers {
-        fn get(&self, lease_id: LeaseId) -> Option<LeaseLedger> {
-            self.stored.get(&lease_id).cloned()
+        fn get(&self, lease_id: LeaseId) -> Result<Option<LeaseLedger>, LedgerRepositoryError> {
+            Ok(self.stored.get(&lease_id).cloned())
         }
 
-        fn save(&mut self, ledger: LeaseLedger) {
+        fn save(&mut self, ledger: LeaseLedger) -> Result<(), LedgerRepositoryError> {
             self.saves += 1;
             self.stored.insert(ledger.lease_id(), ledger);
+            Ok(())
         }
 
-        fn all(&self) -> Vec<LeaseLedger> {
-            self.stored.values().cloned().collect()
+        fn all(&self) -> Result<Vec<LeaseLedger>, LedgerRepositoryError> {
+            Ok(self.stored.values().cloned().collect())
         }
     }
 
@@ -129,7 +134,7 @@ mod tests {
     }
 
     fn assert_store_unchanged(ledgers: &Ledgers) {
-        let stored = ledgers.get(lease_id()).unwrap();
+        let stored = ledgers.get(lease_id()).unwrap().unwrap();
         assert_eq!(stored.entries().len(), 2);
         assert_eq!(stored.allocations().len(), 0);
         assert_eq!(ledgers.saves, 0);
@@ -148,12 +153,12 @@ mod tests {
     #[test]
     fn inv_b9_write_off_use_case_writes_off_full_outstanding_on_ended_lease() {
         let mut ledgers = ledgers_owing_two_months();
-        let credit_before = ledgers.get(lease_id()).unwrap().credit().unwrap();
+        let credit_before = ledgers.get(lease_id()).unwrap().unwrap().credit().unwrap();
 
         let written_off =
             write_off_with(&terms(true), &mut ledgers, lease_id(), shekels(900_000)).unwrap();
 
-        let stored = ledgers.get(lease_id()).unwrap();
+        let stored = ledgers.get(lease_id()).unwrap().unwrap();
         assert_eq!(ledgers.saves, 1);
         assert_eq!(stored.total_outstanding(), Ok(shekels(0)));
         assert_eq!(stored.credit(), Ok(credit_before));
@@ -185,7 +190,7 @@ mod tests {
         let result = write_off_with(&terms(true), &mut ledgers, lease_id(), shekels(450_000));
 
         assert_eq!(result, Err(AppError::Billing(BillingError::NoOpenCharge)));
-        assert!(ledgers.get(lease_id()).is_none());
+        assert_eq!(ledgers.get(lease_id()), Ok(None));
         assert_eq!(ledgers.saves, 0);
     }
 
@@ -203,5 +208,36 @@ mod tests {
             }))
         );
         assert_store_unchanged(&ledgers);
+    }
+
+    #[test]
+    fn unreadable_lease_terms_are_a_storage_fault_not_an_unknown_lease() {
+        let mut ledgers = ledgers_owing_two_months();
+
+        let result = write_off(
+            &RepositoryLeaseTerms(&BrokenLeases),
+            &mut ledgers,
+            &FixedClock::new(TODAY),
+            lease_id(),
+            shekels(450_000),
+            REASON,
+        );
+
+        assert_eq!(result, Err(storage_fault()));
+        assert_store_unchanged(&ledgers);
+    }
+
+    #[test]
+    fn unreadable_ledger_is_a_storage_fault_not_a_missing_open_charge() {
+        let result = write_off(
+            &terms(true),
+            &mut BrokenLedgers,
+            &FixedClock::new(TODAY),
+            lease_id(),
+            shekels(450_000),
+            REASON,
+        );
+
+        assert_eq!(result, Err(storage_fault()));
     }
 }

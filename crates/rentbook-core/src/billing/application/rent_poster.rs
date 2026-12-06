@@ -14,9 +14,9 @@ pub fn post_due_rent(
     clock: &dyn Clock,
 ) -> Result<usize, AppError> {
     let mut posted = 0;
-    for lease in terms.leases_to_post(clock.today()) {
+    for lease in terms.leases_to_post(clock.today())? {
         let mut ledger = ledgers
-            .get(lease.lease_id)
+            .get(lease.lease_id)?
             .unwrap_or_else(|| LeaseLedger::new(lease.lease_id, lease.currency));
         let tracking_start = ledger.tracking_start();
         for (period, rent) in lease.rents {
@@ -28,7 +28,7 @@ pub fn post_due_rent(
                 posted += 1;
             }
         }
-        ledgers.save(ledger);
+        ledgers.save(ledger)?;
     }
     Ok(posted)
 }
@@ -39,6 +39,7 @@ mod tests {
     use time::Date;
 
     use super::*;
+    use crate::application::broken_storage::{storage_fault, BrokenLeases, BrokenLedgers};
     use crate::application::{InMemoryUnitOfWork, Transaction};
     use crate::billing::application::LedgerLastPostedRentPeriod;
     use crate::billing::domain::EntryKind;
@@ -139,7 +140,7 @@ mod tests {
                 let (_, ledgers) = tx.parts();
                 let mut ledger = LeaseLedger::new(lease_id(), amount.currency());
                 ledger.post_opening_balance(date, amount, None)?;
-                ledgers.save(ledger);
+                ledgers.save(ledger)?;
                 Ok(((), Vec::<()>::new()))
             },
             &[],
@@ -324,9 +325,9 @@ mod tests {
         uow.run(
             |tx| {
                 let (_, ledgers) = tx.parts();
-                let mut ledger = ledgers.get(lease_id()).unwrap();
+                let mut ledger = ledgers.get(lease_id())?.unwrap();
                 let payment = ledger.record_payment(date, amount, None)?;
-                ledgers.save(ledger);
+                ledgers.save(ledger)?;
                 Ok((payment, Vec::<()>::new()))
             },
             &[],
@@ -377,13 +378,55 @@ mod tests {
                 let posted = post_in(tx, date!(2026 - 05 - 10))?;
                 let (_, ledgers) = tx.parts();
                 assert_eq!(posted, 3);
-                assert!(ledgers.get(lease_id()).is_some());
+                assert!(ledgers.get(lease_id())?.is_some());
                 Ok((posted, vec![()]))
             },
             &[&fail],
         );
 
         assert_eq!(result, Err(AppError::HandlerFailed("boom".into())));
+        assert!(uow.ledger(lease_id()).is_none());
+    }
+
+    #[test]
+    fn unreadable_leases_fail_posting_and_post_nothing() {
+        let mut uow = Setup::new(date!(2026 - 03 - 15), date!(2027 - 03 - 14)).active();
+
+        let result = uow.run(
+            |tx| {
+                let (_, ledgers) = tx.parts();
+                let posted = post_due_rent(
+                    &RepositoryLeaseTerms(&BrokenLeases),
+                    ledgers,
+                    &FixedClock::new(date!(2026 - 05 - 10)),
+                )?;
+                Ok((posted, Vec::<()>::new()))
+            },
+            &[],
+        );
+
+        assert_eq!(result, Err(storage_fault()));
+        assert!(uow.ledger(lease_id()).is_none());
+    }
+
+    #[test]
+    fn unreadable_ledgers_fail_posting() {
+        let mut uow = Setup::new(date!(2026 - 03 - 15), date!(2027 - 03 - 14)).active();
+
+        let result = uow.run(
+            |tx| {
+                let (leases, _) = tx.parts();
+                let posted = post_due_rent(
+                    &RepositoryLeaseTerms(leases),
+                    &mut BrokenLedgers,
+                    &FixedClock::new(date!(2026 - 05 - 10)),
+                )?;
+                Ok((posted, Vec::<()>::new()))
+            },
+            &[],
+        );
+
+        assert_eq!(result, Err(storage_fault()));
         assert!(uow.ledger(lease_id()).is_none());
     }
 }

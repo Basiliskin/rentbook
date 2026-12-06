@@ -1,59 +1,53 @@
-# Next-horizon brief — for horizon 6 (written by horizon 5 planning, 2026-12-06)
+# Next-horizon brief — for horizon 7 (written by horizon 6 planning, 2026-12-06)
 
 ## Recommended scope
 
-The next horizon should cover the SQLite LeaseRepository, the SQLite LeaseLedgerRepository and a SQLCipher-backed unit of work, all running on UnlockedVault's connection. That includes migration 0002 with the leasing_* and billing_* tables and the two backstop unique indexes, applied through the existing single run_migrations path. The SQLite unit of work should pass the same all-or-nothing, staged-read behaviour the InMemoryUnitOfWork tests prove, ideally through one shared contract test suite. Before it plans phases, it must settle two things in the core: whether the ports can fail, and how Lease and LeaseLedger are rebuilt from storage. Both are small, deliberate changes to rentbook-core that keep it free of SQLite; they are not adapter details. The horizon should hold off on encrypted export/import (and the deferred 'old export still opens' check), the Tauri app and IPC, using the blobs and backup subkeys, and the tables of other modules (properties_*, expenses_*, documents_*). It should start only once the vault horizon and horizon 4 are committed.
+The next horizon should finish the persistence slice that horizon 6 started, along the lines the user has already fixed: allocations stored as rows, LeaseLedger rebuilt through a restore constructor, and the shared unit-of-work interface, its contract suite and the SQLite unit of work all ending up with the SQLite side in crates/rentbook-store. That is about four phases: the LeaseLedger restore constructor with inv_b* rejection tests; the SQLite ledger repository (migration 3, billing_* tables, append-only save, the one_rent_charge_per_period backstop); the shared unit-of-work interface in rentbook-core, with InMemoryUnitOfWork passing the reusable contract suite; and the SQLite unit of work on UnlockedVault's connection, running that same suite, including a lease and ledger written together surviving lock and unlock. Before writing any phase, settle the interface-shape and suite-shipping decisions above against the as-built horizon-6 store code, because both SQLite phases depend on them. Leave out encrypted export/import, the Tauri app shell, other modules' tables (properties, expenses, documents, deposits), mapping backstop violations to domain errors, and any new business rules. Those stay out of scope until this slice is closed.
 
 ## Unknowns
 
-- The core ports cannot report errors. LeaseRepository::get/save/remove/leases_on_unit/all and LeaseLedgerRepository::get/save/all return Option/()/Vec, and only insert returns Result<_, LeaseRepositoryError> (whose only variant is AlreadyExists). How will a SQLite adapter report an I/O, SQLCipher, constraint or decode failure? Will these ports become fallible, will the adapter buffer writes and report failures only at commit, or will it panic?
-- Lease and LeaseLedger have no public rehydration constructors. Lease is built only through draft/draft_renewal plus transition methods, and LeaseLedger::new starts empty, with entries and allocations added only through post_*/record_payment/reverse. How can a stored aggregate be rebuilt exactly, including status, end_reason, actual_end, renewed_from_id, the rent-schedule history and the allocation records, without replaying commands or opening private fields?
-- Does the stored ledger keep Allocation records (Applied and release_of, which point to other allocations by position index) as rows, or are they recomputed from entries on load? Does recomputing give byte-identical allocations for every past ledger?
-- LedgerEntryId is assigned as entries.len()+1 per ledger. Is that per-ledger id meant to be the stored key (lease_id, entry_id)? Does an append-only table keep the numbering stable after reversals?
-- Which status and entry-type text do the spec §11 backstop indexes need? The spec says status = 'ACTIVE' and type = 'RENT_CHARGE', but the Rust enums are LeaseStatus (which has a Display impl) and EntryKind::RentCharge. Is the stored text taken from Display, or from a separate, fixed mapping?
-- How should one SQLite transaction map onto InMemoryUnitOfWork::run's semantics: stage, run the event handlers, then commit everything or nothing, with reads that see staged writes and removals? Can a rusqlite Transaction borrowed from UnlockedVault give that while handlers keep taking &mut Transaction<'_>, or does Transaction have to become a trait or a generic?
-- How are Money (minor units + currency), RentPeriod, Date, DateRange and the rent schedule written as columns? None of these types has a FromStr or serde. Does the adapter re-check that each row's currency equals the installation currency in settings?
-- Does the next horizon depend on the rentbook-vault work in this horizon (UnlockedVault lending &Connection/&mut Connection, the single run_migrations path, settings) being finished and committed? Is horizon 4 (arrears/write-off, currently uncommitted) committed first?
+- What constructor shape did horizon 6 actually give SqliteLeaseRepository: does it borrow &rusqlite::Connection plus a Currency? If so, can two repository views (lease and ledger) be built over one &rusqlite::Transaction, through Deref<Target=Connection>, and live together while both write inside one SQLite unit-of-work run?
+- Can a UnitOfWork trait whose run is generic over the command, its error and its result still be called through the reusable contract suite, given that generic methods are not object-safe? Or does the suite need to be generic over a factory type rather than take a dyn UnitOfWork?
+- If rentbook-core exposes the contract suite behind a dependency-free 'test-support' feature and rentbook-store turns it on only as a dev-dependency, does that feature stay out of normal (non-test) builds under the workspace's resolver setting?
+- Does LeaseLedger's PartialEq cover entries, allocations and the derived balance, so that a save-then-load equality test proves a real round-trip? And do Option<String> note and payer values round-trip exactly, with None distinct from an empty string?
+- SqliteLeaseLedgerRepository has no insert method. On the first save of a ledger, how should the billing_ledger header row (lease_id, currency) get created, and how should a later save tell 'new ledger' apart from 'stored prefix differs from the aggregate'?
+- Does a staged remove (a Draft lease deleted together with its tenant and schedule rows) followed by a get inside the same SQLite transaction behave the same as in-memory Stage<Lease> merging (unit_of_work.rs:137-158)? Does it also behave the same for remove-after-insert within one run?
+- Do the private ledger checks the restore constructor needs (lease_ledger.rs:296-348, allocation.rs:189-221) work as they are on a fully built entry list, or are they written step by step against a ledger being mutated, which would force restore to replay the parts one at a time?
 
 ## Decisions needed
 
-- Which crate the SQLite LeaseRepository, LeaseLedgerRepository and unit of work live in: rentbook-vault, a new adapter crate (for example rentbook-store) that depends on both rentbook-core and rentbook-vault, or a module the future Tauri crate owns. rentbook-core must stay free of SQLite (g1).
-- Whether, and how, to change the core port traits so they can fail (Result-returning methods and a storage error variant in AppError), given that every use case and test calls them today.
-- Load strategy for aggregates: persist state with new core rehydration constructors (from_parts/restore), or persist events and entries and replay them. This also decides whether allocations are stored or recomputed.
-- Unit-of-work shape: turn Transaction/InMemoryUnitOfWork into a trait or generic that both the in-memory and SQLite versions implement, or give the SQLite version its own separate run() with the same semantics.
-- Table layout and migration numbering for the leasing_* and billing_* tables (normalised rent schedule and entry rows versus serialised columns), including the fixed text mapping for status and entry kind that the backstop indexes rely on. Migrations are fix-forward only once real databases exist.
-- How a backstop unique-index violation is reported: mapped to a domain/application error such as LeaseAlreadyActive or RentAlreadyPosted, or treated as an internal fault because the domain should have caught it first.
+- The form of the shared unit-of-work interface: a UnitOfWork trait with a generic run, or a transaction-only trait (an object-safe UnitOfWorkTx exposing parts()) with run as a matching inherent method on each implementation. Also, whether EventHandler keeps a parts()-style accessor or takes the two repositories directly.
+- How the contract suite is shipped so rentbook-store can run it without breaking g1 or g7: a Cargo feature on rentbook-core, a macro, or a separate dev-only support crate.
+- What the SQLite unit of work borrows: &mut UnlockedVault, or &mut rusqlite::Connection plus the installation Currency. And whether its repository views are rebuilt for each run over &Transaction or made generic over a connection-like type.
+- The public parts types for LeaseLedger::restore (structs with public fields or constructor functions) and where restore rejections live: new BillingError variants or a dedicated restore error.
+- How SqliteLeaseLedgerRepository::save handles a ledger seen for the first time (creating the header row) and how strictly it checks that the stored prefix matches: compare every row, or compare counts plus the last row.
+- Phase order within the horizon. LeaseLedger restore and the shared unit-of-work interface do not depend on each other; the SQLite ledger repository and the SQLite unit of work do depend on earlier phases.
 
 ## Research before planning
 
-- Read crates/rentbook-core/src/application/unit_of_work.rs end to end (Stage, Transaction::parts, run, and its tests). Its tests are the behaviour a SQLite unit of work must match. Decide whether they can become a shared contract test suite that runs against both implementations.
-- Read leasing/domain/lease.rs, rent_schedule.rs and lease_status.rs, and billing/domain/lease_ledger.rs, ledger_entry.rs and allocation.rs. List every private field that a load from storage must restore, and every invariant check (INV-L*, INV-B*) a rebuild would bypass or repeat.
-- Read every caller of the ports (leasing/application/use_cases.rs, lease_activator.rs, lease_terms_query.rs, billing/application/rent_poster.rs, arrears.rs, write_off.rs, last_posted_rent_period.rs, and tests/*.rs) to see what changing the port signatures would ripple into.
-- Re-read spec §11 (Persistence Sketch: table prefixes, money as minor units + currency code, the backstop indexes, migrations on start and on restore) and §6.1 (LeaseOverlapPolicy as the real INV-L2 guard), so the tables and the domain rule stay consistent.
-- Check the finished rentbook-vault API as committed (vault.rs UnlockedVault, database.rs run_migrations, migrations/0001_init.sql, error.rs VaultError) before designing anything that borrows its connection. The plan here may differ from what was actually built.
-- Check docs/roadmaps/rentbook/decisions.md and blockers.md for what this horizon recorded: crypto/SQLCipher in rentbook-vault, the INV-S series, ActivityClock, and the deferred 'old export still opens' item. Check them as well for any earlier decision on where adapters live.
-- Check rusqlite's Transaction/Savepoint API and partial-index support in the bundled SQLCipher version pinned in Cargo.lock.
+- Read the as-built crates/rentbook-store from horizon 6: the SqliteLeaseRepository constructor and lifetimes, the mapping module layout, how the public store migration list is exposed (so migration 3 can be appended), and how rusqlite errors become LeaseRepositoryError::Storage(String).
+- Read the as-built vault '*_with' setup and unlock variants and the opaque Migration type in rentbook-vault. Confirm that adding migration 3 to the store list needs no further vault change and that INV-S5 tests still cover the combined list.
+- Re-read crates/rentbook-core/src/application/unit_of_work.rs in full: the EventHandler alias at :11, Transaction::parts at :78, Stage read-merge at :137-158, and the commit/rollback tests at ~:310-415. Their assertions become the contract suite.
+- List every parts() call site (19), handler closure typed &mut Transaction<'_> and .run( call (32) again after horizon 6's fallible-port change, because line numbers in the discovery findings were taken before that change.
+- Check the root Cargo.toml resolver version and rentbook-core/Cargo.toml [features]. Confirm that a 'test-support' feature keeps g1 intact (normal deps only thiserror and time).
+- Check whether LeaseLedger, LedgerEntry and Allocation derive PartialEq/Debug/Clone, and list each private field restore must take, against lease_ledger.rs:17-24, ledger_entry.rs:17-53 and allocation.rs:9-45.
+- Read the horizon-6 Lease::restore and the INV tests that ship with it, so LeaseLedger::restore follows the same parts-type and error conventions. That includes the ActualEndBeforeTermStart and renewed_from_id != id checks added after the preview concerns.
+- Re-read the spec section on billing tables and indexes (docs/Rentbook — Personal Lease & Rent Manager.md, ~lines 460-473): the billing_entry column names, 'type', and one_rent_charge_per_period.
 
 ## Artifacts to inspect
 
 - crates/rentbook-core/src/application/unit_of_work.rs
+- crates/rentbook-core/src/application/mod.rs
 - crates/rentbook-core/src/application/error.rs
-- crates/rentbook-core/src/leasing/application/ports.rs
-- crates/rentbook-core/src/billing/application/ports.rs
-- crates/rentbook-core/src/leasing/application/use_cases.rs
-- crates/rentbook-core/src/leasing/application/lease_terms_query.rs
-- crates/rentbook-core/src/billing/application/rent_poster.rs
-- crates/rentbook-core/src/leasing/domain/lease.rs
-- crates/rentbook-core/src/leasing/domain/rent_schedule.rs
-- crates/rentbook-core/src/leasing/domain/lease_status.rs
 - crates/rentbook-core/src/billing/domain/lease_ledger.rs
 - crates/rentbook-core/src/billing/domain/ledger_entry.rs
 - crates/rentbook-core/src/billing/domain/allocation.rs
-- crates/rentbook-core/src/shared/money.rs
-- crates/rentbook-core/tests
-- crates/rentbook-vault/src/vault.rs
-- crates/rentbook-vault/src/database.rs
-- crates/rentbook-vault/src/migrations
-- docs/Rentbook — Personal Lease & Rent Manager.md
-- docs/roadmaps/rentbook/decisions.md
-- docs/roadmaps/rentbook/blockers.md
+- crates/rentbook-core/src/billing/application/ports.rs
+- crates/rentbook-core/src/billing/application/rent_poster.rs
+- crates/rentbook-core/src/leasing/application/lease_activator.rs
+- crates/rentbook-core/src/leasing/domain/lease.rs
+- crates/rentbook-core/Cargo.toml
+- crates/rentbook-core/tests/
+- crates/rentbook-store/src/lease_repository.rs
+- crates/rentbook-store/src/migrations/mod.rs
+- crates/rentbook-vault/src/migrations/mod.rs

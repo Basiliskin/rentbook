@@ -1,6 +1,6 @@
 use crate::shared::{Currency, Money, RentPeriod};
 
-use super::errors::LeasingError;
+use super::errors::{InconsistentParts, LeasingError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RentScheduleEntry {
@@ -39,6 +39,44 @@ impl RentSchedule {
                 effective_from: start_period,
                 amount,
             }],
+        })
+    }
+
+    /// Rebuilds a stored schedule as it was, without re-applying the rules `change_rent`
+    /// enforces at the time of a change (such as the retroactive-change check).
+    pub fn restore(entries: Vec<(RentPeriod, Money)>) -> Result<Self, LeasingError> {
+        let Some(&(_, first_amount)) = entries.first() else {
+            return Err(LeasingError::InconsistentParts(
+                InconsistentParts::EmptyRentSchedule,
+            ));
+        };
+        let currency = first_amount.currency();
+        for &(_, amount) in &entries {
+            ensure_positive(amount)?;
+            if amount.currency() != currency {
+                return Err(LeasingError::RentCurrencyMismatch {
+                    expected: currency,
+                    found: amount.currency(),
+                });
+            }
+        }
+        for pair in entries.windows(2) {
+            let (latest, effective_from) = (pair[0].0, pair[1].0);
+            if effective_from <= latest {
+                return Err(LeasingError::RentChangeNotAfterLatest {
+                    effective_from,
+                    latest,
+                });
+            }
+        }
+        Ok(Self {
+            entries: entries
+                .into_iter()
+                .map(|(effective_from, amount)| RentScheduleEntry {
+                    effective_from,
+                    amount,
+                })
+                .collect(),
         })
     }
 
@@ -283,6 +321,86 @@ mod tests {
                 "{month}"
             );
         }
+    }
+
+    #[test]
+    fn restore_rebuilds_a_schedule_without_reapplying_the_retroactive_rule() {
+        let mut schedule = schedule_from("2026-01", 450_000);
+        schedule
+            .change_rent(period("2026-04"), shekels(460_000), period("2026-02"))
+            .unwrap();
+        let stored = schedule
+            .entries()
+            .iter()
+            .map(|entry| (entry.effective_from(), entry.amount()))
+            .collect();
+
+        assert_eq!(RentSchedule::restore(stored), Ok(schedule));
+    }
+
+    #[test]
+    fn inv_l6_restore_rejects_an_empty_schedule() {
+        assert_eq!(
+            RentSchedule::restore(Vec::new()),
+            Err(LeasingError::InconsistentParts(
+                InconsistentParts::EmptyRentSchedule
+            ))
+        );
+    }
+
+    #[test]
+    fn inv_l6_restore_rejects_an_unsorted_schedule() {
+        assert_eq!(
+            RentSchedule::restore(vec![
+                (period("2026-03"), shekels(450_000)),
+                (period("2026-02"), shekels(460_000)),
+            ]),
+            Err(LeasingError::RentChangeNotAfterLatest {
+                effective_from: period("2026-02"),
+                latest: period("2026-03"),
+            })
+        );
+    }
+
+    #[test]
+    fn inv_l6_restore_rejects_a_duplicate_period() {
+        assert_eq!(
+            RentSchedule::restore(vec![
+                (period("2026-03"), shekels(450_000)),
+                (period("2026-03"), shekels(460_000)),
+            ]),
+            Err(LeasingError::RentChangeNotAfterLatest {
+                effective_from: period("2026-03"),
+                latest: period("2026-03"),
+            })
+        );
+    }
+
+    #[test]
+    fn inv_l6_restore_rejects_a_zero_amount() {
+        assert_eq!(
+            RentSchedule::restore(vec![
+                (period("2026-03"), shekels(450_000)),
+                (period("2026-05"), shekels(0)),
+            ]),
+            Err(LeasingError::NonPositiveRent(shekels(0)))
+        );
+    }
+
+    #[test]
+    fn inv_l6_restore_rejects_mixed_currencies() {
+        let usd = Currency::new("USD").unwrap();
+        let dollars = Money::new(120_000, usd, usd).unwrap();
+        assert_eq!(
+            RentSchedule::restore(vec![
+                (period("2026-03"), shekels(450_000)),
+                (period("2026-05"), dollars),
+            ]),
+            Err(LeasingError::RentCurrencyMismatch {
+                expected: ils(),
+                found: usd,
+            })
+        );
     }
 
     proptest! {

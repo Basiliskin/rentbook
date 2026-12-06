@@ -4,7 +4,7 @@ use time::Date;
 
 use crate::shared::{Currency, LeaseId, Money, RentPeriod, RentPeriodError};
 
-use super::lease_status::LeaseStatus;
+use super::lease_status::{EndReason, LeaseStatus};
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum LeasingError {
@@ -45,6 +45,32 @@ pub enum LeasingError {
         lease_id: LeaseId,
         renewal_id: LeaseId,
     },
+    #[error("stored lease parts are inconsistent: {0}")]
+    InconsistentParts(InconsistentParts),
     #[error(transparent)]
     Period(#[from] RentPeriodError),
+}
+
+/// The rule a stored lease or rent schedule broke when it was restored.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum InconsistentParts {
+    #[error("the rent schedule has no entries")]
+    EmptyRentSchedule,
+    #[error(
+        "the rent schedule starts at {schedule_start}, not at the term's start period {term_start}"
+    )]
+    ScheduleNotAtTermStart {
+        schedule_start: RentPeriod,
+        term_start: RentPeriod,
+    },
+    #[error(
+        "a {status} lease cannot have end reason {end_reason:?} and actual end {actual_end:?}"
+    )]
+    StatusMismatch {
+        status: LeaseStatus,
+        end_reason: Option<EndReason>,
+        actual_end: Option<Date>,
+    },
+    #[error("lease {0:?} cannot be a renewal of itself")]
+    RenewedFromItself(LeaseId),
 }

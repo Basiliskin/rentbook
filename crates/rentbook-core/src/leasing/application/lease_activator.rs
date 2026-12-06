@@ -13,7 +13,7 @@ pub fn activate_due_leases(
 ) -> Result<Vec<LeasingEvent>, AppError> {
     let today = clock.today();
     let mut signed: Vec<Lease> = leases
-        .all()
+        .all()?
         .into_iter()
         .filter(|lease| lease.status() == LeaseStatus::Signed)
         .collect();
@@ -24,7 +24,7 @@ pub fn activate_due_leases(
         let Some(activated) = lease.activate(today)? else {
             continue;
         };
-        match active_predecessor(leases, &lease) {
+        match active_predecessor(leases, &lease)? {
             Some(mut predecessor) => {
                 let ended = predecessor.end_for_renewal(&lease)?;
                 events.push(LeasingEvent::LeaseRenewed(LeaseRenewed {
@@ -33,27 +33,33 @@ pub fn activate_due_leases(
                 }));
                 events.push(LeasingEvent::LeaseActivated(activated));
                 events.push(LeasingEvent::LeaseEnded(ended));
-                leases.save(predecessor);
+                leases.save(predecessor)?;
             }
             None => events.push(LeasingEvent::LeaseActivated(activated)),
         }
-        leases.save(lease);
+        leases.save(lease)?;
     }
     Ok(events)
 }
 
 /// A predecessor ended early (or already gone) is left alone, so one stale renewal link never
 /// stops the other activations in the run.
-fn active_predecessor(leases: &dyn LeaseRepository, renewal: &Lease) -> Option<Lease> {
-    renewal
-        .renewed_from_id()
-        .and_then(|id| leases.get(id))
-        .filter(|predecessor| predecessor.status() == LeaseStatus::Active)
+fn active_predecessor(
+    leases: &dyn LeaseRepository,
+    renewal: &Lease,
+) -> Result<Option<Lease>, AppError> {
+    let Some(predecessor_id) = renewal.renewed_from_id() else {
+        return Ok(None);
+    };
+    Ok(leases
+        .get(predecessor_id)?
+        .filter(|predecessor| predecessor.status() == LeaseStatus::Active))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::application::broken_storage::{storage_fault, BrokenLeases};
     use crate::application::{InMemoryUnitOfWork, Transaction};
     use crate::leasing::application::end_lease;
     use crate::leasing::domain::{EndReason, LeaseActivated, LeaseEnded, NewLease};
@@ -198,11 +204,11 @@ mod tests {
         let fail_on_end = |event: &LeasingEvent, tx: &mut Transaction<'_>| match event {
             LeasingEvent::LeaseEnded(_) => {
                 assert_eq!(
-                    LeaseRepository::get(tx, id(2)).unwrap().status(),
+                    LeaseRepository::get(tx, id(2))?.unwrap().status(),
                     LeaseStatus::Active
                 );
                 assert_eq!(
-                    LeaseRepository::get(tx, id(1)).unwrap().status(),
+                    LeaseRepository::get(tx, id(1))?.unwrap().status(),
                     LeaseStatus::Ended
                 );
                 Err(AppError::HandlerFailed("ledger unavailable".into()))
@@ -301,5 +307,12 @@ mod tests {
         assert_eq!(predecessor.actual_end(), Some(date!(2027 - 01 - 31)));
         assert_eq!(uow.lease(id(2)).unwrap().status(), LeaseStatus::Active);
         assert_eq!(uow.lease(id(3)).unwrap().status(), LeaseStatus::Active);
+    }
+
+    #[test]
+    fn activation_reports_a_storage_fault_instead_of_activating_nothing() {
+        let result = activate_due_leases(&mut BrokenLeases, &FixedClock::new(RENEWAL_START));
+
+        assert_eq!(result, Err(storage_fault()));
     }
 }

@@ -1,0 +1,180 @@
+{
+ "roadmapFile": "docs/roadmaps/rentbook/horizons/horizon-06-sqlite-lease-ledger-store-roadmap.json",
+ "roadmapTask": "SQLite lease and ledger repositories and a unit of work on top of the rentbook-vault connection",
+ "createdAt": "2026-12-06T19:02:26Z",
+ "updatedAt": "2026-12-06T19:22:20+00:00",
+ "roadmapRevision": 0,
+ "phases": [
+  {
+   "phaseId": "fallible-repository-ports",
+   "status": "done",
+   "attempts": 1,
+   "compensationInvoked": false,
+   "startedAt": "2026-12-06T19:02:26Z",
+   "baseRef": "4d78de9ec482aa7ba7c490f34c5d2776019deef4",
+   "baseDirty": true,
+   "notes": "Already dirty at start: docs/roadmaps/rentbook/{blockers,decisions,discoveries,next-horizon-brief,state}.md, horizon-06 roadmap .json/.md (planning output). CHANGE: every LeaseRepository/LeaseLedgerRepository method and LeaseTermsQuery/LastPostedRentPeriodQuery now returns Result; LeaseRepositoryError::Storage, new billing LedgerRepositoryError::Storage (re-exported), AppError::Storage with exhaustive From impls; callers propagate with ?. Query ports return Result<_, AppError>. Test-only application/broken_storage.rs fakes + 13 new storage-fault tests (core tests 268 -> 281). Files: crates/rentbook-core/src/application/broken_storage.rs\ncrates/rentbook-core/src/application/error.rs\ncrates/rentbook-core/src/application/mod.rs\ncrates/rentbook-core/src/application/unit_of_work.rs\ncrates/rentbook-core/src/billing/application/arrears.rs\ncrates/rentbook-core/src/billing/application/last_posted_rent_period.rs\ncrates/rentbook-core/src/billing/application/mod.rs\ncrates/rentbook-core/src/billing/application/ports.rs\ncrates/rentbook-core/src/billing/application/rent_poster.rs\ncrates/rentbook-core/src/billing/application/write_off.rs\ncrates/rentbook-core/src/leasing/application/lease_activator.rs\ncrates/rentbook-core/src/leasing/application/lease_terms_query.rs\ncrates/rentbook-core/src/leasing/application/ports.rs\ncrates/rentbook-core/src/leasing/application/use_cases.rs\ncrates/rentbook-core/tests/arrears.rs\ncrates/rentbook-core/tests/leasing_use_cases.rs",
+   "unplannedFiles": [
+    "crates/rentbook-core/src/application/broken_storage.rs",
+    "crates/rentbook-core/src/application/mod.rs"
+   ],
+   "completedAt": "2026-12-06T19:07:06Z",
+   "gateRun": "build: pass; test --workspace: pass; clippy -D warnings: pass; fmt --check: pass",
+   "gradeResult": {
+    "phaseId": "fallible-repository-ports",
+    "dimensionScores": [
+     {
+      "dimensionId": "storage-fault-never-masked",
+      "score": 10,
+      "pass": true,
+      "evidence": "Every fallible caller (7 leasing commands, change_rent's last-posted query, activate_due_leases, both read ports, last_posted_period, post_due_rent lease+ledger side, arrears and write_off lease+ledger side) has a failing-fake test asserting Err(AppError::Storage); no masking call on a port result outside tests."
+     },
+     {
+      "dimensionId": "error-types-carry-fault-without-mapping",
+      "score": 10,
+      "pass": true,
+      "evidence": "Derives kept; LedgerRepositoryError re-exported; exhaustive From impls with no wildcard; new error.rs tests pin both Storage mappings and the AlreadyExists arm; no rusqlite in core."
+     },
+     {
+      "dimensionId": "port-signatures-fully-fallible",
+      "score": 9,
+      "pass": true,
+      "evidence": "All listed methods return Result; ledger port still get/save/all; in-memory impls never return Storage; duplicate-insert test unchanged and passing."
+     },
+     {
+      "dimensionId": "business-behaviour-unchanged",
+      "score": 9,
+      "pass": true,
+      "evidence": "0 failures; 13 tests added, none removed (268 -> 281); assertion edits only Ok(..) wrapping or stricter; *_properties.rs untouched."
+     }
+    ],
+    "overallPass": true
+   }
+  },
+  {
+   "phaseId": "vault-extra-migration-list",
+   "status": "done",
+   "attempts": 1,
+   "compensationInvoked": false,
+   "startedAt": "2026-12-06T19:08:03Z",
+   "baseRef": "4d78de9ec482aa7ba7c490f34c5d2776019deef4",
+   "baseDirty": true,
+   "notes": "already dirty at start: crates/rentbook-core/src/application/error.rs,crates/rentbook-core/src/application/mod.rs,crates/rentbook-core/src/application/unit_of_work.rs,crates/rentbook-core/src/billing/application/arrears.rs,crates/rentbook-core/src/billing/application/last_posted_rent_period.rs,crates/rentbook-core/src/billing/application/mod.rs,crates/rentbook-core/src/billing/application/ports.rs,crates/rentbook-core/src/billing/application/rent_poster.rs,crates/rentbook-core/src/billing/application/write_off.rs,crates/rentbook-core/src/leasing/application/lease_activator.rs,crates/rentbook-core/src/leasing/application/lease_terms_query.rs,crates/rentbook-core/src/leasing/application/ports.rs,crates/rentbook-core/src/leasing/application/use_cases.rs,crates/rentbook-core/tests/arrears.rs,crates/rentbook-core/tests/leasing_use_cases.rs,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/next-horizon-brief.md,docs/roadmaps/rentbook/state.md,crates/rentbook-core/src/application/broken_storage.rs,docs/roadmaps/rentbook/horizons/horizon-06-sqlite-lease-ledger-store-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-06-sqlite-lease-ledger-store-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-06-sqlite-lease-ledger-store-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-06-sqlite-lease-ledger-store-roadmap.status.last_good.json | changed: crates/rentbook-vault/src/{migrations/mod.rs,vault.rs,lib.rs,error.rs}, crates/rentbook-vault/tests/database.rs, docs/roadmaps/rentbook/discoveries.md (+1 line). Public Migration::new + run_migrations_with (validates extra list, new VaultError::InvalidMigrationList, then one combined apply); confirm_setup_with / unlock_with_password_with / unlock_with_recovery_words_with thread the list to build_database and open_unlocked; old functions are empty-list wrappers with SchemaTooNew doc warnings; inv_s5_* + validation + unlock round-trip tests added. | compensation known: delete *_with variants and InvalidMigrationList, make Migration private again; no stored data changes.",
+   "completedAt": "2026-12-06T19:10:28Z",
+   "gradeResult": {
+    "phaseId": "vault-extra-migration-list",
+    "dimensionScores": [
+     {
+      "dimensionId": "inv-s5-over-combined-list",
+      "score": 10,
+      "pass": true,
+      "evidence": "three inv_s5 tests prove run-once, rollback and SchemaTooNew supported=2; one combined apply"
+     },
+     {
+      "dimensionId": "extra-list-validated-before-any-change",
+      "score": 10,
+      "pass": true,
+      "evidence": "validate_extra before apply; [3,2],[2,2],[1],0,-1 each tested with untouched database"
+     },
+     {
+      "dimensionId": "every-setup-and-unlock-path-threads-the-list",
+      "score": 10,
+      "pass": true,
+      "evidence": "build_database and open_unlocked take extra; password and recovery round-trips tested with and without list"
+     },
+     {
+      "dimensionId": "existing-api-and-key-handling-untouched",
+      "score": 9,
+      "pass": true,
+      "evidence": "tests diff additions only; Migration opaque via const new; docs warn SchemaTooNew; Cargo.toml and key lines untouched; *_with docs don't restate version rule"
+     }
+    ],
+    "overallPass": true
+   },
+   "gateRun": [
+    {
+     "name": "build",
+     "command": "cargo build",
+     "exit": 0,
+     "pass": true
+    },
+    {
+     "name": "test",
+     "command": "cargo test --workspace",
+     "exit": 0,
+     "pass": true
+    },
+    {
+     "name": "clippy",
+     "command": "cargo clippy --workspace --all-targets -- -D warnings",
+     "exit": 0,
+     "pass": true
+    },
+    {
+     "name": "fmt",
+     "command": "cargo fmt --check",
+     "exit": 0,
+     "pass": true
+    },
+    {
+     "name": "doc",
+     "command": "RUSTDOCFLAGS=-D warnings cargo doc -p rentbook-vault --no-deps",
+     "exit": 0,
+     "pass": true
+    }
+   ]
+  },
+  {
+   "phaseId": "lease-restore-constructor",
+   "status": "done",
+   "attempts": 1,
+   "compensationInvoked": false,
+   "startedAt": "2026-12-06T19:11:07Z",
+   "baseRef": "4d78de9ec482aa7ba7c490f34c5d2776019deef4",
+   "baseDirty": true,
+   "notes": "already dirty at start: crates/rentbook-core/src/application/error.rs,crates/rentbook-core/src/application/mod.rs,crates/rentbook-core/src/application/unit_of_work.rs,crates/rentbook-core/src/billing/application/arrears.rs,crates/rentbook-core/src/billing/application/last_posted_rent_period.rs,crates/rentbook-core/src/billing/application/mod.rs,crates/rentbook-core/src/billing/application/ports.rs,crates/rentbook-core/src/billing/application/rent_poster.rs,crates/rentbook-core/src/billing/application/write_off.rs,crates/rentbook-core/src/leasing/application/lease_activator.rs,crates/rentbook-core/src/leasing/application/lease_terms_query.rs,crates/rentbook-core/src/leasing/application/ports.rs,crates/rentbook-core/src/leasing/application/use_cases.rs,crates/rentbook-core/tests/arrears.rs,crates/rentbook-core/tests/leasing_use_cases.rs,crates/rentbook-vault/src/error.rs,crates/rentbook-vault/src/lib.rs,crates/rentbook-vault/src/migrations/mod.rs,crates/rentbook-vault/src/vault.rs,crates/rentbook-vault/tests/database.rs,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/next-horizon-brief.md,docs/roadmaps/rentbook/state.md,crates/rentbook-core/src/application/broken_storage.rs,docs/roadmaps/rentbook/horizons/horizon-06-sqlite-lease-ledger-store-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-06-sqlite-lease-ledger-store-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-06-sqlite-lease-ledger-store-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-06-sqlite-lease-ledger-store-roadmap.status.last_good.json | changed: leasing/domain/{errors,lease,mod,rent_schedule}.rs, tests/lease_restore_properties.rs. Adds public LeaseParts + Lease::restore and RentSchedule::restore re-checking INV-L1/L3/L4/L5/L6, status/end_reason/actual_end agreement and renewed-from-self; one new LeasingError::InconsistentParts(InconsistentParts) variant; build reuses check_terms. inv_l* unit tests + command-driven restore proptest. renewed-from-self test filed under inv_l5 (spec has no INV-L7). cargo fmt --all was run workspace-wide.",
+   "unplannedFiles": [
+    "crates/rentbook-core/tests/lease_restore_properties.rs"
+   ],
+   "completedAt": "2026-12-06T19:16:32Z",
+   "gateRun": "build: pass, test: pass, clippy: pass, fmt: pass",
+   "gradeResult": {
+    "phaseId": "lease-restore-constructor",
+    "dimensionScores": [
+     {
+      "dimensionId": "restore-round-trips-every-reachable-lease",
+      "score": 10,
+      "pass": true,
+      "evidence": "All statuses and end reasons round-trip incl. Cancelled without actual_end, unsorted tenants, 3-entry schedule; command-driven proptest in tests/lease_restore_properties.rs."
+     },
+     {
+      "dimensionId": "inconsistent-parts-rejected-with-named-tests",
+      "score": 10,
+      "pass": true,
+      "evidence": "Every rule has an inv_l*-named test asserting the exact variant; one new variant InconsistentParts naming the broken rule with values."
+     },
+     {
+      "dimensionId": "restore-is-pure-reconstruction",
+      "score": 10,
+      "pass": true,
+      "evidence": "No event/Clock; Active past-term restores Active (tested); Cargo.toml unchanged; no serde/FromStr; LeaseParts typed and re-exported."
+     }
+    ],
+    "overallPass": true
+   }
+  },
+  {
+   "phaseId": "sqlite-lease-repository",
+   "status": "awaiting-verification",
+   "attempts": 1,
+   "compensationInvoked": false,
+   "startedAt": "2026-12-06T19:19:02+00:00",
+   "baseRef": "4d78de9ec482aa7ba7c490f34c5d2776019deef4",
+   "baseDirty": true,
+   "notes": "Already dirty at start: the uncommitted changes of phases fallible-repository-ports, vault-extra-migration-list and lease-restore-constructor (rentbook-core, rentbook-vault, docs/roadmaps/rentbook). Changed: Cargo.toml, Cargo.lock (new crate entry), crates/rentbook-store/{Cargo.toml, src/lib.rs, src/migrations/mod.rs, src/migrations/0002_leasing.sql, src/mapping/mod.rs, src/mapping/leasing.rs, src/lease_repository.rs, tests/lease_repository.rs}. New crate rentbook-store: migration 2 (leasing_lease with partial unique index one_active_lease_per_unit, leasing_lease_tenant with position, leasing_rent_schedule), fixed-text status/end-reason mapping, hand-parsed dates, checked id conversion, and SqliteLeaseRepository over a borrowed &Connection writing inside a SAVEPOINT (no own transaction); every failure maps to LeaseRepositoryError::Storage. No amendments.",
+   "unplannedFiles": [
+    "Cargo.lock"
+   ]
+  }
+ ]
+}

@@ -102,10 +102,10 @@ fn on_ledger<T>(
         |tx| {
             let (_, ledgers) = tx.parts();
             let mut ledger = ledgers
-                .get(lease_id)
+                .get(lease_id)?
                 .unwrap_or_else(|| LeaseLedger::new(lease_id, ils()));
             let value = change(&mut ledger)?;
-            ledgers.save(ledger);
+            ledgers.save(ledger)?;
             Ok((value, Vec::<()>::new()))
         },
         &[],

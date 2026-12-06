@@ -1,6 +1,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use rentbook_core::shared::Currency;
+use rentbook_vault::{
+    begin_setup, confirm_setup_with, run_migrations_with, unlock_with_password,
+    unlock_with_password_with, unlock_with_recovery_words, unlock_with_recovery_words_with,
+    Argon2Params, Migration,
+};
 use rentbook_vault::{open_database, run_migrations, MasterKey, VaultError, LATEST_SCHEMA_VERSION};
 use rusqlite::Connection;
 use tempfile::TempDir;
@@ -163,4 +169,158 @@ fn migration_one_creates_only_schema_migrations_and_settings() {
         [],
     );
     assert!(null_value.is_err());
+}
+
+const PASSWORD: &str = "invented-password-for-tests";
+const DUMMY_VERSION: i64 = LATEST_SCHEMA_VERSION + 1;
+const DUMMY_EXTRA: &[Migration] = &[Migration::new(
+    DUMMY_VERSION,
+    "CREATE TABLE dummy_extra (id INTEGER PRIMARY KEY);",
+)];
+
+fn has_table(conn: &Connection, name: &str) -> bool {
+    user_tables(conn).iter().any(|t| t == name)
+}
+
+#[test]
+fn inv_s5_extra_migrations_run_once() {
+    let mut conn = Connection::open_in_memory().unwrap();
+
+    run_migrations_with(&mut conn, DUMMY_EXTRA).unwrap();
+    run_migrations_with(&mut conn, DUMMY_EXTRA).unwrap();
+
+    assert_eq!(recorded_versions(&conn), [1, 2]);
+    assert_eq!(
+        user_tables(&conn)
+            .iter()
+            .filter(|t| *t == "dummy_extra")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn inv_s5_failing_extra_migration_rolls_back_and_is_not_recorded() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    let failing = [Migration::new(
+        DUMMY_VERSION,
+        "CREATE TABLE dummy_extra (id INTEGER); INSERT INTO missing_table VALUES (1);",
+    )];
+
+    assert!(run_migrations_with(&mut conn, &failing).is_err());
+
+    assert!(!has_table(&conn, "dummy_extra"));
+    assert_eq!(recorded_versions(&conn), [1]);
+}
+
+#[test]
+fn inv_s5_newer_than_combined_list_is_rejected() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    run_migrations_with(&mut conn, DUMMY_EXTRA).unwrap();
+    let future = DUMMY_VERSION + 1;
+    conn.execute(
+        "INSERT INTO schema_migrations (version, applied_at) VALUES (?1, 'invented')",
+        [future],
+    )
+    .unwrap();
+
+    let result = run_migrations_with(&mut conn, DUMMY_EXTRA);
+
+    assert!(matches!(
+        result,
+        Err(VaultError::SchemaTooNew { found, supported })
+            if found == future && supported == DUMMY_VERSION
+    ));
+}
+
+fn assert_extra_list_refused_untouched(extra: &[Migration], bad_version: i64) {
+    let mut conn = Connection::open_in_memory().unwrap();
+
+    let result = run_migrations_with(&mut conn, extra);
+
+    assert!(matches!(
+        result,
+        Err(VaultError::InvalidMigrationList { version }) if version == bad_version
+    ));
+    assert!(user_tables(&conn).is_empty());
+}
+
+#[test]
+fn unsorted_extra_list_is_refused_before_anything_runs() {
+    assert_extra_list_refused_untouched(
+        &[
+            Migration::new(3, "CREATE TABLE a (id INTEGER);"),
+            Migration::new(2, "CREATE TABLE b (id INTEGER);"),
+        ],
+        2,
+    );
+}
+
+#[test]
+fn duplicate_extra_versions_are_refused_before_anything_runs() {
+    assert_extra_list_refused_untouched(
+        &[
+            Migration::new(2, "CREATE TABLE a (id INTEGER);"),
+            Migration::new(2, "CREATE TABLE b (id INTEGER);"),
+        ],
+        2,
+    );
+}
+
+#[test]
+fn extra_version_not_above_the_vault_list_is_refused_before_anything_runs() {
+    for version in [LATEST_SCHEMA_VERSION, 0, -1] {
+        assert_extra_list_refused_untouched(
+            &[Migration::new(version, "CREATE TABLE a (id INTEGER);")],
+            version,
+        );
+    }
+}
+
+fn set_up_with_extra(dir: &Path) -> String {
+    let currency = Currency::new("ILS").unwrap();
+    let pending = begin_setup(dir, currency, PASSWORD, Argon2Params::insecure_for_tests()).unwrap();
+    let words = pending.recovery_words().join(" ");
+    let vault = confirm_setup_with(&pending, &words, DUMMY_EXTRA).unwrap();
+    assert!(has_table(vault.connection(), "dummy_extra"));
+    vault.lock();
+    words
+}
+
+#[test]
+fn vault_set_up_with_extra_list_unlocks_by_password_only_with_the_list() {
+    let dir = TempDir::new().unwrap();
+    set_up_with_extra(dir.path());
+
+    let vault = unlock_with_password_with(dir.path(), PASSWORD, DUMMY_EXTRA).unwrap();
+    assert!(has_table(vault.connection(), "dummy_extra"));
+    assert_eq!(recorded_versions(vault.connection()), [1, 2]);
+    vault.lock();
+
+    assert!(matches!(
+        unlock_with_password(dir.path(), PASSWORD),
+        Err(VaultError::SchemaTooNew {
+            found: 2,
+            supported: 1
+        })
+    ));
+}
+
+#[test]
+fn vault_set_up_with_extra_list_unlocks_by_recovery_words_only_with_the_list() {
+    let dir = TempDir::new().unwrap();
+    let words = set_up_with_extra(dir.path());
+
+    let vault = unlock_with_recovery_words_with(dir.path(), &words, DUMMY_EXTRA).unwrap();
+    assert!(has_table(vault.connection(), "dummy_extra"));
+    assert_eq!(recorded_versions(vault.connection()), [1, 2]);
+    vault.lock();
+
+    assert!(matches!(
+        unlock_with_recovery_words(dir.path(), &words),
+        Err(VaultError::SchemaTooNew {
+            found: 2,
+            supported: 1
+        })
+    ));
 }
