@@ -1,46 +1,88 @@
 {
- "roadmapFile": "docs/roadmaps/rentbook/horizons/horizon-01-lease-and-ledger-core-roadmap.json",
- "roadmapRevision": 0,
- "createdAt": "2026-12-06T11:11:41+00:00",
- "updatedAt": "2026-12-06T11:12:30+00:00",
- "phases": [
-  {
-   "phaseId": "core-workspace-scaffold",
-   "status": "awaiting-verification",
-   "attempts": 1,
-   "compensationInvoked": false,
-   "startedAt": "2026-12-06T11:11:41+00:00",
-   "notes": "Repo was not a git repo at start; git init is part of this phase, so no baseRef. Pre-existing untracked files: GLOSSARY.md, docs/. Changed: .gitignore, Cargo.toml, Cargo.lock, crates/rentbook-core/{Cargo.toml,src/lib.rs,src/shared.rs,src/leasing.rs,src/billing.rs}, spec \u00a75 layout + v0.4 changelog. Workspace with one lib crate (deps thiserror 2, time 0.3 default features; proptest dev-only), three doc-only module files; spec layout moves domain modules into rentbook-core, layering rules untouched. First local commit includes all pre-existing project files. Unplanned files are the lockfile (rubric requires it tracked) and the placeholder module files the changes list names.",
-   "unplannedFiles": [
-    "Cargo.lock",
-    "crates/rentbook-core/src/shared.rs",
-    "crates/rentbook-core/src/leasing.rs",
-    "crates/rentbook-core/src/billing.rs"
-   ]
-  },
-  {
-   "phaseId": "shared-kernel-value-objects",
-   "status": "not-started",
-   "attempts": 0,
-   "compensationInvoked": false
-  },
-  {
-   "phaseId": "leasing-rent-schedule",
-   "status": "not-started",
-   "attempts": 0,
-   "compensationInvoked": false
-  },
-  {
-   "phaseId": "leasing-lease-lifecycle",
-   "status": "not-started",
-   "attempts": 0,
-   "compensationInvoked": false
-  },
-  {
-   "phaseId": "billing-lease-ledger",
-   "status": "not-started",
-   "attempts": 0,
-   "compensationInvoked": false
-  }
- ]
+  "roadmapFile": "docs/roadmaps/rentbook/horizons/horizon-01-lease-and-ledger-core-roadmap.json",
+  "roadmapRevision": 0,
+  "createdAt": "2026-12-06T11:11:41+00:00",
+  "updatedAt": "2026-12-06T11:21:42+00:00",
+  "phases": [
+    {
+      "phaseId": "core-workspace-scaffold",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-06T11:11:41+00:00",
+      "notes": "Repo was not a git repo at start; git init is part of this phase, so no baseRef. Pre-existing untracked files: GLOSSARY.md, docs/. Changed: .gitignore, Cargo.toml, Cargo.lock, crates/rentbook-core/{Cargo.toml,src/lib.rs,src/shared.rs,src/leasing.rs,src/billing.rs}, spec §5 layout + v0.4 changelog. Workspace with one lib crate (deps thiserror 2, time 0.3 default features; proptest dev-only), three doc-only module files; spec layout moves domain modules into rentbook-core, layering rules untouched. First local commit includes all pre-existing project files. Unplanned files are the lockfile (rubric requires it tracked) and the placeholder module files the changes list names. baseRef is the phase's own first commit (repo did not exist before); grader diffed from the empty tree. Grade: all pass first time, no 10s re-scored.",
+      "unplannedFiles": [
+        "Cargo.lock",
+        "crates/rentbook-core/src/shared.rs",
+        "crates/rentbook-core/src/leasing.rs",
+        "crates/rentbook-core/src/billing.rs"
+      ],
+      "completedAt": "2026-12-06T11:13:41+00:00",
+      "baseRef": "582d8f1",
+      "gateRun": "cargo build; cargo test --workspace; cargo clippy --workspace --all-targets -- -D warnings; cargo fmt --check (repo + fresh clone)",
+      "gradeResult": {
+        "phaseId": "core-workspace-scaffold",
+        "overallPass": true,
+        "dimensionScores": [
+          {
+            "dimensionId": "repeatable-clean-checkout",
+            "score": 10,
+            "pass": true,
+            "evidence": "Fresh clone passes all four gates; tree clean after gates; Cargo.lock tracked; no remote."
+          },
+          {
+            "dimensionId": "core-dependency-allowlist",
+            "score": 9,
+            "pass": true,
+            "evidence": "Only thiserror+time normal deps; proptest dev-only; forbid(unsafe_code); not 10: time default `std` feature exposes OffsetDateTime::now_utc()."
+          },
+          {
+            "dimensionId": "module-skeleton-compiles",
+            "score": 9,
+            "pass": true,
+            "evidence": "pub mod shared/leasing/billing with doc-only files; no bin; root is workspace-only."
+          },
+          {
+            "dimensionId": "spec-layout-matches-crate",
+            "score": 10,
+            "pass": true,
+            "evidence": "Layout, dependency-direction sentence, dated v0.4 changelog; rules text byte-identical."
+          }
+        ]
+      }
+    },
+    {
+      "phaseId": "shared-kernel-value-objects",
+      "status": "awaiting-verification",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-06T11:19:40+00:00",
+      "baseRef": "5181993",
+      "baseDirty": false,
+      "notes": "Changed: crates/rentbook-core/src/shared/{mod,money,rent_period,date_range,ids,clock}.rs (shared.rs moved to shared/mod.rs), crates/rentbook-core/Cargo.toml, Cargo.lock. Adds Money/Currency (i64 minor units, checked add/sub/neg returning MoneyError, INV-B5 constructor check), RentPeriod (stores its first day so Ord is chronological; strict YYYY-MM parse; next/prev return Option at year 1/9999; due_date 1..=28), inclusive DateRange, four private-field id newtypes with a compile_fail doctest, Clock trait + FixedClock. Proptests for INV-B5, period round trips and overlap. Cargo.toml applies the horizon-1 discovery: time default-features=false (no now_utc in the crate), dev-dep time adds macros. Gates green locally: build, test (30 unit + 1 doctest), clippy -D warnings, fmt --check.",
+      "unplannedFiles": [
+        "crates/rentbook-core/Cargo.toml",
+        "Cargo.lock",
+        "crates/rentbook-core/src/shared.rs"
+      ]
+    },
+    {
+      "phaseId": "leasing-rent-schedule",
+      "status": "not-started",
+      "attempts": 0,
+      "compensationInvoked": false
+    },
+    {
+      "phaseId": "leasing-lease-lifecycle",
+      "status": "not-started",
+      "attempts": 0,
+      "compensationInvoked": false
+    },
+    {
+      "phaseId": "billing-lease-ledger",
+      "status": "not-started",
+      "attempts": 0,
+      "compensationInvoked": false
+    }
+  ]
 }

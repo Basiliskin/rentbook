@@ -6,7 +6,8 @@ publish = false
 
 [dependencies]
 thiserror = "2"
-time = "0.3"
+time = { version = "0.3", default-features = false }
 
 [dev-dependencies]
 proptest = "1"
+time = { version = "0.3", default-features = false, features = ["macros"] }
