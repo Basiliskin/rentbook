@@ -40,7 +40,7 @@ mod tests {
 
     use super::*;
     use crate::application::broken_storage::{storage_fault, BrokenLeases, BrokenLedgers};
-    use crate::application::{InMemoryUnitOfWork, Transaction};
+    use crate::application::{InMemoryUnitOfWork, UnitOfWorkTransaction};
     use crate::billing::application::LedgerLastPostedRentPeriod;
     use crate::billing::domain::EntryKind;
     use crate::leasing::application::{
@@ -121,7 +121,7 @@ mod tests {
         }
     }
 
-    fn post_in(tx: &mut Transaction<'_>, today: Date) -> Result<usize, AppError> {
+    fn post_in(tx: &mut dyn UnitOfWorkTransaction, today: Date) -> Result<usize, AppError> {
         let (leases, ledgers) = tx.parts();
         post_due_rent(
             &RepositoryLeaseTerms(leases),
@@ -371,7 +371,8 @@ mod tests {
     #[test]
     fn forced_handler_failure_leaves_no_ledger_created() {
         let mut uow = Setup::new(date!(2026 - 03 - 15), date!(2027 - 03 - 14)).active();
-        let fail = |_: &(), _: &mut Transaction<'_>| Err(AppError::HandlerFailed("boom".into()));
+        let fail =
+            |_: &(), _: &mut dyn UnitOfWorkTransaction| Err(AppError::HandlerFailed("boom".into()));
 
         let result = uow.run(
             |tx| {

@@ -41,3 +41,8 @@
 - 2026-12-06 | horizon 6 | The store supplies its own migrations (versions 2+); the vault's single run_migrations path runs them after its own via *_with setup/unlock variants — user-confirmed
 - 2026-12-06 | horizon 6 | A backstop unique-index violation (one_active_lease_per_unit, one_rent_charge_per_period) is an internal storage fault, not a domain error — user-confirmed
 - 2026-12-06 | horizon 6 | Store row mapping: status/kind text by fixed match ('ACTIVE','RENT_CHARGE'), never Display; dates 'YYYY-MM-DD' hand-parsed; money INTEGER minor + TEXT currency; deps pinned '='
+- 2026-12-06 | horizon 7 | The unit-of-work contract suite ships from rentbook-core behind a dependency-free `test-support` feature, enabled only in rentbook-store [dev-dependencies] — user-confirmed
+- 2026-12-06 | horizon 7 | Shared interface = object-safe UnitOfWorkTransaction trait (repos + parts()); EventHandler takes &mut dyn it; each UoW keeps its own generic run; suite generic over a harness trait
+- 2026-12-06 | horizon 7 | SQLite ledger save is append-only (header on first save, row-by-row prefix check → Storage); InMemory save unchanged; shared suite uses only extending saves — user-confirmed
+- 2026-12-06 | horizon 7 | LeaseLedger::restore replays stored entries and requires recomputed entries/allocations to equal stored; storage-only faults = BillingError::InconsistentParts, tests inconsistent_parts_… — user-confirmed
+- 2026-12-06 | horizon 7 | SqliteUnitOfWork borrows the vault's &mut Connection + Currency (never owns the vault); billing_ledger has no FK to leasing_lease — user-confirmed

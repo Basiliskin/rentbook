@@ -479,7 +479,7 @@ fn migration_two_creates_the_leasing_tables_and_the_backstop_index() {
         .unwrap()
         .collect::<Result<_, _>>()
         .unwrap();
-    assert_eq!(versions, [1, 2]);
+    assert_eq!(versions, [1, 2, 3]);
 }
 
 fn parts(lease: &Lease) -> LeaseParts {

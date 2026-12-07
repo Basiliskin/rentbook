@@ -1,0 +1,104 @@
+use rentbook_core::billing::domain::EntryKind;
+
+use super::MappingError;
+
+/// How an allocation row stores its kind; `Released` keeps the cancelled position in its own column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StoredAllocationKind {
+    Applied,
+    Released,
+}
+
+pub(crate) fn entry_kind_text(kind: EntryKind) -> &'static str {
+    match kind {
+        EntryKind::OpeningBalance => "OPENING_BALANCE",
+        EntryKind::RentCharge => "RENT_CHARGE",
+        EntryKind::Payment => "PAYMENT",
+        EntryKind::Adjustment => "ADJUSTMENT",
+        EntryKind::Reversal => "REVERSAL",
+        EntryKind::WriteOff => "WRITE_OFF",
+        EntryKind::DepositTransfer => "DEPOSIT_TRANSFER",
+    }
+}
+
+pub(crate) fn entry_kind_from_text(text: &str) -> Result<EntryKind, MappingError> {
+    match text {
+        "OPENING_BALANCE" => Ok(EntryKind::OpeningBalance),
+        "RENT_CHARGE" => Ok(EntryKind::RentCharge),
+        "PAYMENT" => Ok(EntryKind::Payment),
+        "ADJUSTMENT" => Ok(EntryKind::Adjustment),
+        "REVERSAL" => Ok(EntryKind::Reversal),
+        "WRITE_OFF" => Ok(EntryKind::WriteOff),
+        "DEPOSIT_TRANSFER" => Ok(EntryKind::DepositTransfer),
+        other => Err(MappingError::UnknownEntryKind(other.to_owned())),
+    }
+}
+
+pub(crate) fn allocation_kind_text(kind: StoredAllocationKind) -> &'static str {
+    match kind {
+        StoredAllocationKind::Applied => "APPLIED",
+        StoredAllocationKind::Released => "RELEASED",
+    }
+}
+
+pub(crate) fn allocation_kind_from_text(text: &str) -> Result<StoredAllocationKind, MappingError> {
+    match text {
+        "APPLIED" => Ok(StoredAllocationKind::Applied),
+        "RELEASED" => Ok(StoredAllocationKind::Released),
+        other => Err(MappingError::UnknownAllocationKind(other.to_owned())),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_entry_kind_has_fixed_text_that_reads_back() {
+        for (kind, text) in [
+            (EntryKind::OpeningBalance, "OPENING_BALANCE"),
+            (EntryKind::RentCharge, "RENT_CHARGE"),
+            (EntryKind::Payment, "PAYMENT"),
+            (EntryKind::Adjustment, "ADJUSTMENT"),
+            (EntryKind::Reversal, "REVERSAL"),
+            (EntryKind::WriteOff, "WRITE_OFF"),
+            (EntryKind::DepositTransfer, "DEPOSIT_TRANSFER"),
+        ] {
+            assert_eq!(entry_kind_text(kind), text);
+            assert_eq!(entry_kind_from_text(text).unwrap(), kind);
+        }
+    }
+
+    #[test]
+    fn every_allocation_kind_has_fixed_text_that_reads_back() {
+        for (kind, text) in [
+            (StoredAllocationKind::Applied, "APPLIED"),
+            (StoredAllocationKind::Released, "RELEASED"),
+        ] {
+            assert_eq!(allocation_kind_text(kind), text);
+            assert_eq!(allocation_kind_from_text(text).unwrap(), kind);
+        }
+    }
+
+    #[test]
+    fn unknown_or_differently_cased_text_is_rejected() {
+        for bad in ["REFUND", "RentCharge", "rent_charge", ""] {
+            assert!(
+                matches!(
+                    entry_kind_from_text(bad),
+                    Err(MappingError::UnknownEntryKind(ref text)) if text == bad
+                ),
+                "{bad:?} accepted"
+            );
+        }
+        for bad in ["APPLY", "Released", ""] {
+            assert!(
+                matches!(
+                    allocation_kind_from_text(bad),
+                    Err(MappingError::UnknownAllocationKind(ref text)) if text == bad
+                ),
+                "{bad:?} accepted"
+            );
+        }
+    }
+}

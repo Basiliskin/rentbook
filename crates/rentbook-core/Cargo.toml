@@ -4,6 +4,10 @@ version = "0.1.0"
 edition = "2021"
 publish = false
 
+[features]
+# Exposes application::contract, the run-semantics suite other unit-of-work implementations run.
+test-support = []
+
 [dependencies]
 thiserror = "2"
 time = { version = "0.3", default-features = false }

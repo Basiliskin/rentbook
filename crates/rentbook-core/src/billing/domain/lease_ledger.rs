@@ -2,14 +2,24 @@ use time::Date;
 
 use crate::shared::{Currency, LeaseId, LedgerEntryId, Money, MoneyError, RentPeriod};
 
-use super::allocation::{self, Allocation, OpenCharge};
-use super::errors::BillingError;
-use super::ledger_entry::{EntryKind, LedgerEntry, NewEntry};
+use super::allocation::{self, Allocation, AllocationKind, AllocationParts, OpenCharge};
+use super::errors::{BillingError, InconsistentLedgerParts};
+use super::ledger_entry::{EntryKind, LedgerEntry, LedgerEntryParts, NewEntry};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PostOutcome {
     Posted(LedgerEntryId),
     AlreadyPosted,
+}
+
+/// Every value of a stored ledger, as `LeaseLedger::restore` takes it back. The balance is
+/// not part of it: it is always recomputed from the entries.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeaseLedgerParts {
+    pub lease_id: LeaseId,
+    pub currency: Currency,
+    pub entries: Vec<LedgerEntryParts>,
+    pub allocations: Vec<AllocationParts>,
 }
 
 /// The append-only money record of one lease. Entries are never edited or removed;
@@ -31,6 +41,29 @@ impl LeaseLedger {
             entries: Vec::new(),
             balance: Money::zero(currency),
             allocations: Vec::new(),
+        }
+    }
+
+    /// Rebuilds a stored ledger by replaying every entry through the command that posts it,
+    /// so a stored state no command could produce is rejected with that command's error. The
+    /// replayed allocations must equal the stored ones exactly.
+    pub fn restore(parts: LeaseLedgerParts) -> Result<Self, BillingError> {
+        check_entry_ids(&parts.entries)?;
+        check_release_positions(&parts.allocations)?;
+        let mut ledger = Self::new(parts.lease_id, parts.currency);
+        for stored in parts.entries {
+            ledger.replay(stored)?;
+        }
+        ledger.ensure_allocations_match(&parts.allocations)?;
+        Ok(ledger)
+    }
+
+    pub fn to_parts(&self) -> LeaseLedgerParts {
+        LeaseLedgerParts {
+            lease_id: self.lease_id,
+            currency: self.currency,
+            entries: self.entries.iter().map(LedgerEntry::to_parts).collect(),
+            allocations: self.allocations.iter().map(Allocation::to_parts).collect(),
         }
     }
 
@@ -245,6 +278,69 @@ impl LeaseLedger {
         )
     }
 
+    fn replay(&mut self, stored: LedgerEntryParts) -> Result<(), BillingError> {
+        let id = stored.id;
+        let amount = stored.signed_amount;
+        let date = stored.date;
+        match stored.kind {
+            EntryKind::OpeningBalance => {
+                self.post_opening_balance(date, amount, stored.note.clone())?;
+            }
+            EntryKind::RentCharge => {
+                let period = stored.period.ok_or(BillingError::InconsistentParts(
+                    InconsistentLedgerParts::RentChargeWithoutPeriod(id),
+                ))?;
+                if self.post_rent_charge(period, date, amount)? == PostOutcome::AlreadyPosted {
+                    return Err(BillingError::RentAlreadyPosted(period));
+                }
+            }
+            EntryKind::Payment => {
+                self.record_payment(date, amount.checked_neg()?, stored.payer.clone())?;
+            }
+            EntryKind::Adjustment => {
+                self.add_adjustment(date, amount, stored.note.as_deref().unwrap_or_default())?;
+            }
+            EntryKind::Reversal => {
+                let target = stored
+                    .reverses_entry_id
+                    .ok_or(BillingError::InconsistentParts(
+                        InconsistentLedgerParts::ReversalWithoutTarget(id),
+                    ))?;
+                self.reverse(target, date, stored.note.clone())?;
+            }
+            EntryKind::WriteOff => {
+                let reason = stored.note.as_deref().unwrap_or_default();
+                self.post_write_off(true, amount.checked_neg()?, reason, date)?;
+            }
+            EntryKind::DepositTransfer => {
+                self.post_deposit_transfer(amount.checked_neg()?, date)?;
+            }
+        }
+        if self.entries.last() != Some(&LedgerEntry::from(stored)) {
+            return Err(BillingError::InconsistentParts(
+                InconsistentLedgerParts::EntryDiffersFromReplay(id),
+            ));
+        }
+        Ok(())
+    }
+
+    fn ensure_allocations_match(&self, stored: &[AllocationParts]) -> Result<(), BillingError> {
+        let replayed = self.allocations.iter().map(Allocation::to_parts);
+        let first_difference = replayed
+            .zip(stored)
+            .position(|(replayed, stored)| replayed != *stored)
+            .or_else(|| {
+                (self.allocations.len() != stored.len())
+                    .then(|| self.allocations.len().min(stored.len()))
+            });
+        match first_difference {
+            Some(position) => Err(BillingError::InconsistentParts(
+                InconsistentLedgerParts::AllocationDiffersFromReplay { position },
+            )),
+            None => Ok(()),
+        }
+    }
+
     fn post_capped_credit(
         &mut self,
         kind: EntryKind,
@@ -348,6 +444,44 @@ impl LeaseLedger {
     }
 }
 
+fn check_entry_ids(entries: &[LedgerEntryParts]) -> Result<(), BillingError> {
+    for (position, entry) in entries.iter().enumerate() {
+        let expected = LedgerEntryId::from_raw(position as u64 + 1);
+        if entry.id != expected {
+            return Err(BillingError::InconsistentParts(
+                InconsistentLedgerParts::EntryIdOutOfSequence {
+                    position,
+                    expected,
+                    found: entry.id,
+                },
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn check_release_positions(allocations: &[AllocationParts]) -> Result<(), BillingError> {
+    for (position, record) in allocations.iter().enumerate() {
+        let AllocationKind::Released {
+            allocation: released,
+        } = record.kind
+        else {
+            continue;
+        };
+        if released >= allocations.len() {
+            return Err(BillingError::InconsistentParts(
+                InconsistentLedgerParts::ReleaseOfMissingAllocation { position, released },
+            ));
+        }
+        if released >= position {
+            return Err(BillingError::InconsistentParts(
+                InconsistentLedgerParts::ReleaseOfLaterAllocation { position, released },
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn sum_outstanding(charges: &[OpenCharge], currency: Currency) -> Result<Money, BillingError> {
     charges
         .iter()
@@ -360,7 +494,7 @@ fn sum_outstanding(charges: &[OpenCharge], currency: Currency) -> Result<Money, 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::billing::domain::AllocationKind;
+    use std::collections::HashSet;
     use time::macros::date;
 
     fn ils() -> Currency {
@@ -1576,5 +1710,480 @@ mod tests {
         assert_eq!(ledger.entries(), entries.as_slice());
         assert_eq!(ledger.allocations(), allocations.as_slice());
         assert_eq!(ledger.balance(), balance);
+    }
+
+    fn every_kind_ledger() -> LeaseLedger {
+        let mut ledger = ledger();
+        ledger
+            .post_opening_balance(date!(2026 - 01 - 01), shekels(1_000), Some(String::new()))
+            .unwrap();
+        charge(&mut ledger, "2026-01", 5_000);
+        let payment = ledger
+            .record_payment(date!(2026 - 01 - 05), shekels(8_000), Some(String::new()))
+            .unwrap();
+        ledger
+            .add_adjustment(date!(2026 - 01 - 06), shekels(500), "late fee")
+            .unwrap();
+        charge(&mut ledger, "2026-02", 5_000);
+        ledger
+            .reverse(payment, date!(2026 - 02 - 03), None)
+            .unwrap();
+        ledger
+            .post_deposit_transfer(shekels(1_000), date!(2026 - 02 - 10))
+            .unwrap();
+        ledger
+            .post_write_off(true, shekels(500), "tenant left", date!(2026 - 02 - 11))
+            .unwrap();
+        ledger
+    }
+
+    fn stored(id: u64, kind: EntryKind, minor: i64) -> LedgerEntryParts {
+        LedgerEntryParts {
+            id: LedgerEntryId::from_raw(id),
+            kind,
+            signed_amount: shekels(minor),
+            period: None,
+            date: date!(2026 - 01 - 10),
+            note: None,
+            payer: None,
+            reverses_entry_id: None,
+        }
+    }
+
+    fn stored_rent(id: u64, month: &str, minor: i64) -> LedgerEntryParts {
+        LedgerEntryParts {
+            period: Some(period(month)),
+            ..stored(id, EntryKind::RentCharge, minor)
+        }
+    }
+
+    fn stored_reversal(id: u64, target: u64, minor: i64) -> LedgerEntryParts {
+        LedgerEntryParts {
+            reverses_entry_id: Some(LedgerEntryId::from_raw(target)),
+            ..stored(id, EntryKind::Reversal, minor)
+        }
+    }
+
+    fn restore_entries(entries: Vec<LedgerEntryParts>) -> Result<LeaseLedger, BillingError> {
+        LeaseLedger::restore(LeaseLedgerParts {
+            lease_id: LeaseId::from_raw(1),
+            currency: ils(),
+            entries,
+            allocations: Vec::new(),
+        })
+    }
+
+    fn restore_with(edit: impl FnOnce(&mut LeaseLedgerParts)) -> Result<LeaseLedger, BillingError> {
+        let mut parts = every_kind_ledger().to_parts();
+        edit(&mut parts);
+        LeaseLedger::restore(parts)
+    }
+
+    fn inconsistent(fault: InconsistentLedgerParts) -> Result<LeaseLedger, BillingError> {
+        Err(BillingError::InconsistentParts(fault))
+    }
+
+    fn first_released(parts: &LeaseLedgerParts) -> usize {
+        parts
+            .allocations
+            .iter()
+            .position(|record| matches!(record.kind, AllocationKind::Released { .. }))
+            .unwrap()
+    }
+
+    #[test]
+    fn restore_round_trips_a_ledger_with_every_entry_kind_and_a_release() {
+        let ledger = every_kind_ledger();
+        let kinds: HashSet<EntryKind> = ledger.entries().iter().map(LedgerEntry::kind).collect();
+        assert_eq!(kinds.len(), 7);
+        assert!(ledger
+            .allocations()
+            .iter()
+            .any(|record| matches!(record.kind(), AllocationKind::Released { .. })));
+
+        let restored = LeaseLedger::restore(ledger.to_parts());
+
+        assert_eq!(restored, Ok(ledger.clone()));
+        assert_eq!(restored.unwrap().balance(), ledger.balance());
+    }
+
+    #[test]
+    fn restore_round_trips_an_empty_ledger() {
+        assert_eq!(LeaseLedger::restore(ledger().to_parts()), Ok(ledger()));
+    }
+
+    #[test]
+    fn restore_keeps_empty_note_and_payer_distinct_from_none() {
+        let restored = LeaseLedger::restore(every_kind_ledger().to_parts()).unwrap();
+        let entry = |kind| {
+            restored
+                .entries()
+                .iter()
+                .find(|entry| entry.kind() == kind)
+                .unwrap()
+        };
+
+        assert_eq!(entry(EntryKind::OpeningBalance).note(), Some(""));
+        assert_eq!(entry(EntryKind::Payment).payer(), Some(""));
+        assert_eq!(entry(EntryKind::Reversal).note(), None);
+        assert_eq!(entry(EntryKind::RentCharge).payer(), None);
+    }
+
+    #[test]
+    fn restore_recomputes_the_balance_from_the_entries() {
+        let mut ledger = ledger();
+        charge(&mut ledger, "2026-01", 5_000);
+        pay(&mut ledger, 2_000);
+
+        let restored = LeaseLedger::restore(ledger.to_parts()).unwrap();
+
+        assert_eq!(restored.balance(), shekels(3_000));
+        assert_eq!(
+            restored.outstanding(LedgerEntryId::from_raw(1)),
+            Ok(shekels(3_000))
+        );
+    }
+
+    #[test]
+    fn inv_b1_restore_rejects_reversing_a_reversal() {
+        let result = restore_entries(vec![
+            stored_rent(1, "2026-01", 5_000),
+            stored_reversal(2, 1, -5_000),
+            stored_reversal(3, 2, 5_000),
+        ]);
+        assert_eq!(
+            result,
+            Err(BillingError::CannotReverseReversal(
+                LedgerEntryId::from_raw(2)
+            ))
+        );
+    }
+
+    #[test]
+    fn inv_b1_restore_rejects_reversing_an_entry_twice() {
+        let result = restore_entries(vec![
+            stored_rent(1, "2026-01", 5_000),
+            stored_reversal(2, 1, -5_000),
+            stored_reversal(3, 1, -5_000),
+        ]);
+        assert_eq!(
+            result,
+            Err(BillingError::AlreadyReversed(LedgerEntryId::from_raw(1)))
+        );
+    }
+
+    #[test]
+    fn inv_b1_restore_rejects_reversing_an_unknown_or_later_entry() {
+        let result = restore_entries(vec![
+            stored_reversal(1, 2, -5_000),
+            stored_rent(2, "2026-01", 5_000),
+        ]);
+        assert_eq!(
+            result,
+            Err(BillingError::UnknownEntry(LedgerEntryId::from_raw(2)))
+        );
+    }
+
+    #[test]
+    fn inv_b2_restore_rejects_two_rent_charges_for_one_period() {
+        let result = restore_entries(vec![
+            stored_rent(1, "2026-01", 5_000),
+            stored_rent(2, "2026-01", 5_000),
+        ]);
+        assert_eq!(
+            result,
+            Err(BillingError::RentAlreadyPosted(period("2026-01")))
+        );
+    }
+
+    #[test]
+    fn inv_b2_restore_rejects_a_second_charge_for_a_reversed_period() {
+        let result = restore_entries(vec![
+            stored_rent(1, "2026-01", 5_000),
+            stored_reversal(2, 1, -5_000),
+            stored_rent(3, "2026-01", 4_000),
+        ]);
+        assert_eq!(
+            result,
+            Err(BillingError::RentAlreadyPosted(period("2026-01")))
+        );
+    }
+
+    #[test]
+    fn inv_b3_restore_rejects_a_non_positive_rent_charge() {
+        let result = restore_entries(vec![stored_rent(1, "2026-01", -5_000)]);
+        assert_eq!(
+            result,
+            Err(BillingError::NonPositiveRentCharge(shekels(-5_000)))
+        );
+    }
+
+    #[test]
+    fn inv_b3_restore_rejects_an_allocation_paying_a_charge_more_than_it_owes() {
+        let mut ledger = ledger();
+        charge(&mut ledger, "2026-01", 5_000);
+        pay(&mut ledger, 2_000);
+        let mut parts = ledger.to_parts();
+        parts.allocations[0].amount = shekels(6_000);
+
+        let result = LeaseLedger::restore(parts);
+
+        assert_eq!(
+            result,
+            inconsistent(InconsistentLedgerParts::AllocationDiffersFromReplay { position: 0 })
+        );
+    }
+
+    #[test]
+    fn inv_b4_restore_rejects_a_payment_stored_as_a_charge() {
+        let result = restore_entries(vec![stored(1, EntryKind::Payment, 3_000)]);
+        assert_eq!(
+            result,
+            Err(BillingError::NonPositivePayment(shekels(-3_000)))
+        );
+    }
+
+    #[test]
+    fn inv_b4_restore_rejects_credit_left_unapplied_while_a_charge_is_open() {
+        let result = restore_entries(vec![
+            stored_rent(1, "2026-01", 5_000),
+            stored(2, EntryKind::Payment, -2_000),
+        ]);
+        assert_eq!(
+            result,
+            inconsistent(InconsistentLedgerParts::AllocationDiffersFromReplay { position: 0 })
+        );
+    }
+
+    #[test]
+    fn inv_b5_restore_rejects_an_entry_in_a_foreign_currency() {
+        let result = restore_entries(vec![LedgerEntryParts {
+            signed_amount: dollars(5_000),
+            ..stored_rent(1, "2026-01", 0)
+        }]);
+        assert_eq!(result, Err(foreign_currency()));
+    }
+
+    #[test]
+    fn inv_b9_restore_rejects_a_write_off_larger_than_what_was_owed() {
+        let result = restore_entries(vec![
+            stored_rent(1, "2026-01", 5_000),
+            LedgerEntryParts {
+                note: Some("tenant left".to_owned()),
+                ..stored(2, EntryKind::WriteOff, -6_000)
+            },
+        ]);
+        assert_eq!(
+            result,
+            Err(BillingError::ExceedsOutstanding {
+                amount: shekels(6_000),
+                outstanding: shekels(5_000),
+            })
+        );
+    }
+
+    #[test]
+    fn inv_b9_restore_rejects_a_write_off_without_a_reason() {
+        let result = restore_entries(vec![
+            stored_rent(1, "2026-01", 5_000),
+            stored(2, EntryKind::WriteOff, -1_000),
+        ]);
+        assert_eq!(result, Err(BillingError::MissingWriteOffReason));
+    }
+
+    #[test]
+    fn inv_b10_restore_rejects_an_opening_balance_that_is_not_first() {
+        let result = restore_entries(vec![
+            stored_rent(1, "2026-01", 5_000),
+            stored(2, EntryKind::OpeningBalance, 1_000),
+        ]);
+        assert_eq!(result, Err(BillingError::OpeningBalanceNotFirst));
+    }
+
+    #[test]
+    fn inv_b10_restore_rejects_an_entry_dated_before_the_opening_balance() {
+        let result = restore_entries(vec![
+            LedgerEntryParts {
+                date: date!(2026 - 02 - 01),
+                ..stored(1, EntryKind::OpeningBalance, 1_000)
+            },
+            stored(2, EntryKind::Payment, -500),
+        ]);
+        assert_eq!(
+            result,
+            Err(BillingError::DatedBeforeOpeningBalance {
+                date: date!(2026 - 01 - 10),
+                opening: date!(2026 - 02 - 01),
+            })
+        );
+    }
+
+    #[test]
+    fn inconsistent_parts_entry_ids_with_a_gap() {
+        let result = restore_entries(vec![
+            stored_rent(1, "2026-01", 5_000),
+            stored_rent(3, "2026-02", 5_000),
+        ]);
+        assert_eq!(
+            result,
+            inconsistent(InconsistentLedgerParts::EntryIdOutOfSequence {
+                position: 1,
+                expected: LedgerEntryId::from_raw(2),
+                found: LedgerEntryId::from_raw(3),
+            })
+        );
+    }
+
+    #[test]
+    fn inconsistent_parts_entry_ids_out_of_order() {
+        let result = restore_entries(vec![
+            stored_rent(2, "2026-01", 5_000),
+            stored_rent(1, "2026-02", 5_000),
+        ]);
+        assert_eq!(
+            result,
+            inconsistent(InconsistentLedgerParts::EntryIdOutOfSequence {
+                position: 0,
+                expected: LedgerEntryId::from_raw(1),
+                found: LedgerEntryId::from_raw(2),
+            })
+        );
+    }
+
+    #[test]
+    fn inconsistent_parts_release_of_a_missing_allocation() {
+        let mut released = 0;
+        let result = restore_with(|parts| {
+            released = first_released(parts);
+            parts.allocations[released].kind = AllocationKind::Released { allocation: 99 };
+        });
+        assert_eq!(
+            result,
+            inconsistent(InconsistentLedgerParts::ReleaseOfMissingAllocation {
+                position: released,
+                released: 99,
+            })
+        );
+    }
+
+    #[test]
+    fn inconsistent_parts_release_of_its_own_or_a_later_allocation() {
+        for offset in [0, 1] {
+            let mut position = 0;
+            let result = restore_with(|parts| {
+                position = first_released(parts);
+                let later = (position + offset).min(parts.allocations.len() - 1);
+                parts.allocations[position].kind = AllocationKind::Released { allocation: later };
+            });
+            assert!(matches!(
+                result,
+                Err(BillingError::InconsistentParts(
+                    InconsistentLedgerParts::ReleaseOfLaterAllocation { position: p, .. }
+                )) if p == position
+            ));
+        }
+    }
+
+    #[test]
+    fn inconsistent_parts_allocation_differing_only_in_amount() {
+        let mut position = 0;
+        let result = restore_with(|parts| {
+            position = parts.allocations.len() - 1;
+            let last = &mut parts.allocations[position];
+            last.amount = last.amount.checked_add(shekels(1)).unwrap();
+        });
+        assert_eq!(
+            result,
+            inconsistent(InconsistentLedgerParts::AllocationDiffersFromReplay { position })
+        );
+    }
+
+    #[test]
+    fn inconsistent_parts_allocation_missing_or_extra() {
+        let ledger = every_kind_ledger();
+        let count = ledger.allocations().len();
+        let missing = restore_with(|parts| {
+            parts.allocations.pop();
+        });
+        let extra = restore_with(|parts| {
+            let last = parts.allocations[count - 1];
+            parts.allocations.push(last);
+        });
+        let fault = InconsistentLedgerParts::AllocationDiffersFromReplay {
+            position: count - 1,
+        };
+        assert_eq!(missing, inconsistent(fault.clone()));
+        assert!(matches!(
+            extra,
+            Err(BillingError::InconsistentParts(
+                InconsistentLedgerParts::AllocationDiffersFromReplay { position }
+            )) if position == count
+        ));
+    }
+
+    #[test]
+    fn inconsistent_parts_rent_charge_without_a_period() {
+        let result = restore_entries(vec![stored(1, EntryKind::RentCharge, 5_000)]);
+        assert_eq!(
+            result,
+            inconsistent(InconsistentLedgerParts::RentChargeWithoutPeriod(
+                LedgerEntryId::from_raw(1)
+            ))
+        );
+    }
+
+    #[test]
+    fn inconsistent_parts_reversal_without_a_target() {
+        let result = restore_entries(vec![
+            stored_rent(1, "2026-01", 5_000),
+            stored(2, EntryKind::Reversal, -5_000),
+        ]);
+        assert_eq!(
+            result,
+            inconsistent(InconsistentLedgerParts::ReversalWithoutTarget(
+                LedgerEntryId::from_raw(2)
+            ))
+        );
+    }
+
+    #[test]
+    fn inconsistent_parts_reversal_not_mirroring_its_target() {
+        let result = restore_entries(vec![
+            stored_rent(1, "2026-01", 5_000),
+            stored_reversal(2, 1, -4_000),
+        ]);
+        assert_eq!(
+            result,
+            inconsistent(InconsistentLedgerParts::EntryDiffersFromReplay(
+                LedgerEntryId::from_raw(2)
+            ))
+        );
+    }
+
+    #[test]
+    fn inconsistent_parts_entry_with_a_field_its_command_never_sets() {
+        let id = LedgerEntryId::from_raw(2);
+        let fault = inconsistent(InconsistentLedgerParts::EntryDiffersFromReplay(id));
+        let payment_reversing = LedgerEntryParts {
+            reverses_entry_id: Some(LedgerEntryId::from_raw(1)),
+            ..stored(2, EntryKind::Payment, -1_000)
+        };
+        let payment_with_period = LedgerEntryParts {
+            period: Some(period("2026-01")),
+            ..stored(2, EntryKind::Payment, -1_000)
+        };
+        let adjustment_with_payer = LedgerEntryParts {
+            note: Some("fee".to_owned()),
+            payer: Some("Dana".to_owned()),
+            ..stored(2, EntryKind::Adjustment, 300)
+        };
+        for second in [
+            payment_reversing,
+            payment_with_period,
+            adjustment_with_payer,
+        ] {
+            let result = restore_entries(vec![stored_rent(1, "2026-01", 5_000), second]);
+            assert_eq!(result, fault);
+        }
     }
 }

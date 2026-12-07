@@ -109,7 +109,7 @@ fn load(leases: &dyn LeaseRepository, lease_id: LeaseId) -> Result<Lease, AppErr
 mod tests {
     use super::*;
     use crate::application::broken_storage::{storage_fault, BrokenLeases};
-    use crate::application::{InMemoryUnitOfWork, Transaction};
+    use crate::application::{InMemoryUnitOfWork, UnitOfWorkTransaction};
     use crate::leasing::domain::{EndReason, LeaseStatus};
     use crate::shared::{Currency, DateRange, TenantId, UnitId};
     use time::macros::date;
@@ -166,7 +166,7 @@ mod tests {
 
     fn run(
         uow: &mut InMemoryUnitOfWork,
-        command: impl FnOnce(&mut Transaction<'_>) -> Result<Vec<LeasingEvent>, AppError>,
+        command: impl FnOnce(&mut dyn UnitOfWorkTransaction) -> Result<Vec<LeasingEvent>, AppError>,
     ) -> Result<Vec<LeasingEvent>, AppError> {
         uow.run(
             |tx| {

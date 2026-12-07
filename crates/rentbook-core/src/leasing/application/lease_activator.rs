@@ -60,7 +60,7 @@ fn active_predecessor(
 mod tests {
     use super::*;
     use crate::application::broken_storage::{storage_fault, BrokenLeases};
-    use crate::application::{InMemoryUnitOfWork, Transaction};
+    use crate::application::{InMemoryUnitOfWork, UnitOfWorkTransaction};
     use crate::leasing::application::end_lease;
     use crate::leasing::domain::{EndReason, LeaseActivated, LeaseEnded, NewLease};
     use crate::shared::{Currency, DateRange, FixedClock, LeaseId, Money, TenantId, UnitId};
@@ -117,7 +117,7 @@ mod tests {
 
     fn run(
         uow: &mut InMemoryUnitOfWork,
-        command: impl FnOnce(&mut Transaction<'_>) -> Result<Vec<LeasingEvent>, AppError>,
+        command: impl FnOnce(&mut dyn UnitOfWorkTransaction) -> Result<Vec<LeasingEvent>, AppError>,
     ) -> Result<Vec<LeasingEvent>, AppError> {
         uow.run(
             |tx| {
@@ -201,7 +201,7 @@ mod tests {
     fn renewal_activation_failure_rolls_back_both_leases() {
         let mut uow = seeded(vec![first_year(), renewal_of_first_year(RENEWAL_START)]);
         let before = snapshot(&uow);
-        let fail_on_end = |event: &LeasingEvent, tx: &mut Transaction<'_>| match event {
+        let fail_on_end = |event: &LeasingEvent, tx: &mut dyn UnitOfWorkTransaction| match event {
             LeasingEvent::LeaseEnded(_) => {
                 assert_eq!(
                     LeaseRepository::get(tx, id(2))?.unwrap().status(),

@@ -2,7 +2,7 @@ use thiserror::Error;
 
 use time::Date;
 
-use crate::shared::{LedgerEntryId, Money, MoneyError, RentPeriodError};
+use crate::shared::{LedgerEntryId, Money, MoneyError, RentPeriod, RentPeriodError};
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum BillingError {
@@ -42,4 +42,31 @@ pub enum BillingError {
     MissingWriteOffReason,
     #[error("debt can only be written off on an ended lease")]
     LeaseNotEnded,
+    #[error("rent for {0} is already posted on this ledger")]
+    RentAlreadyPosted(RentPeriod),
+    #[error("stored ledger parts are inconsistent: {0}")]
+    InconsistentParts(InconsistentLedgerParts),
+}
+
+/// What was wrong with a stored ledger that no command could have produced.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum InconsistentLedgerParts {
+    #[error("entry at position {position} has id {found:?}, expected {expected:?}")]
+    EntryIdOutOfSequence {
+        position: usize,
+        expected: LedgerEntryId,
+        found: LedgerEntryId,
+    },
+    #[error("rent charge {0:?} has no period")]
+    RentChargeWithoutPeriod(LedgerEntryId),
+    #[error("reversal {0:?} names no entry it reverses")]
+    ReversalWithoutTarget(LedgerEntryId),
+    #[error("entry {0:?} differs from what replaying it produces")]
+    EntryDiffersFromReplay(LedgerEntryId),
+    #[error("allocation {position} releases allocation {released}, which does not exist")]
+    ReleaseOfMissingAllocation { position: usize, released: usize },
+    #[error("allocation {position} releases allocation {released}, which is not earlier")]
+    ReleaseOfLaterAllocation { position: usize, released: usize },
+    #[error("allocation {position} differs from what replaying the entries produces")]
+    AllocationDiffersFromReplay { position: usize },
 }

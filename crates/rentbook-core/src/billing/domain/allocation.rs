@@ -26,6 +26,26 @@ pub struct Allocation {
     amount: Money,
 }
 
+/// Every value of a stored allocation record, as `LeaseLedger::restore` takes it back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AllocationParts {
+    pub kind: AllocationKind,
+    pub credit_entry: LedgerEntryId,
+    pub charge_entry: LedgerEntryId,
+    pub amount: Money,
+}
+
+impl From<AllocationParts> for Allocation {
+    fn from(parts: AllocationParts) -> Self {
+        Self {
+            kind: parts.kind,
+            credit_entry: parts.credit_entry,
+            charge_entry: parts.charge_entry,
+            amount: parts.amount,
+        }
+    }
+}
+
 impl Allocation {
     fn applied(credit_entry: LedgerEntryId, charge_entry: LedgerEntryId, amount: Money) -> Self {
         Self {
@@ -42,6 +62,15 @@ impl Allocation {
             credit_entry: applied.credit_entry,
             charge_entry: applied.charge_entry,
             amount,
+        }
+    }
+
+    pub fn to_parts(&self) -> AllocationParts {
+        AllocationParts {
+            kind: self.kind,
+            credit_entry: self.credit_entry,
+            charge_entry: self.charge_entry,
+            amount: self.amount,
         }
     }
 

@@ -5,7 +5,7 @@ mod errors;
 mod lease_ledger;
 mod ledger_entry;
 
-pub use allocation::{Allocation, AllocationKind, OpenCharge};
-pub use errors::BillingError;
-pub use lease_ledger::{LeaseLedger, PostOutcome};
-pub use ledger_entry::{EntryKind, LedgerEntry};
+pub use allocation::{Allocation, AllocationKind, AllocationParts, OpenCharge};
+pub use errors::{BillingError, InconsistentLedgerParts};
+pub use lease_ledger::{LeaseLedger, LeaseLedgerParts, PostOutcome};
+pub use ledger_entry::{EntryKind, LedgerEntry, LedgerEntryParts};

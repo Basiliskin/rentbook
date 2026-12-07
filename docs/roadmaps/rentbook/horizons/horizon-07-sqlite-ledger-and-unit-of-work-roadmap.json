@@ -1,0 +1,979 @@
+{
+  "task": "SQLite lease ledger repository and a SQLite unit of work that shares a contract test suite with InMemoryUnitOfWork",
+  "analysis": {
+    "objective": "Finish Rentbook's Slice 1 persistence slice by adding a LeaseLedger restore constructor, a SQLite LeaseLedger repository (store migration 3, billing_* tables, append-only save) and a SQLite unit of work on the unlocked vault's connection, which passes the same shared unit-of-work contract suite as InMemoryUnitOfWork.",
+    "successDefinition": "Done and correct means: (1) rentbook-core has a public LeaseLedger::restore (with public parts types for entries and allocation rows) that rebuilds a ledger from stored state and re-checks the ledger invariants. Each rejection has a unit test whose name starts with its INV id (inv_b…), and a restore of any ledger built by normal commands gives a ledger equal (PartialEq) to the original. (2) rentbook-core has one shared unit-of-work interface. InMemoryUnitOfWork implements it, and every existing caller (handlers, parts() call sites, .run( call sites) compiles and passes against it. (3) A reusable unit-of-work contract suite ships from rentbook-core behind a dependency-free, test-only Cargo feature (e.g. `test-support`). It covers: reads inside a run see staged writes, including insert, save and remove (also remove-after-insert); event handlers run before commit inside the same run; a command or handler failure rolls back every write to Lease and LeaseLedger; a successful run commits both together. It passes on InMemoryUnitOfWork. (4) rentbook-store has an appended migration 3 (0003_billing.sql) creating billing_* tables for ledger header, entries and allocation rows, plus the one_rent_charge_per_period backstop unique index. Rows are mapped by the decided rules: integer minor units + TEXT currency, 'YYYY-MM-DD' dates, fixed-match kind text such as 'RENT_CHARGE', and None kept distinct from an empty string. (5) SqliteLeaseLedgerRepository implements LeaseLedgerRepository (get/save/all) with Result errors as Storage(String). Save creates the header row on first save, appends only new entry and allocation rows, and reports a storage fault if the stored prefix differs from the aggregate. Save-then-get round-trip tests prove equality. A backstop violation surfaces as a storage fault, not a domain error. (6) A SQLite unit of work in rentbook-store passes the same contract suite (rentbook-store turns on the feature only in [dev-dependencies]). A lease and its ledger written in one run survive lock and unlock through the *_with vault paths. (7) The open blocker 'how one SQLite transaction maps onto InMemoryUnitOfWork::run semantics' and the horizon-6 unknowns this work answers are closed. (8) g1–g15 hold: cargo build, cargo test --workspace, cargo clippy --workspace --all-targets -- -D warnings and cargo fmt --check pass on a clean checkout. rentbook-core's normal deps are still only thiserror and time. Store deps are pinned with '='. forbid(unsafe_code) holds. Fixtures use invented data only.",
+    "assumptions": [
+      "confirmed: this horizon builds LeaseLedger::restore (rebuild from stored rows, re-checking invariants) before the SQLite ledger repository; none exists today (no `fn restore` in crates/rentbook-core/src/billing/).",
+      "confirmed: the shared unit-of-work contract suite ships from rentbook-core behind a dependency-free, test-only Cargo feature (e.g. `test-support`) that rentbook-store turns on only in [dev-dependencies]. The workspace uses resolver = \"2\", so the feature stays out of normal builds and g1 holds.",
+      "confirmed: the open question 'how one SQLite transaction maps onto InMemoryUnitOfWork::run semantics (reads see staged writes, handlers run before commit, a handler failure rolls everything back)' is settled here. The shared contract suite is the answer, and the question closes when the suite passes on SQLite.",
+      "confirmed: no UnitOfWork trait exists yet. InMemoryUnitOfWork::run<T,E,C> is an inherent generic method (application/unit_of_work.rs:27). Transaction::parts (:78) returns (&mut dyn LeaseRepository, &mut dyn LeaseLedgerRepository). The EventHandler alias (:11) takes &mut Transaction<'_>. SqliteLeaseRepository<'c>::new(&'c Connection, Currency) is at rentbook-store/src/lease_repository.rs:74. The only store migration is 0002_leasing.sql, so the billing migration is version 3.",
+      "Because a generic run is not object-safe, the shared interface may be a transaction-side trait (object-safe parts()) with run kept as a matching method on each implementation, or the suite may be generic over a factory type rather than take a dyn object. The exact form is chosen in the design phase, within the binding decision 'one shared interface, one shared suite'.",
+      "Two repository views (lease and ledger) can borrow one rusqlite::Transaction together through Deref<Target=Connection>, because both take a shared &Connection. SQLite's own transaction gives read-your-writes, and dropping it without commit gives rollback.",
+      "LeaseLedger, LedgerEntry and Allocation already derive Debug, Clone, PartialEq and Eq (verified), so a save-then-load equality test proves a real round-trip of entries and allocation rows. The balance is derived, so it is covered too.",
+      "Allocations are stored as rows (horizon 6 decision: current state including allocation rows, no event replay). Per-ledger LedgerEntryId and allocation position index are kept as stored keys, scoped to the lease_id.",
+      "The store migration list stays the one run by the vault's single run_migrations path via the *_with setup/unlock variants. Appending migration 3 needs no change to the vault.",
+      "EventHandler and the existing call sites (21 parts() calls and about 32 .run( calls, counted before horizon 6) may need a signature change to work with the shared interface. That is a refactor with no behavior change.",
+      "confirmed: SQLite ledger save is append-only; InMemoryUnitOfWork's ledger save is unchanged",
+      "confirmed: the shared suite uses only ledger saves that extend stored state; the 'stored prefix differs' fault is tested on SQLite only",
+      "confirmed: LeaseLedger::restore replays stored entries and compares the recomputed entries/allocations with the stored ones",
+      "confirmed: storage-only restore faults get BillingError::InconsistentParts, tested as inconsistent_parts_…; inv_bN_ names are for rule rejections",
+      "confirmed: SqliteUnitOfWork borrows the vault's &mut Connection + Currency, never owns the vault",
+      "confirmed: billing_ledger has no foreign key to leasing_lease (matches in-memory behaviour)"
+    ],
+    "risks": [
+      "The private ledger checks (lease_ledger.rs:296-348, allocation.rs:189-221) may be written step by step against a ledger being changed rather than against a finished entry list. Then restore must replay the parts one at a time, or the checks must be pulled out. Done badly, restore could accept states that commands never produce, or reject valid stored ledgers.",
+      "The generic run is not object-safe. A badly chosen interface shape could force the suite to duplicate tests per implementation, which breaks the 'one shared suite' decision. It could also force a big rewrite of the EventHandler signature across every handler and call site.",
+      "The test-support feature code is compiled under clippy --all-targets and by cargo test --workspace. It must use only thiserror/time plus std (proptest is dev-only, so it cannot be used inside feature code without breaking g1), and must be free of warnings.",
+      "The rollback semantics may differ between in-memory and SQLite. Examples: remove-after-insert in one run, a staged remove of a Draft lease with its tenant and schedule rows followed by a get, and errors in the middle of a run that leave the SQLite transaction partly applied when the error path forgets to drop or roll back the transaction. The contract suite must hit each of these, or it proves less than it claims.",
+      "Possible conflict between the one_rent_charge_per_period backstop (g7) and ledger behavior: if a reversed RentCharge for a period can later be posted again, a plain unique index on (lease_id, period) WHERE type='RENT_CHARGE' would reject valid ledgers. The index must match the real idempotency rule (for example, it may have to exclude reversed charges, or reposting may be impossible by design). Keep the backstop and check it against the domain rule; do not drop it.",
+      "How save works for append-only rows: the first save must create the billing_ledger header (lease_id, currency), and a later save must tell 'new ledger' apart from 'stored prefix differs'. A weak check (counts only) could hide corruption, and a full row-by-row check costs more on every save.",
+      "Lifetimes: a SQLite unit of work that borrows &mut UnlockedVault (or &mut Connection) while handing out repository views over &Transaction may not satisfy the borrow checker with the current SqliteLeaseRepository<'c> shape. Repository views may then need to be rebuilt for each run, or made generic over a connection-like type.",
+      "Lock/unlock tests need a real SQLCipher build (vendored OpenSSL via Homebrew openssl@3). Slow or flaky KDF parameters in tests could make the g6 gate slow.",
+      "Option<String> note and payer must round-trip exactly (None is not the same as an empty string). A careless TEXT mapping would quietly break PartialEq round-trips."
+    ],
+    "outOfScope": [
+      "Encrypted export/import and the 'old export still opens after password change' criterion — a separate Slice 1 feature, deferred by the brief until this persistence slice is closed.",
+      "The Tauri + React app shell and wiring the SQLite unit of work into app commands — no app crate exists yet, and ADR 0001 puts it in a later horizon.",
+      "Tables for other modules (properties, expenses, documents, deposits/DepositAccount) — only leasing_* (already built) and billing_* belong to this slice.",
+      "Mapping backstop unique-index violations to domain errors — decided in horizon 6 that they are internal storage faults.",
+      "Any new business rule or change to ledger/lease behavior (allocation, arrears, write-off, manual allocation override) — this horizon persists existing aggregates; it does not change them.",
+      "Event replay or event sourcing for rebuilding aggregates — decided: current state plus restore constructors.",
+      "Lease::restore and SqliteLeaseRepository — already built in horizon 6; only touched if the shared unit-of-work interface needs a constructor or borrow change.",
+      "Changes to the vault crate (key hierarchy, keyfile, setup/unlock/recovery flows, migration runner) — the existing *_with paths already accept the store migration list.",
+      "Multi-connection concurrency, connection pooling, WAL tuning or performance work — one local SQLite file used by one process; nothing needs it yet.",
+      "Down-migrations or schema rollback — the migration path only goes forward (INV-S5 rejects newer schemas)."
+    ],
+    "domainShape": "technical",
+    "domainShapeReason": "The objective is persistence machinery — a repository adapter, a transactional unit of work and a shared contract test suite for existing aggregates — with no new business rules, even though the restore constructor re-checks existing ledger invariants.",
+    "ubiquitousLanguage": [
+      {
+        "term": "LeaseLedger restore",
+        "meaning": "The public constructor that rebuilds a LeaseLedger from stored entry and allocation rows and re-checks its invariants, rejecting states that commands could never produce."
+      },
+      {
+        "term": "ledger repository",
+        "meaning": "SqliteLeaseLedgerRepository, the rentbook-store adapter that implements LeaseLedgerRepository over billing_* tables, creating the header row on first save and appending only new rows."
+      },
+      {
+        "term": "unit of work",
+        "meaning": "The shared rentbook-core interface for running one command atomically across the Lease and LeaseLedger repositories, implemented by InMemoryUnitOfWork and the SQLite unit of work."
+      },
+      {
+        "term": "contract suite",
+        "meaning": "The reusable unit-of-work test suite shipped behind the test-only feature, which every unit-of-work implementation must pass to prove the same run semantics."
+      },
+      {
+        "term": "run semantics",
+        "meaning": "Reads see staged writes, event handlers run inside the run before commit, any command or handler failure rolls back everything, and success commits Lease and LeaseLedger together."
+      },
+      {
+        "term": "store migration",
+        "meaning": "A numbered schema step that rentbook-store supplies to the vault's single migration path; this horizon appends version 3 for the billing tables."
+      },
+      {
+        "term": "backstop index",
+        "meaning": "A SQLite unique index (one_rent_charge_per_period here) that guards a domain rule in storage and surfaces as a storage fault when violated."
+      },
+      {
+        "term": "round-trip",
+        "meaning": "Saving an aggregate and loading it back gives a value equal (PartialEq) to the original, including entries, allocation rows and optional text fields."
+      }
+    ]
+  },
+  "discoveryFindings": [
+    {
+      "area": "needs: SqliteLeaseRepository over a rusqlite::Transaction (Q1)",
+      "finding": "present. The struct is `SqliteLeaseRepository<'c> { conn: &'c Connection, installation: Currency }` (lease_repository.rs:36-39) and its constructor is `pub fn new(conn: &'c Connection, installation: Currency)` (:74). It only needs a shared &Connection, so it can be built over `&tx` through Deref. The test `writes_join_the_callers_transaction_and_roll_back_with_it` (tests/lease_repository.rs:314-323) already does this: `vault.connection_mut().transaction()`, then `SqliteLeaseRepository::new(&tx, ils())`, then drop, and the write is gone. Each write runs inside `SAVEPOINT leasing_write` / `RELEASE` / `ROLLBACK TO` (:236-252) and never opens its own transaction. insert checks `exists` before the savepoint (:261-266).",
+      "filePath": "crates/rentbook-store/src/lease_repository.rs",
+      "implication": "A second ledger view holding `&'t Connection` can borrow the same `&tx` alongside the lease view. The SQLite run must build both views over a local `rusqlite::Transaction`, pass them to the command and handlers, drop them, then call `tx.commit()` (it takes `self`). An early return drops tx, and rusqlite rolls back on drop by default. The ledger repo should use its own savepoint name (for example `billing_write`) and the same savepoint pattern. No borrow-checker change to SqliteLeaseRepository is needed."
+    },
+    {
+      "area": "needs: storage error mapping convention (Q1)",
+      "finding": "present. A private `enum StoreError { Sql(#[from] rusqlite::Error), Mapping(#[from] MappingError), Restore(#[from] LeasingError) }` (lease_repository.rs:16-24) is turned into `LeaseRepositoryError::Storage(error.to_string())` by `impl From<StoreError> for LeaseRepositoryError` (:26-30). The ledger port has only one variant, `LedgerRepositoryError::Storage(String)` (billing/application/ports.rs). Unique-index violations become Storage through the Sql arm; see the test `a_second_active_lease_on_a_unit_is_a_storage_fault_not_a_domain_error` (tests:326).",
+      "filePath": "crates/rentbook-store/src/lease_repository.rs",
+      "implication": "Reuse the same pattern: either a ledger-side StoreError with a `Restore(#[from] BillingError)` arm (or a shared enum widened with that arm) plus `From<..> for LedgerRepositoryError`. A one_rent_charge_per_period violation then becomes Storage on its own. Never map it to a BillingError."
+    },
+    {
+      "area": "needs: mapping/ layout (Q1)",
+      "finding": "present. mapping/mod.rs declares `mod leasing;` and re-exports `pub(crate)` text maps from it (:3,9). The shared helpers sit in mod.rs: `MappingError` (:11-35, variants IdTooLarge, NegativeId, PositionTooLarge, YearOutOfRange, InvalidDate, InvalidDueDay, UnknownStatus, UnknownEndReason, Money, Period, DateRange), `id_to_sql/id_from_sql`, `position_to_sql`, `date_to_sql/date_from_sql` (strict 'YYYY-MM-DD'), and `money_to_sql/money_from_sql` (these refuse any currency except the installation currency). mapping/leasing.rs holds fixed-match `status_text/status_from_text` ('DRAFT'…) and `end_reason_text` ('MOVED_OUT'…) with round-trip unit tests. RentPeriod is stored as `to_string()` and read back with `RentPeriod::parse`.",
+      "filePath": "crates/rentbook-store/src/mapping/mod.rs",
+      "implication": "Add mapping/billing.rs, declared in mod.rs, with `entry_kind_text`/`entry_kind_from_text` ('OPENING_BALANCE','RENT_CHARGE','PAYMENT','ADJUSTMENT','REVERSAL','WRITE_OFF','DEPOSIT_TRANSFER') and allocation-kind text, plus new MappingError variants (for example UnknownEntryKind, UnknownAllocationKind and a position_from_sql for usize). Copy the every-variant round-trip test style from leasing.rs."
+    },
+    {
+      "area": "needs: store migration list and how migration 3 is appended (Q1, Q6)",
+      "finding": "present. migrations/mod.rs:3 has `static MIGRATIONS: [Migration; 1] = [Migration::new(2, include_str!(\"0002_leasing.sql\"))];` and :6 exposes `pub fn migrations() -> &'static [Migration]`, re-exported from lib.rs:12. On the vault side, `Migration::new(version, sql)` is a const fn (vault migrations/mod.rs:16-20). `run_migrations_with` checks that `extra` is strictly increasing and above LATEST_SCHEMA_VERSION=1 (:52-63). It runs each pending migration in its own transaction together with its schema_migrations row (:74-83) and refuses with SchemaTooNew if the database holds a version above the last one in the list.",
+      "filePath": "crates/rentbook-store/src/migrations/mod.rs",
+      "implication": "Change the array to `[Migration; 2]` and add `Migration::new(3, include_str!(\"0003_billing.sql\"))`. The vault needs no change. Vaults already at v2 move to v3 on their next `unlock_*_with`."
+    },
+    {
+      "area": "conflict: existing store test pins schema versions to [1,2]",
+      "finding": "The test `migration_two_creates_the_leasing_tables_and_the_backstop_index` asserts `assert_eq!(versions, [1, 2]);` at tests/lease_repository.rs:482.",
+      "filePath": "crates/rentbook-store/tests/lease_repository.rs",
+      "implication": "Adding migration 3 breaks this assertion. The migration phase must change it to [1,2,3], or split it so the new billing-migration test owns the version check. Otherwise g6 fails."
+    },
+    {
+      "area": "needs: InMemoryUnitOfWork / Transaction / EventHandler shape (Q2)",
+      "finding": "present, concrete with no trait. Line 11 is `pub type EventHandler<'h, E> = dyn Fn(&E, &mut Transaction<'_>) -> Result<(), AppError> + 'h;`. `run<T,E,C>(&mut self, command: C, handlers: &[&EventHandler<'_, E>]) -> Result<T, AppError>` with `C: FnOnce(&mut Transaction<'_>) -> Result<(T, Vec<E>), AppError>` is at :27-50. It runs the command, then every handler for every event in order, then applies the changes. `?` gives early-return rollback. `struct Transaction<'a> { leases: Stage<'a, Lease>, ledgers: Stage<'a, LeaseLedger> }` is at :72-75. `parts(&mut self) -> (&mut dyn LeaseRepository, &mut dyn LeaseLedgerRepository)` is at :77-81. Transaction also implements LeaseRepository (:83-107) and LeaseLedgerRepository (:109-121) directly. Tests call `LeaseRepository::get(tx, ..)` and `tx.leases_on_unit(..)` on it. Read-merge: `Stage { committed: &BTreeMap, changes: BTreeMap<LeaseId, Option<V>> }`, where None means a staged remove. `get` checks changes first (:137-142). `values()` merges committed with changes in LeaseId order (:148-158). Staged insert rejects an id visible through the stage (:166-172). Remove is unconditional and Ok even when the id is missing (:179-182). Ledger save is a plain replace (:202-205). Accessors `lease(id)`/`ledger(id)` are at :52-58.",
+      "filePath": "crates/rentbook-core/src/application/unit_of_work.rs",
+      "implication": "The shared interface should be a transaction-side trait with LeaseRepository + LeaseLedgerRepository as supertraits plus an object-safe `parts()`. EventHandler should become `dyn Fn(&E, &mut dyn <TxTrait>)`, and each UoW should keep a matching generic `run`. The contract suite can then be generic over a small factory trait (seed, run, read back committed), so the two implementations share one suite without duplicated tests."
+    },
+    {
+      "area": "needs: current unit-of-work tests to become the contract suite (Q2)",
+      "finding": "present. There are 10 tests in unit_of_work.rs:284-530: commit_stores_lease_and_ledger_written_through_parts; failing_command_leaves_both_stores_unchanged_including_a_staged_remove; handler_failure_discards_the_command_and_earlier_handler_writes; successful_handler_write_is_committed_with_the_command (the handler sees the staged Signed lease); inserting_a_committed_id_is_rejected_and_changes_nothing; inserting_an_id_staged_in_the_same_command_is_rejected; reads_inside_a_command_see_staged_writes_and_removals; leases_on_unit_includes_staged_leases_and_excludes_staged_removals; all_ledgers_include_staged_saves_in_lease_id_order; all_ledgers_exclude_saves_from_a_failed_command. They read private fields (`uow.leases`, `uow.ledgers`) for before/after snapshots. No test covers remove-after-insert in one run.",
+      "filePath": "crates/rentbook-core/src/application/unit_of_work.rs",
+      "implication": "Move them into the test-support suite and replace private-field snapshots with reads through the interface (for example a committed `all()` view). Add the missing case remove-after-insert within one run, and a handler that reads staged ledger writes."
+    },
+    {
+      "area": "conflict: in-memory ledger save is a free replace, SQLite save is append-only",
+      "finding": "`inserting_a_committed_id_is_rejected_and_changes_nothing` (unit_of_work.rs:383-400) saves `LeaseLedger::new(id(1), ils())`, an empty ledger, over a committed ledger that already has a rent charge, and expects the later `insert` to fail with LeaseAlreadyExists. The SQLite save the task specifies rejects a stored-prefix mismatch, so it would return Storage at the ledger save instead.",
+      "filePath": "crates/rentbook-core/src/application/unit_of_work.rs",
+      "implication": "The shared suite may only use ledger saves that extend the stored state (same prefix). Rewrite this case so it does not depend on shrinking a ledger, and put the prefix-mismatch fault in SQLite-only repository tests. As an alternative, make prefix enforcement part of the contract, so InMemory must also reject it. That is a behavior change and has to be decided explicitly."
+    },
+    {
+      "area": "needs: call-site counts for the interface refactor (Q2)",
+      "finding": "present. `.parts()` has 21 call sites: rent_poster.rs 9, tests/arrears.rs 6, leasing_use_cases.rs 2, rent_poster_properties.rs 2, unit_of_work.rs 2. `.run(` has 34: unit_of_work.rs 12, rent_poster.rs 9, tests/arrears.rs 6, lease_activator.rs 2, leasing_use_cases.rs 2, rent_poster_properties.rs 2, use_cases.rs 1. `Transaction<'_>` appears in 13 lines, 8 of them in unit_of_work.rs. Five handler closures are typed `&mut Transaction<'_>`: unit_of_work.rs:333, 338, 359; lease_activator.rs:204; rent_poster.rs:374. Helper fns use `&mut Transaction<'_>` at use_cases.rs:169, lease_activator.rs:120 and rent_poster.rs:124. Every production use case (`post_due_rent`, `activate_due_leases`, `draft_lease`…) takes `&mut dyn LeaseRepository` / `&mut dyn LeaseLedgerRepository`. Transaction and InMemoryUnitOfWork are used only in #[cfg(test)] modules and in tests/.",
+      "filePath": "crates/rentbook-core/src/application/mod.rs",
+      "implication": "The refactor touches only test code and the application module, with no production use-case signatures. If Transaction implements the new trait and keeps its inherent `parts()`, most call sites compile unchanged. Only the 5 closures and 3 helper signatures need a type change. Keep `pub use` of InMemoryUnitOfWork and Transaction in application/mod.rs:9."
+    },
+    {
+      "area": "needs: test helpers in rentbook-core (Q7)",
+      "finding": "present but test-only. application/mod.rs:3-4 has `#[cfg(test)] pub(crate) mod broken_storage;`. broken_storage.rs defines `storage_fault()`, `BrokenLeases` and `BrokenLedgers`, which return Storage(\"disk unplugged\"). core/Cargo.toml has no [features] section. Its deps are `thiserror = \"2\"` and `time = { version = \"0.3\", default-features = false }`. Dev-deps are proptest 1 and time with features [\"macros\"].",
+      "filePath": "crates/rentbook-core/Cargo.toml",
+      "implication": "Add `[features] test-support = []` and a `#[cfg(feature = \"test-support\")] pub mod` (for example application::contract or a `testing` module). Feature code cannot use `time::macros::date!` or proptest, which are dev-only. Build dates with `Date::from_calendar_date(..).unwrap()`. broken_storage stays cfg(test); the contract suite does not need it."
+    },
+    {
+      "area": "needs: rentbook-store Cargo deps (Q7)",
+      "finding": "present. The normal deps are rentbook-core (path), rentbook-vault (path), rusqlite =0.43.0 with bundled-sqlcipher-vendored-openssl, thiserror =2.0.21 and time =0.3.55 (default-features = false). The only dev-dep is tempfile =3.27.0. The workspace uses resolver = \"2\" (Cargo.toml).",
+      "filePath": "crates/rentbook-store/Cargo.toml",
+      "implication": "Add `rentbook-core = { path = \"../rentbook-core\", features = [\"test-support\"] }` under [dev-dependencies], alongside the normal dep. A path dep needs no '=' pin. If proptest is added to store dev-deps, pin it to `=1.12.0` to match the vault."
+    },
+    {
+      "area": "needs: LeaseLedger fields restore must accept (Q3)",
+      "finding": "present. `LeaseLedger { lease_id: LeaseId, currency: Currency, entries: Vec<LedgerEntry>, balance: Money, allocations: Vec<Allocation> }` (lease_ledger.rs:18-24). balance is derived as Σ signed_amount (:300). `LedgerEntry { id: LedgerEntryId, kind: EntryKind, signed_amount: Money, period: Option<RentPeriod>, date: Date, note: Option<String>, payer: Option<String>, reverses_entry_id: Option<LedgerEntryId> }` (ledger_entry.rs:18-27) has only a `pub(super)` constructor. EntryKind has 7 variants (:6-14). `Allocation { kind: AllocationKind, credit_entry, charge_entry: LedgerEntryId, amount: Money }` (allocation.rs:22-27). `AllocationKind::{Applied, Released { allocation: usize }}` (:10-16), where `allocation` is a position index into the ledger's allocation list. Entry ids are always position+1: `LedgerEntryId::from_raw(self.entries.len() as u64 + 1)` (lease_ledger.rs:301). All of these derive Debug, Clone, PartialEq and Eq. No `fn restore` and no parts types exist in billing.",
+      "filePath": "crates/rentbook-core/src/billing/domain/lease_ledger.rs",
+      "implication": "Add public LedgerEntryParts and AllocationParts (or construct Allocation from kind/credit/charge/amount) with a `LeaseLedger::restore(lease_id, currency, entries, allocations)`. Do not take a stored balance; recompute it. Restore must reject entry ids that are not 1..n in order, and Released positions that do not point at an earlier Applied record with the same credit and charge. Store the allocation position and the released-from position as integer columns."
+    },
+    {
+      "area": "needs: reusability of the private invariant checks (Q3)",
+      "finding": "Mixed. The lease_ledger.rs:296-348 checks (`prepare`, `ensure_ledger_currency`, `ensure_not_before_opening_balance`, `has_rent_charge_for`, `is_reversed`) are incremental: they run against `self` while an entry is appended. The allocation.rs:189-221 functions (`outstanding`, `unallocated`, and also `credit`, `open_charges`, `settle`, `release`) are pure functions over full `&[E: Borrow<LedgerEntry>]` and `&[Allocation]` slices, so they can run on a finished list. Allocations are fully deterministic: they come only from `settle` (:~333-355) and `release` (:238-253), called inside `append_and_settle`. There is no manual-allocation path, since `allocations.extend` appears only in `commit`.",
+      "filePath": "crates/rentbook-core/src/billing/domain/allocation.rs",
+      "implication": "The strongest restore is a private replay. Start from `LeaseLedger::new`, apply each stored entry through prepare/append_and_settle (computing `release` for Reversal entries), then require that the recomputed entries and allocations equal the stored ones. This rejects every state commands cannot produce (bad ids, currency, pre-opening dates, duplicate RentCharge periods, double reversal, wrong allocations) with existing BillingError variants. Command-level guards that need outside context (write-off `lease_ended`, caps) can only be checked through the replay results."
+    },
+    {
+      "area": "needs: INV-B test ids (Q3)",
+      "finding": "present. Tests with an `inv_b*` prefix exist for B1 (6), B2 (4), B3 (6), B4 (27), B5 (4), B9 (12) and B10 (4). There are none for B6, B7 or B8, which are deposit rules (spec §… lines 260-266) and out of scope. The proptest generator `enum Op` with Charge, Pay, Adjust, PayInForeignCurrency, Reverse, WriteOff and DepositTransfer is in tests/lease_ledger_properties.rs:11-44. tests/lease_restore_properties.rs:190 `restore_round_trips_every_lease_the_commands_produce` is the model for a Lease restore property.",
+      "filePath": "crates/rentbook-core/tests/lease_ledger_properties.rs",
+      "implication": "Name restore rejection tests inv_b1_/inv_b2_/inv_b3_/inv_b4_/inv_b5_/inv_b10_restore_rejects_…. Add a proptest file (for example tests/ledger_restore_properties.rs) that reuses the Op generator to show that restore(parts(ledger)) == ledger (g10)."
+    },
+    {
+      "area": "needs: Lease::restore + LeaseParts convention (Q4)",
+      "finding": "present. `pub struct LeaseParts` has all public fields and derives Debug, Clone, PartialEq and Eq (lease.rs:23-36). `pub fn restore(parts: LeaseParts) -> Result<Self, LeasingError>` is at lease.rs:83. It re-checks terms and schedule, then returns `LeasingError::InconsistentParts(InconsistentParts::…)` for states only storage could produce (errors.rs:49,56). Tests are named `inv_l1_restore_rejects_…` and `restore_round_trips_…` (lease.rs:1017-1136) and use a `parts_of`/`restore_with(edit)` helper.",
+      "filePath": "crates/rentbook-core/src/leasing/domain/lease.rs",
+      "implication": "Mirror this for the ledger: `LeaseLedgerParts`/`LedgerEntryParts`/`AllocationParts` with public fields, `LeaseLedger::restore(parts) -> Result<Self, BillingError>`, and possibly a new `BillingError::InconsistentParts(..)` variant for stored-only faults (non-sequential ids, dangling release positions, stored allocations that differ from the replay)."
+    },
+    {
+      "area": "needs: spec billing table + backstop index (Q5)",
+      "finding": "present, minimal. Spec §11 (docs/Rentbook — Personal Lease & Rent Manager.md, around lines 463-472) prefixes tables per module (`billing_*`) and gives exactly `CREATE UNIQUE INDEX one_rent_charge_per_period ON billing_entry(lease_id, period) WHERE type = 'RENT_CHARGE';`. That fixes the table name `billing_entry` and the columns `lease_id`, `period` and `type`, with the kind column named `type`, not `kind`. The spec gives no other billing columns. The `settings` table is said to hold the installation currency.",
+      "filePath": "docs/Rentbook — Personal Lease & Rent Manager.md",
+      "implication": "0003_billing.sql must create `billing_entry` with `lease_id`, `period` (TEXT 'YYYY-MM', NULL for non-rent entries) and `type` TEXT ('RENT_CHARGE'…), and copy the index statement verbatim. Header and allocation tables can be named freely, for example billing_ledger(lease_id PK, currency) and billing_allocation(lease_id, position, kind, released_position, credit_entry_id, charge_entry_id, amount_minor, currency)."
+    },
+    {
+      "area": "conflict (resolved): can a reversed RentCharge be re-posted?",
+      "finding": "No. `post_rent_charge` returns `AlreadyPosted` whenever any RentCharge exists for the period, reversed or not (lease_ledger.rs:119-134 doc and `has_rent_charge_for` :338-342). The test `inv_b2_reversed_charge_still_blocks_repost` is at lease_ledger.rs:566. A wrong charge is fixed with an Adjustment, not by re-posting.",
+      "filePath": "crates/rentbook-core/src/billing/domain/lease_ledger.rs",
+      "implication": "A plain partial unique index on (lease_id, period) WHERE type='RENT_CHARGE' matches the domain rule exactly, so the spec index can be used verbatim. Close that risk. Ledger restore should also reject two RentCharges for one period (INV-B2)."
+    },
+    {
+      "area": "needs: Option<String> fidelity",
+      "finding": "present as a concern. `record_payment` takes `payer: Option<String>` with no trimming (lease_ledger.rs:147-163), and `post_opening_balance` and `reverse` take `note: Option<String>` unchecked. So `Some(\"\")` is a legal domain value that differs from `None`. Adjustment and write-off notes are always Some and non-blank.",
+      "filePath": "crates/rentbook-core/src/billing/domain/ledger_entry.rs",
+      "implication": "Store note and payer as nullable TEXT, with NULL for None and '' for Some(\"\"). Add a round-trip test with both Some(\"\") and None."
+    },
+    {
+      "area": "needs: UnlockedVault connection accessors and lock (Q6)",
+      "finding": "present. `UnlockedVault` owns `conn: Connection` (vault.rs:72-79). It exposes `connection(&self) -> &Connection` (:133), `connection_mut(&mut self) -> &mut Connection` (:137) and `installation_currency()` (:129). `lock(self) -> LockedVault` consumes the vault, closes the connection and drops the master key (:120-127). A compile_fail doctest proves the connection cannot be used after lock (:65-70). The setup and unlock functions with extra migrations are `confirm_setup_with(&pending, words, extra)` (:236), `unlock_with_password_with(dir, pw, extra)` (:277) and `unlock_with_recovery_words_with` (:296).",
+      "filePath": "crates/rentbook-vault/src/vault.rs",
+      "implication": "The SQLite UoW should borrow `&mut Connection`, from `vault.connection_mut()`, for its lifetime or per run, plus the installation Currency, and call `conn.transaction()` inside run. It must not own the vault. The lock/unlock survival test can follow the existing `relock` helper."
+    },
+    {
+      "area": "needs: store test harness model (Q8)",
+      "finding": "present. tests/lease_repository.rs:65-82 opens a vault with `TempDir::new()`, then `begin_setup(dir.path(), ils(), PASSWORD, Argon2Params::insecure_for_tests())`, then `confirm_setup_with(&pending, &words, migrations())`, and returns `(TempDir, UnlockedVault)`. `relock(vault)` calls `vault.lock()` and then `unlock_with_password_with(locked.dir(), PASSWORD, migrations())`. Rows are corrupted with raw `conn.execute` in the fault tests (:348-450).",
+      "filePath": "crates/rentbook-store/tests/lease_repository.rs",
+      "implication": "Copy these helpers into new tests/ledger_repository.rs and tests/unit_of_work_contract.rs. Integration test files cannot share code unless you use a tests/common/mod.rs, which is not used today. insecure_for_tests KDF keeps g6 fast. Every contract case needs a fresh TempDir vault, so the factory should create one per case."
+    },
+    {
+      "area": "needs: ledger repository port contract",
+      "finding": "present. `trait LeaseLedgerRepository { get(&self, LeaseId) -> Result<Option<LeaseLedger>, _>; save(&mut self, LeaseLedger); all(&self) -> Result<Vec<LeaseLedger>, _> }`, and `all` must be 'ordered by LeaseId, including ledgers saved earlier in the current unit of work' (billing/application/ports.rs). There is no insert or remove. The in-memory version allows a ledger for a LeaseId with no Lease (unit_of_work.rs:481-503 saves ledgers 1-3 with no leases).",
+      "filePath": "crates/rentbook-core/src/billing/application/ports.rs",
+      "implication": "SQLite `all()` must use ORDER BY lease_id, and `get` must return Some(empty ledger) when only a header row exists. Do not enforce a foreign key from billing_ledger to leasing_lease, or the shared suite's ledger-only cases break. PRAGMA foreign_keys is never turned on anywhere (grep finds none), so the existing REFERENCES clauses in 0002 are not enforced today."
+    },
+    {
+      "area": "guard g1: rentbook-core dependency boundary",
+      "finding": "Applies. The contract suite and restore code live in rentbook-core. Normal deps are only thiserror 2 and time 0.3 without macros.",
+      "filePath": "crates/rentbook-core/Cargo.toml",
+      "implication": "The `test-support` feature must be `[]` (no optional deps), and its module must use only std, thiserror, time and crate types. No `time::macros`, no proptest, no rusqlite. Check with `cargo tree -p rentbook-core -e normal`."
+    },
+    {
+      "area": "guard g4/g5: store crate",
+      "finding": "Applies. rentbook-store/src/lib.rs:1 has `#![forbid(unsafe_code)]`, and every external dep is pinned with '='.",
+      "filePath": "crates/rentbook-store/src/lib.rs",
+      "implication": "New modules (ledger_repository.rs, unit_of_work.rs, mapping/billing.rs) are covered by the lib-level forbid. Any new external dev-dep, such as proptest, must use an exact '=' version. Export the new types next to `pub use lease_repository::SqliteLeaseRepository;` (lib.rs:11)."
+    },
+    {
+      "area": "guard g7: handlers inside the SQLite transaction + backstop indexes",
+      "finding": "Applies. Spec D10/§11 requires handlers to run inside the command's transaction, a handler failure to roll back, and the one_rent_charge_per_period index. The in-memory run order is command → handlers per event → commit (unit_of_work.rs:39-49).",
+      "filePath": "crates/rentbook-core/src/application/unit_of_work.rs",
+      "implication": "The SQLite run must call the handlers before `tx.commit()` on the same rusqlite::Transaction and return early (dropping tx) on any Err. The contract suite's handler-failure and handler-sees-staged-writes cases prove it."
+    },
+    {
+      "area": "guard g10: INV-named tests",
+      "finding": "Applies to LeaseLedger::restore rejections and to round-trip properties.",
+      "filePath": "docs/roadmaps/rentbook/decisions.md",
+      "implication": "Every restore rejection test name starts with its inv_bN_ id, and a proptest restore round-trip is required. Fixtures use invented data only (ILS, ids 1..n, made-up payer strings)."
+    },
+    {
+      "area": "guard (missing from file): vault migration-list validation and SchemaTooNew",
+      "finding": "`run_migrations_with` refuses extra migrations that are not strictly increasing or are at or below LATEST_SCHEMA_VERSION (InvalidMigrationList, vault migrations/mod.rs:52-63). It also refuses a database whose applied version is above the build's list (SchemaTooNew, :65-72; tested as INV-S5). The non-`_with` unlock paths fail on any vault with store migrations applied (vault.rs:219-226 docs).",
+      "filePath": "crates/rentbook-vault/src/migrations/mod.rs",
+      "implication": "Migration 3 must be version 3, placed after 2 in the store list. Every test and production unlock must pass `rentbook_store::migrations()` through the `*_with` variants, never the plain ones."
+    },
+    {
+      "area": "guard (missing from file): fast KDF in tests",
+      "finding": "Tests always use `Argon2Params::insecure_for_tests()` (vault keys.rs:140, store tests:70). A test asserts it differs from the default (keys.rs:361).",
+      "filePath": "crates/rentbook-vault/src/keys.rs",
+      "implication": "Every SQLite contract or round-trip test that sets up a vault must use insecure_for_tests, or g6 becomes slow."
+    },
+    {
+      "area": "needs: open blockers this horizon closes",
+      "finding": "present. blockers.md:24 (horizon 5) covers how one SQLite transaction maps onto InMemoryUnitOfWork::run. blockers.md:29 (horizon 6) asks whether a generic `run` can be called through the reusable contract suite. blockers.md:32 (horizon 6) asks how the billing_ledger header is created on first save and how a later save detects prefix divergence. decisions.md:37,40 confirm that the store crate holds the SQLite UoW and that there is one shared interface and one suite. blockers.md and discoveries.md have uncommitted edits in the working tree.",
+      "filePath": "docs/roadmaps/rentbook/blockers.md",
+      "implication": "The plan should close all three blockers explicitly: the suite passing on both implementations closes 24 and 29, and the header-on-first-save plus prefix-compare design closes 32. Account for the uncommitted roadmap-doc edits before any horizon commit (g15)."
+    }
+  ],
+  "repoGuards": [
+    {
+      "id": "g1",
+      "mechanism": "written-rule",
+      "source": "crates/rentbook-core/Cargo.toml; vision.md; rentbook-core/src/lib.rs",
+      "trigger": "always",
+      "effect": "blocks",
+      "enforces": "rentbook-core's normal deps are only thiserror 2 and time 0.3 (default-features = false); no Tauri, SQLite, network or crypto deps; proptest and time macros are dev-only.",
+      "paths": [
+        "crates/rentbook-core/"
+      ]
+    },
+    {
+      "id": "g2",
+      "mechanism": "lint-rule",
+      "source": "crates/rentbook-core/src/lib.rs",
+      "trigger": "on compile",
+      "effect": "blocks",
+      "enforces": "#![forbid(unsafe_code)] in rentbook-core.",
+      "paths": [
+        "crates/rentbook-core/src/"
+      ]
+    },
+    {
+      "id": "g3",
+      "mechanism": "lint-rule",
+      "source": "crates/rentbook-vault/src/lib.rs",
+      "trigger": "on compile",
+      "effect": "blocks",
+      "enforces": "#![forbid(unsafe_code)] in rentbook-vault.",
+      "paths": [
+        "crates/rentbook-vault/src/"
+      ]
+    },
+    {
+      "id": "g4",
+      "mechanism": "lint-rule",
+      "source": "crates/rentbook-store/src/lib.rs",
+      "trigger": "on compile",
+      "effect": "blocks",
+      "enforces": "#![forbid(unsafe_code)] in rentbook-store.",
+      "paths": [
+        "crates/rentbook-store/src/"
+      ]
+    },
+    {
+      "id": "g5",
+      "mechanism": "written-rule",
+      "source": "crates/rentbook-vault/Cargo.toml; crates/rentbook-store/Cargo.toml; decisions.md",
+      "trigger": "always",
+      "effect": "requires",
+      "enforces": "rentbook-vault and rentbook-store pin every dependency with exact '=' versions.",
+      "paths": [
+        "crates/rentbook-vault/",
+        "crates/rentbook-store/"
+      ]
+    },
+    {
+      "id": "g6",
+      "mechanism": "written-rule",
+      "source": "docs/roadmaps/rentbook/vision.md",
+      "trigger": "always",
+      "effect": "requires",
+      "enforces": "cargo build, cargo test --workspace, clippy -D warnings and fmt --check must pass on a clean checkout.",
+      "paths": [],
+      "command": "cargo build && cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --check"
+    },
+    {
+      "id": "g7",
+      "mechanism": "written-rule",
+      "source": "docs/Rentbook — Personal Lease & Rent Manager.md §5 (D10), §11",
+      "trigger": "always",
+      "effect": "requires",
+      "enforces": "Domain events synchronous inside the command's SQLite transaction (handler failure rolls back); one SQLite file; tables prefixed per module; migrations via one code path; backstop unique indexes one_active_lease_per_unit and one_rent_charge_per_period.",
+      "paths": []
+    },
+    {
+      "id": "g8",
+      "mechanism": "written-rule",
+      "source": "spec §5; rentbook-store/src/lib.rs; rentbook-vault/src/lib.rs:3-4",
+      "trigger": "always",
+      "effect": "blocks",
+      "enforces": "Only infrastructure (rentbook-store) touches SQLite; rentbook-core never depends on vault or store; the vault never knows leases; cross-module refs by ID.",
+      "paths": []
+    },
+    {
+      "id": "g9",
+      "mechanism": "written-rule",
+      "source": "spec §5, §11",
+      "trigger": "always",
+      "effect": "blocks",
+      "enforces": "Money stored as integer minor units plus currency code, no floats; time from an injected Clock.",
+      "paths": []
+    },
+    {
+      "id": "g10",
+      "mechanism": "written-rule",
+      "source": "docs/roadmaps/rentbook/decisions.md",
+      "trigger": "always",
+      "effect": "requires",
+      "enforces": "Every in-scope invariant has a unit test whose name starts with its INV id, plus proptest properties; invented fixtures only.",
+      "paths": []
+    },
+    {
+      "id": "g11",
+      "mechanism": "written-rule",
+      "source": "spec §9",
+      "trigger": "always",
+      "effect": "requires",
+      "enforces": "SQLCipher opened with the raw derived 'db' key; auto-lock closes the connection and zeroes keys.",
+      "paths": []
+    },
+    {
+      "id": "g12",
+      "mechanism": "written-rule",
+      "source": "spec §3, §15",
+      "trigger": "always",
+      "effect": "blocks",
+      "enforces": "All data local and encrypted at rest; one immutable installation currency.",
+      "paths": []
+    },
+    {
+      "id": "g13",
+      "mechanism": "written-rule",
+      "source": "docs/adr/0001-tauri-rust-core.md",
+      "trigger": "always",
+      "effect": "blocks",
+      "enforces": "UI never computes balances or touches keys; persistence lives in Rust.",
+      "paths": []
+    },
+    {
+      "id": "g14",
+      "mechanism": "written-rule",
+      "source": "docs/adr/0002-leases-never-end-automatically.md",
+      "trigger": "always",
+      "effect": "blocks",
+      "enforces": "No scheduled lease-expiry job.",
+      "paths": []
+    },
+    {
+      "id": "g15",
+      "mechanism": "written-rule",
+      "source": "docs/roadmaps/rentbook/decisions.md",
+      "trigger": "always",
+      "effect": "blocks",
+      "enforces": "Push only on explicit user request; no phase pushes; commits follow 'Horizon NN — <title> (Rentbook, Slice 1 round N)'.",
+      "paths": []
+    }
+  ],
+  "requiredMaterials": [],
+  "phases": [
+    {
+      "id": "ledger-restore-from-parts",
+      "order": 0,
+      "name": "Add LeaseLedger restore from stored parts",
+      "goal": "Give rentbook-core a public LeaseLedger::restore that rebuilds a ledger from stored entry and allocation rows (its 'parts') and rejects any stored state that the ledger's commands could never have produced, so the SQLite ledger repository can load ledgers safely.",
+      "rationale": "A ledger can today only be built by running commands (post rent, record payment, reverse, and so on), so there is no way to rebuild one from database rows. The database could also hold rows that break the ledger rules, so the rebuild must re-check them instead of trusting storage. This mirrors Lease::restore, which the lease repository already uses.",
+      "filesAffected": [
+        "crates/rentbook-core/src/billing/domain/lease_ledger.rs",
+        "crates/rentbook-core/src/billing/domain/ledger_entry.rs",
+        "crates/rentbook-core/src/billing/domain/allocation.rs",
+        "crates/rentbook-core/src/billing/domain/errors.rs",
+        "crates/rentbook-core/src/billing/domain/mod.rs",
+        "crates/rentbook-core/tests/common/mod.rs (new; declares `pub mod ledger_ops;` for `mod common;`)",
+        "crates/rentbook-core/tests/common/ledger_ops.rs",
+        "crates/rentbook-core/tests/lease_ledger_properties.rs",
+        "crates/rentbook-core/tests/ledger_restore_properties.rs"
+      ],
+      "changes": [
+        "Add public plain-data parts types with all-public fields deriving Debug, Clone, PartialEq, Eq: LeaseLedgerParts { lease_id, currency, entries: Vec<LedgerEntryParts>, allocations: Vec<AllocationParts> }, LedgerEntryParts mirroring LedgerEntry's fields (id, kind, signed_amount, period, date, note, payer, reverses_entry_id) and AllocationParts mirroring Allocation (kind incl. Released { allocation: usize }, credit_entry, charge_entry, amount). Follow the LeaseParts convention in leasing/domain/lease.rs:23-36. Re-export them from billing/domain/mod.rs.",
+        "Add LeaseLedger::to_parts(&self) -> LeaseLedgerParts so a ledger can be written out and round-tripped. The stored balance is not part of the parts; it is always recomputed.",
+        "Add LeaseLedger::restore(parts: LeaseLedgerParts) -> Result<LeaseLedger, BillingError> that replays the stored entries one at a time through the same private path LeaseLedger::new and the commands use (prepare / append_and_settle in lease_ledger.rs, with release computed for Reversal entries via allocation.rs), then requires the recomputed entries and allocations to equal the stored ones exactly. Rule violations a command would reject (wrong currency, entry dated before the opening balance, two RentCharges for one period, reversing a reversal or reversing twice) surface as the existing BillingError variants.",
+        "Add BillingError::InconsistentParts(InconsistentLedgerParts), mirroring LeasingError::InconsistentParts in leasing/domain/errors.rs, for faults only storage can produce: entry ids not exactly 1..n in order, a Released allocation pointing at a missing or later position, and stored allocations that differ from the replayed ones. Update any exhaustive match on BillingError.",
+        "Add unit tests in lease_ledger.rs named inv_b1_restore_rejects_…, inv_b2_restore_rejects_…, inv_b3_restore_rejects_…, inv_b4_restore_rejects_…, inv_b5_restore_rejects_…, inv_b10_restore_rejects_… (one per rule the replay re-checks, using a parts_of/restore_with(edit) helper like lease.rs:1017-1136), plus a restore test keeping note/payer Some(\"\") distinct from None.",
+        "Add unit tests for the storage-only faults named inconsistent_parts_… (non-sequential entry ids, a Released allocation pointing at a missing or later position, stored allocations differing from the replay); the inv_bN_ prefix is used only for business-rule rejections.",
+        "Move the proptest `enum Op` generator out of tests/lease_ledger_properties.rs into tests/common/ledger_ops.rs (included with `mod common;`) and add tests/ledger_restore_properties.rs with a property restore_round_trips_every_ledger_the_commands_produce: for any Op sequence, LeaseLedger::restore(ledger.to_parts()) == Ok(ledger).",
+        "Run the g6 command: cargo build && cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --check."
+      ],
+      "boundedContext": "billing domain (rentbook-core)",
+      "layer": "domain",
+      "blastRadius": "medium",
+      "inputs": [
+        "discovery: LeaseLedger/LedgerEntry/Allocation field shapes and incremental checks in lease_ledger.rs:296-348 and allocation.rs:189-221",
+        "Lease::restore + LeaseParts convention in leasing/domain/lease.rs",
+        "proptest Op generator in tests/lease_ledger_properties.rs:11-44"
+      ],
+      "expectedResult": "A public LeaseLedger::restore(LeaseLedgerParts) in rentbook-core that round-trips every command-built ledger (proptest) and rejects every non-command-producible stored state with an inv_bN_restore_rejects_… test.",
+      "dependsOn": [],
+      "guardNotes": [
+        "g1: uses only std, thiserror and time; proptest stays a dev-dependency used only under tests/; no new normal dependency in crates/rentbook-core/Cargo.toml.",
+        "g2: no unsafe code; #![forbid(unsafe_code)] untouched.",
+        "g6: phase ends by running the full g6 command.",
+        "g9: amounts stay Money (integer minor units + currency); no floats introduced.",
+        "g10: every rejection test name starts with its INV id (inv_b1_ … inv_b10_) and a proptest round-trip property is added; fixtures are invented (ILS, ids 1..n, made-up payer strings).",
+        "g15: committed with the 'Horizon NN — <title> (Rentbook, Slice 1 round N)' format; no push."
+      ],
+      "rubric": [
+        {
+          "id": "restore-round-trip-fidelity",
+          "label": "Every command-built ledger survives to_parts then restore unchanged",
+          "ruleStatement": "LeaseLedger::restore(ledger.to_parts()) returns Ok of a ledger equal to the original for every ledger the commands can build, including reversals with Released allocations and note/payer values of Some(\"\"); the balance is recomputed, never read from parts. 10 = property plus targeted unit tests for every entry kind and the empty-string cases; 8 = property passes and Some(\"\") case tested; below 7 = any command-built ledger fails to round-trip.",
+          "passCriteria": [
+            "`cargo test -p rentbook-core --test ledger_restore_properties` passes and runs a proptest named restore_round_trips_every_ledger_the_commands_produce that asserts `LeaseLedger::restore(ledger.to_parts()) == Ok(ledger)`.",
+            "The Op generator used by that property (in crates/rentbook-core/tests/common/ledger_ops.rs) includes Reverse, WriteOff and DepositTransfer ops, so ledgers with Reversal entries and Released allocations are generated.",
+            "LeaseLedgerParts has no balance field (grep `balance` in the LeaseLedgerParts struct definition returns nothing).",
+            "A unit test in lease_ledger.rs restores a ledger whose entry has note Some(\"\") and payer Some(\"\") and asserts the restored entry's note()/payer() are Some(\"\"), and another entry with None stays None.",
+            "For a 10: a unit test restores a hand-built ledger containing all seven EntryKind values and a Released allocation and asserts equality with the command-built original."
+          ],
+          "failureExamples": [
+            "to_parts maps an empty note to None, so a ledger with note Some(\"\") restores unequal and the property only passes because the generator never produces empty strings.",
+            "The proptest generator was moved to tests/common but its Reverse op was dropped, so no restored ledger ever contains a Released allocation.",
+            "Balance is copied from a parts field instead of recomputed, so a stored wrong balance is accepted silently."
+          ],
+          "minScore": 7
+        },
+        {
+          "id": "business-rule-rejection-per-inv",
+          "label": "Restore rejects every business-rule violation with the command's own error",
+          "ruleStatement": "Each stored state a command would refuse is rejected by restore with an Err carrying the same BillingError variant the command returns, each proven by an inv_bN_restore_rejects_ test that asserts the exact variant. 10 = every listed rule plus kind/sign shape rules tested with exact variants; 8 = all rules in the phase list tested with exact variants; below 7 = any rule accepted or tests only assert is_err(). Exception: a duplicate RentCharge for one period (INV-B2) is not a command error (post_rent_charge returns Ok(AlreadyPosted)), so restore rejects it with a named Err the test asserts exactly.",
+          "passCriteria": [
+            "`cargo test -p rentbook-core inv_b` lists tests whose names start with inv_b1_restore_rejects_, inv_b2_restore_rejects_, inv_b3_restore_rejects_, inv_b4_restore_rejects_, inv_b5_restore_rejects_ and inv_b10_restore_rejects_, and all pass.",
+            "Reversing a reversal is rejected with `Err(BillingError::CannotReverseReversal(..))` and reversing the same entry twice with `Err(BillingError::AlreadyReversed(..))` (assert_eq on the full Result, not `is_err()`).",
+            "A stored entry dated before the opening balance is rejected with `BillingError::DatedBeforeOpeningBalance { .. }`; a stored OpeningBalance that is not the first entry is rejected with `BillingError::OpeningBalanceNotFirst`; a stored entry in a foreign currency is rejected with a Money currency-mismatch error.",
+            "Two stored RentCharge entries for the same period are rejected with an Err. Note: `post_rent_charge` today returns `Ok(PostOutcome::AlreadyPosted)` for a repeat period instead of an error, so the test must assert restore returns Err rather than an Ok ledger with the duplicate dropped.",
+            "For a 10: stored entries whose shape no command produces are rejected — a Payment with a positive signed amount, a RentCharge with no period, a non-Reversal with reverses_entry_id set, a Reversal whose amount is not the exact negation of its target, a WriteOff larger than what was outstanding at its position."
+          ],
+          "failureExamples": [
+            "Restore replays entries only through prepare/append_and_settle, which check currency and opening date, so a duplicate RentCharge, a reversal of a reversal and a positive Payment all restore successfully.",
+            "Restore replays a duplicate RentCharge through post_rent_charge, gets Ok(AlreadyPosted), skips the entry and returns Ok with one fewer entry than stored.",
+            "Tests assert `restore_with(..).is_err()`, so a restore that fails for the wrong reason (e.g. id mismatch) still passes."
+          ],
+          "minScore": 7
+        },
+        {
+          "id": "storage-only-faults-are-inconsistent-parts",
+          "label": "Storage-only corruption surfaces as BillingError::InconsistentParts",
+          "ruleStatement": "Faults only storage can produce — entry ids not exactly 1..n in order, a Released allocation pointing at a missing or later position, stored allocations differing from the replayed ones — return BillingError::InconsistentParts with a specific inner variant, never a panic and never a business-rule variant. 10 = each fault has its own inner variant and test, including an allocation that differs only in amount; 8 = all three fault classes tested; below 7 = any of them panics or is accepted.",
+          "passCriteria": [
+            "crates/rentbook-core/src/billing/domain/errors.rs defines `InconsistentParts(InconsistentLedgerParts)` on BillingError and a public `InconsistentLedgerParts` enum deriving Debug, Clone, PartialEq, Eq, Error.",
+            "`cargo test -p rentbook-core inconsistent_parts_` runs and passes tests for: entry ids 1,3 (gap); entry ids 2,1 (out of order); a Released allocation whose `allocation` index is past the end of the list; a Released allocation whose index is its own or a later position; and a stored allocation list that differs from the replay.",
+            "Each of those tests asserts `Err(BillingError::InconsistentParts(InconsistentLedgerParts::<Variant> ..))`, not just is_err().",
+            "No `unwrap()`, `expect(` or slice indexing on a stored position appears in the restore path (grep restore's body in lease_ledger.rs); out-of-range positions are checked with `get(..)` or a bounds check.",
+            "For a 10: a test where stored allocations match the replay in count and entries but differ in one amount is rejected as InconsistentParts."
+          ],
+          "failureExamples": [
+            "A Released allocation with `allocation: 99` is resolved with `allocations[99]`, so restore panics on corrupt storage instead of returning an error.",
+            "Allocation comparison checks only `len()`, so a stored allocation with the wrong amount is accepted.",
+            "Non-sequential ids are silently renumbered by the replay, and the test passes because restore returns Ok."
+          ],
+          "minScore": 7
+        },
+        {
+          "id": "proptest-move-preserves-properties",
+          "label": "Moving the Op generator keeps every existing ledger property running",
+          "ruleStatement": "Extracting the Op generator into tests/common/ledger_ops.rs keeps every property in lease_ledger_properties.rs, keeps clippy clean without blanket allow attributes, and shares one generator between both property files. 10 = identical property list and no allow(dead_code) beyond the common module's own unavoidable items; 8 = identical property list; below 7 = a property lost or weakened.",
+          "passCriteria": [
+            "`cargo test -p rentbook-core --test lease_ledger_properties -- --list` prints the same test names as `git show HEAD:crates/rentbook-core/tests/lease_ledger_properties.rs | grep -A1 '#\\[test\\]\\|proptest!'` lists before the phase (no property removed or renamed).",
+            "`enum Op` is defined once, in crates/rentbook-core/tests/common/ledger_ops.rs; `grep -rn 'enum Op' crates/rentbook-core/tests` returns exactly one line.",
+            "Both tests/lease_ledger_properties.rs and tests/ledger_restore_properties.rs declare `mod common;` and use the shared generator.",
+            "`cargo clippy -p rentbook-core --all-targets -- -D warnings` passes; no `#![allow(dead_code)]` is added at the top of either test file."
+          ],
+          "failureExamples": [
+            "A dead_code warning in the new restore test file (it uses only part of the common module) is silenced with a crate-level `#![allow(dead_code)]` in the test file, hiding real unused code.",
+            "The generator is copied rather than moved, so the two property files drift apart.",
+            "The move changes the Op weighting or ranges, so the original properties now explore fewer ledger shapes."
+          ],
+          "minScore": 7
+        }
+      ],
+      "healerHint": "If rule rejections fail, stop replaying through prepare/append_and_settle alone: dispatch each stored entry to its matching public command (post_rent_charge must treat AlreadyPosted as a rejection during restore) and then compare replayed entries and allocations to the stored ones."
+    },
+    {
+      "id": "shared-unit-of-work-trait",
+      "order": 1,
+      "name": "Add shared unit of work transaction trait",
+      "goal": "Introduce one object-safe transaction-side trait in rentbook-core that both the in-memory and the coming SQLite unit of work can hand to commands and event handlers, and retype EventHandler to use it, with no behaviour change.",
+      "rationale": "A 'unit of work' runs one command so that all its lease and ledger writes commit together or not at all. Today only InMemoryUnitOfWork exists and its handlers are typed against its concrete Transaction, so a SQLite version could not reuse handlers or tests. A shared trait lets both implementations be driven by the same code.",
+      "filesAffected": [
+        "crates/rentbook-core/src/application/unit_of_work.rs",
+        "crates/rentbook-core/src/application/mod.rs",
+        "crates/rentbook-core/src/leasing/application/lease_activator.rs",
+        "crates/rentbook-core/src/leasing/application/use_cases.rs",
+        "crates/rentbook-core/src/billing/application/rent_poster.rs"
+      ],
+      "changes": [
+        "In application/unit_of_work.rs add a public object-safe trait (e.g. `UnitOfWorkTransaction: LeaseRepository + LeaseLedgerRepository`) with `fn parts(&mut self) -> (&mut dyn LeaseRepository, &mut dyn LeaseLedgerRepository)`; implement it for the existing in-memory Transaction<'_>.",
+        "Keep Transaction's inherent parts() so the 21 existing .parts() call sites compile unchanged.",
+        "Change `pub type EventHandler<'h, E>` to `dyn Fn(&E, &mut dyn UnitOfWorkTransaction) -> Result<(), AppError> + 'h`, and change InMemoryUnitOfWork::run's command bound to take `&mut dyn UnitOfWorkTransaction`; keep run as an inherent generic method (a generic run cannot be in an object-safe trait; the SQLite unit of work will expose a matching run).",
+        "Retype the 5 handler closures (unit_of_work.rs:333, 338, 359; lease_activator.rs:204; rent_poster.rs:374) and the 3 helper fns (use_cases.rs:169, lease_activator.rs:120, rent_poster.rs:124) from `&mut Transaction<'_>` to `&mut dyn UnitOfWorkTransaction`; production use-case signatures (already taking &mut dyn LeaseRepository / LeaseLedgerRepository) stay as they are.",
+        "Export the trait next to `pub use` of InMemoryUnitOfWork and Transaction in application/mod.rs.",
+        "Run the g6 command: cargo build && cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --check; all existing tests pass unchanged in behaviour."
+      ],
+      "boundedContext": "application unit of work (rentbook-core)",
+      "layer": "application",
+      "blastRadius": "medium",
+      "inputs": [
+        "discovery: InMemoryUnitOfWork / Transaction / EventHandler shape at unit_of_work.rs:11-121",
+        "discovery: call-site counts and the 5 closures + 3 helpers to retype"
+      ],
+      "expectedResult": "A public object-safe UnitOfWorkTransaction trait in rentbook-core, implemented by the in-memory Transaction and used by EventHandler, with every existing test passing unchanged.",
+      "dependsOn": [],
+      "guardNotes": [
+        "g1: no new dependencies; pure Rust trait over existing ports.",
+        "g2: no unsafe code.",
+        "g6: phase ends by running the full g6 command.",
+        "g7: handler order and rollback stay exactly as before (command, then handlers per event, then commit; any Err discards everything).",
+        "g8: the trait lives in rentbook-core and knows nothing about SQLite, the vault or the store.",
+        "g15: commit format followed; no push."
+      ],
+      "rubric": [
+        {
+          "id": "trait-object-safe-and-exported",
+          "label": "UnitOfWorkTransaction is object-safe, minimal and public",
+          "ruleStatement": "A public trait UnitOfWorkTransaction with LeaseRepository + LeaseLedgerRepository as supertraits and a single parts() method returning both as trait objects is usable as `&mut dyn UnitOfWorkTransaction` from outside rentbook-core. 10 = minimal surface, exported, and an external use compiles; 8 = object-safe and exported; below 7 = not object-safe, not exported, or carries storage-specific methods.",
+          "passCriteria": [
+            "crates/rentbook-core/src/application/mod.rs re-exports `UnitOfWorkTransaction` in the same `pub use unit_of_work::{..}` line that today reads `pub use unit_of_work::{EventHandler, InMemoryUnitOfWork, Transaction};`.",
+            "The trait declares `fn parts(&mut self) -> (&mut dyn LeaseRepository, &mut dyn LeaseLedgerRepository)` and no generic methods, no `Self: Sized` methods, no commit/rollback methods and no associated types.",
+            "`impl UnitOfWorkTransaction for Transaction<'_>` exists in unit_of_work.rs, and the inherent `Transaction::parts` is kept.",
+            "For a 10: an integration test under crates/rentbook-core/tests (or a doctest) names `rentbook_core::application::UnitOfWorkTransaction` in a `&mut dyn UnitOfWorkTransaction` parameter and compiles."
+          ],
+          "failureExamples": [
+            "The trait gains a generic `fn run<T>(..)` or a `commit(self)` method, making `dyn UnitOfWorkTransaction` fail to compile once something tries to use it as an object.",
+            "The trait is added in unit_of_work.rs but not re-exported, so rentbook-store cannot implement it in the later phase.",
+            "The inherent parts() is removed, and an existing call site relies on the trait being in scope."
+          ],
+          "minScore": 7
+        },
+        {
+          "id": "handlers-retyped-to-trait",
+          "label": "EventHandler and every handler/helper take the trait, not the in-memory Transaction",
+          "ruleStatement": "EventHandler, InMemoryUnitOfWork::run's command bound, the five handler closures and the three test helpers take `&mut dyn UnitOfWorkTransaction`; no handler or helper outside unit_of_work.rs's own implementation names the concrete Transaction type. 10 = zero remaining handler/helper mentions; 8 = all listed sites retyped; below 7 = EventHandler still names Transaction.",
+          "passCriteria": [
+            "The EventHandler alias in crates/rentbook-core/src/application/unit_of_work.rs reads `dyn Fn(&E, &mut dyn UnitOfWorkTransaction) -> Result<(), AppError> + 'h` (today it names `&mut Transaction<'_>`).",
+            "`grep -rn \"Transaction<'_>\" crates/rentbook-core/src/leasing crates/rentbook-core/src/billing` returns no lines (lease_activator.rs:120 and :204, use_cases.rs:169, rent_poster.rs:124 and :374 are retyped).",
+            "InMemoryUnitOfWork::run's where-clause bound is `C: FnOnce(&mut dyn UnitOfWorkTransaction) -> Result<(T, Vec<E>), AppError>`.",
+            "Production use-case signatures in leasing/application and billing/application are unchanged: `git diff` shows no change to non-test `pub fn` signatures in those directories."
+          ],
+          "failureExamples": [
+            "The test helpers are retyped but the handler closures in unit_of_work.rs's own tests still declare `&mut Transaction<'_>`, so they only compile because run still accepts the concrete type.",
+            "Production use cases are changed to take `&mut dyn UnitOfWorkTransaction` instead of the narrower repository ports, widening their dependencies."
+          ],
+          "minScore": 7
+        },
+        {
+          "id": "run-semantics-unchanged",
+          "label": "Command, handler order and rollback behave exactly as before",
+          "ruleStatement": "The retyping changes no behaviour: the command runs on one staged transaction, every handler runs per event in order on that same staged transaction, and any Err discards everything. 10 = no test file other than retyped annotations changed and test totals identical; 8 = every pre-existing test passes unchanged; below 7 = any test edited to pass or any test count drop.",
+          "passCriteria": [
+            "The unit tests `handler_failure_discards_the_command_and_earlier_handler_writes` and `successful_handler_write_is_committed_with_the_command` in crates/rentbook-core/src/application/unit_of_work.rs pass with only type annotations changed in their bodies.",
+            "`git diff --stat -- crates/rentbook-core/tests` shows no changes (integration tests compile through `tx.parts()` on the trait object untouched).",
+            "The total of passed tests reported by `cargo test --workspace 2>&1 | grep 'test result'` equals the total on the commit before the phase.",
+            "run still builds exactly one transaction value and passes the same `&mut` to the command and every handler (read the run body: no new Transaction or Stage is created inside the handler loop)."
+          ],
+          "failureExamples": [
+            "To satisfy the borrow checker, run builds a fresh Transaction for the handler loop, so handlers no longer see the command's staged writes; no existing test notices because none reads a staged ledger from a handler.",
+            "An assertion in an existing test is loosened to get it compiling after the retype."
+          ],
+          "minScore": 8
+        }
+      ],
+      "healerHint": "If call sites fail to compile after the retype, keep Transaction's inherent parts() and the supertrait bounds so UFCS calls like `LeaseLedgerRepository::save(tx, ..)` resolve on `&mut dyn UnitOfWorkTransaction` instead of editing the tests."
+    },
+    {
+      "id": "unit-of-work-contract-suite",
+      "order": 2,
+      "name": "Add shared unit of work test suite",
+      "goal": "Turn the in-memory unit-of-work tests into one reusable contract suite, shipped from rentbook-core behind a dependency-free `test-support` Cargo feature, that any unit-of-work implementation can run, and make InMemoryUnitOfWork pass it.",
+      "rationale": "The SQLite unit of work must behave exactly like the in-memory one: reads see staged writes, handlers run before commit, any failure rolls back everything, success commits lease and ledger together. Writing these checks once and running them against both implementations is the only way to prove that without copying tests. Shipping them behind an opt-in feature keeps them out of normal builds.",
+      "filesAffected": [
+        "crates/rentbook-core/Cargo.toml",
+        "crates/rentbook-core/src/application/mod.rs",
+        "crates/rentbook-core/src/application/unit_of_work.rs",
+        "crates/rentbook-core/src/application/contract.rs"
+      ],
+      "changes": [
+        "Add `[features] test-support = []` (no optional dependencies) to crates/rentbook-core/Cargo.toml.",
+        "Add `#[cfg(any(test, feature = \"test-support\"))] pub mod contract;` in application/mod.rs. In contract.rs define a small harness (factory) trait, e.g. `UnitOfWorkHarness`, with methods to create a fresh empty unit of work, seed committed leases/ledgers, call run(command, handlers) through the implementation's own generic run, and read back committed leases and ledgers; each case is a `pub fn case_name<H: UnitOfWorkHarness>()`, plus an exported macro_rules! that expands one #[test] per case for a given harness so failures are reported by name.",
+        "Move the 10 tests from unit_of_work.rs:284-530 into the suite, replacing private-field snapshots (`uow.leases`, `uow.ledgers`) with committed reads through the harness.",
+        "Rewrite `inserting_a_committed_id_is_rejected_and_changes_nothing` so its ledger save extends the stored ledger (same prefix plus new entries) instead of saving an empty ledger over a non-empty one; the suite must only use ledger saves that extend stored state. InMemoryUnitOfWork's ledger save behaviour stays unchanged.",
+        "Add the missing cases: remove-after-insert inside one run (lease gone after commit and not visible later in the run), and a handler that reads a ledger write staged by the command.",
+        "Use only std, thiserror, time and crate types in contract.rs: build dates with Date::from_calendar_date(..).unwrap(), never time::macros::date! or proptest.",
+        "Add a #[cfg(test)] harness for InMemoryUnitOfWork in unit_of_work.rs and invoke the suite macro so the whole suite runs in rentbook-core's own `cargo test`.",
+        "Check `cargo tree -p rentbook-core -e normal` still lists only thiserror and time, then run the g6 command: cargo build && cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --check."
+      ],
+      "boundedContext": "application unit of work (rentbook-core)",
+      "layer": "application",
+      "blastRadius": "medium",
+      "inputs": [
+        "UnitOfWorkTransaction trait and retyped EventHandler from shared-unit-of-work-trait",
+        "discovery: the 10 existing tests and the ledger-save prefix conflict",
+        "orchestrator decision: suite uses only prefix-extending ledger saves"
+      ],
+      "expectedResult": "A public rentbook_core::application::contract suite behind the `test-support` feature that runs every run-semantics case against any harness and passes on InMemoryUnitOfWork.",
+      "dependsOn": [
+        "shared-unit-of-work-trait"
+      ],
+      "guardNotes": [
+        "g1: test-support is `[]` with no optional deps; the module uses only std/thiserror/time and crate types; proptest and time macros stay dev-only; verified with cargo tree -e normal.",
+        "g2: no unsafe code in the new module.",
+        "g6: phase ends by running the full g6 command, which also compiles the feature code under clippy --all-targets.",
+        "g7: the suite's handler-failure and handler-sees-staged-writes cases encode the in-transaction handler rule.",
+        "g10: fixtures are invented data only.",
+        "g15: commit format followed; no push."
+      ],
+      "rubric": [
+        {
+          "id": "test-support-feature-hygiene",
+          "label": "The suite ships behind a dependency-free feature and compiles outside test builds",
+          "ruleStatement": "contract.rs compiles in a normal (non-test) build with only `--features test-support`, uses no dev-dependency, and is absent from the default build. 10 = all four checks pass and the feature is documented in Cargo.toml; 8 = non-test feature build and cargo tree check pass; below 7 = contract.rs only compiles under cfg(test).",
+          "passCriteria": [
+            "crates/rentbook-core/Cargo.toml has `[features]` with `test-support = []` and no `optional = true` dependency.",
+            "`cargo build -p rentbook-core --features test-support` (a non-test build, where the dev-only `time` `macros` feature from crates/rentbook-core/Cargo.toml line 13 is not enabled) succeeds.",
+            "`cargo tree -p rentbook-core -e normal --features test-support` lists only thiserror and time as dependencies.",
+            "`grep -n 'date!\\|proptest\\|time::macros' crates/rentbook-core/src/application/contract.rs` returns nothing.",
+            "`cargo clippy -p rentbook-core --features test-support -- -D warnings` passes (no dead-code warnings in the non-test feature build)."
+          ],
+          "failureExamples": [
+            "contract.rs uses `date!(2026 - 01 - 01)`; it compiles in `cargo test` because the dev-dependency enables time's macros, but `cargo build -p rentbook-core --features test-support` fails, which first shows up when rentbook-store tries to use it.",
+            "A helper in contract.rs is only used under cfg(test), so the plain feature build emits dead_code warnings that clippy -D warnings rejects."
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "implementation-agnostic-harness",
+          "label": "Harness and macro work for any unit of work from any crate",
+          "ruleStatement": "The harness trait exposes only creation, seeding, run through the implementation's own generic run, and committed reads; cases never touch InMemoryUnitOfWork internals; the exported macro expands correctly both inside rentbook-core and from another crate. 10 = $crate paths throughout and no in-memory type named in contract.rs; 8 = no private-field access and macro exported; below 7 = cases depend on InMemoryUnitOfWork.",
+          "passCriteria": [
+            "`grep -n 'InMemoryUnitOfWork\\|BTreeMap\\|\\.leases\\b\\|\\.ledgers\\b' crates/rentbook-core/src/application/contract.rs` returns nothing.",
+            "The suite macro is `#[macro_export]` and every path inside its expansion starts with `$crate::` (no `crate::` and no `rentbook_core::`).",
+            "Each case is a `pub fn <name><H: UnitOfWorkHarness>()` and builds its own fresh unit of work through the harness (no static or shared state between cases).",
+            "The harness's run method is generic over the command and handler types and the in-memory harness implements it by calling `InMemoryUnitOfWork::run` directly."
+          ],
+          "failureExamples": [
+            "The macro expands to `crate::application::contract::commit_stores_both::<$h>()`, which compiles inside rentbook-core but resolves to rentbook-store's own crate root when invoked there.",
+            "The harness asks implementations to return a `BTreeMap<LeaseId, Lease>` snapshot, leaking the in-memory representation into the contract."
+          ],
+          "minScore": 7
+        },
+        {
+          "id": "case-coverage-and-strength",
+          "label": "All existing run cases migrated, two new ones added, and rollback checks compare full committed state",
+          "ruleStatement": "The ten existing unit-of-work tests become suite cases with the same intent, the two missing cases are added, every rollback case compares the entire committed set of leases and ledgers before and after, and every ledger save extends the stored ledger. 10 = all of that plus each case's name matches its original; 8 = all cases present and full-state comparisons; below 7 = a case lost or rollback checked only on touched ids.",
+          "passCriteria": [
+            "`cargo test -p rentbook-core contract` (or the macro-generated module name) lists at least 12 tests and all pass; the original 10 test names from unit_of_work.rs (e.g. `inserting_a_committed_id_is_rejected_and_changes_nothing`, `handler_failure_discards_the_command_and_earlier_handler_writes`) appear among them.",
+            "A case named for remove-after-insert asserts that a lease inserted then removed in one run is not returned by get later in that run and is absent after commit.",
+            "A case asserts that a handler's `ledgers.get(..)` returns the ledger the command saved in the same run.",
+            "Rollback cases (failing command, failing handler, committed-id insert) compare every committed lease and every committed ledger (via harness reads of all of them), not just the ids the command touched.",
+            "In the rewritten committed-id insert case, the ledger saved has the stored ledger's entries as a prefix plus new entries; no case saves `LeaseLedger::new(..)` over a seeded non-empty ledger."
+          ],
+          "failureExamples": [
+            "The failing-handler case asserts only `harness.lease(id(1)).is_none()`, so an implementation that commits the seeded ledger's change before the handler fails still passes.",
+            "The committed-id case still saves an empty LeaseLedger over a non-empty one, which passes in memory but forces an append-only SQLite repository to fail for the wrong reason.",
+            "The handler-sees-staged-ledger case reads a lease, not a ledger, so ledger staging visibility is never checked."
+          ],
+          "minScore": 7
+        }
+      ],
+      "healerHint": "If the feature build fails, replace time macros with `Date::from_calendar_date(..).unwrap()` and make every macro path start with `$crate::`, then rerun `cargo build -p rentbook-core --features test-support`."
+    },
+    {
+      "id": "sqlite-ledger-repository",
+      "order": 3,
+      "name": "Add SQLite ledger repository and billing migration",
+      "goal": "Persist LeaseLedgers in the encrypted vault: append store migration 3 (0003_billing.sql) with billing_* tables and the one_rent_charge_per_period backstop index, and add SqliteLeaseLedgerRepository implementing LeaseLedgerRepository with append-only saves.",
+      "rationale": "Ledgers only live in memory today, so rent charges and payments are lost when the app closes. The repository writes them to the same encrypted SQLite file as leases, adding only new rows on each save and refusing to overwrite history that differs from what is stored.",
+      "filesAffected": [
+        "crates/rentbook-store/src/migrations/0003_billing.sql",
+        "crates/rentbook-store/src/migrations/mod.rs",
+        "crates/rentbook-store/src/mapping/billing.rs",
+        "crates/rentbook-store/src/mapping/mod.rs",
+        "crates/rentbook-store/src/ledger_repository.rs",
+        "crates/rentbook-store/src/lib.rs",
+        "crates/rentbook-store/tests/ledger_repository.rs",
+        "crates/rentbook-store/tests/lease_repository.rs"
+      ],
+      "changes": [
+        "Create 0003_billing.sql: billing_ledger(lease_id INTEGER PRIMARY KEY, currency TEXT NOT NULL); billing_entry(lease_id, entry_id, type TEXT, amount_minor INTEGER, currency TEXT, period TEXT NULL 'YYYY-MM', date TEXT 'YYYY-MM-DD', note TEXT NULL, payer TEXT NULL, reverses_entry_id INTEGER NULL, PRIMARY KEY(lease_id, entry_id)); billing_allocation(lease_id, position, kind TEXT, released_position INTEGER NULL, credit_entry_id, charge_entry_id, amount_minor, currency, PRIMARY KEY(lease_id, position)); and the spec's index verbatim: CREATE UNIQUE INDEX one_rent_charge_per_period ON billing_entry(lease_id, period) WHERE type = 'RENT_CHARGE';. No foreign key from billing_ledger to leasing_lease (ledgers may exist without a lease row).",
+        "In migrations/mod.rs change the list to `[Migration; 2]` and append `Migration::new(3, include_str!(\"0003_billing.sql\"))`; no vault change.",
+        "Update the existing assertion `assert_eq!(versions, [1, 2])` at crates/rentbook-store/tests/lease_repository.rs:482 to `[1, 2, 3]`.",
+        "Add mapping/billing.rs (declared in mapping/mod.rs) with fixed-match entry_kind_text/entry_kind_from_text ('OPENING_BALANCE','RENT_CHARGE','PAYMENT','ADJUSTMENT','REVERSAL','WRITE_OFF','DEPOSIT_TRANSFER') and allocation-kind text ('APPLIED','RELEASED'), new MappingError variants (UnknownEntryKind, UnknownAllocationKind) and a usize position_from_sql, with every-variant round-trip unit tests in the leasing.rs style; reuse money_to_sql/money_from_sql, date and id helpers.",
+        "Add ledger_repository.rs: SqliteLeaseLedgerRepository<'c> { conn: &'c Connection, installation: Currency } with new(&'c Connection, Currency); a private StoreError with Sql/Mapping/Restore(BillingError) arms mapped to LedgerRepositoryError::Storage(String). get loads header, entries and allocations into LeaseLedgerParts and calls LeaseLedger::restore (header only gives Some(empty ledger)); all() returns every ledger ORDER BY lease_id; save inside SAVEPOINT billing_write / RELEASE / ROLLBACK TO: creates the header row on first save, otherwise compares every stored entry and allocation row with the aggregate's first rows (row by row, not counts) and reports Storage if the stored prefix differs or is longer, then inserts only the new rows. Export it from lib.rs next to SqliteLeaseRepository.",
+        "Add tests/ledger_repository.rs reusing the vault helpers from tests/lease_repository.rs:65-82 (TempDir, begin_setup with Argon2Params::insecure_for_tests, confirm_setup_with(.., migrations()), relock via unlock_with_password_with): save-then-get equality for ledgers with every entry kind, reversals and released allocations; repeated saves append only; note/payer Some(\"\") vs None round-trip; all() order; a differing stored prefix is a Storage fault and changes nothing; corrupted rows (unknown type text, bad date, foreign currency) are Storage faults; a raw duplicate RENT_CHARGE row for one (lease_id, period) is refused by one_rent_charge_per_period and any SQL error reaches callers as Storage, never as a BillingError; writes made over a caller's rusqlite::Transaction roll back when it is dropped; a migration test that the billing tables and index exist.",
+        "Run the g6 command: cargo build && cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --check."
+      ],
+      "boundedContext": "rentbook-store persistence",
+      "layer": "infrastructure",
+      "blastRadius": "medium",
+      "inputs": [
+        "LeaseLedger::restore, to_parts and parts types from ledger-restore-from-parts",
+        "discovery: SqliteLeaseRepository savepoint/error pattern and mapping/ helpers",
+        "spec §11 billing_entry index statement"
+      ],
+      "expectedResult": "SqliteLeaseLedgerRepository in rentbook-store, backed by migration 3's billing_* tables, whose save-then-get round-trip and storage-fault tests pass.",
+      "dependsOn": [
+        "ledger-restore-from-parts"
+      ],
+      "guardNotes": [
+        "g4: new modules sit under the crate-level #![forbid(unsafe_code)]; no unsafe.",
+        "g5: no new external dependency; existing '=' pins untouched.",
+        "g6: phase ends by running the full g6 command, including the updated [1, 2, 3] assertion.",
+        "g7: tables prefixed billing_*; migration 3 goes through the vault's single run_migrations_with path; one_rent_charge_per_period copied verbatim from the spec.",
+        "g8: only rentbook-store touches SQLite; the vault crate is unchanged.",
+        "g9: money stored as INTEGER minor units plus TEXT currency, dates as 'YYYY-MM-DD'; no floats.",
+        "g10: fixtures are invented data only.",
+        "g11/g12: data written only to the SQLCipher vault file opened by the vault crate; tests use the existing encrypted setup path.",
+        "g15: commit format followed; no push."
+      ],
+      "compensation": "Migration 3 only moves forward (the vault refuses newer schemas). To undo before release, remove the Migration::new(3, …) entry, the 0003_billing.sql file and the repository module, restore the [1, 2] assertion, and discard any local test vaults already migrated to version 3.",
+      "rubric": [
+        {
+          "id": "migration-forward-and-backstop",
+          "label": "Migration 3 creates the billing tables and the spec's backstop index, also on an existing vault",
+          "ruleStatement": "Migration 3 adds billing_ledger, billing_entry, billing_allocation and the one_rent_charge_per_period partial unique index verbatim from the spec, runs through the vault's migration path, and applies to a vault already at version 2. 10 = upgrade of a v2 vault tested; 8 = fresh-vault migration test checks tables, index and versions; below 7 = index missing or altered.",
+          "passCriteria": [
+            "crates/rentbook-store/src/migrations/0003_billing.sql contains `CREATE UNIQUE INDEX one_rent_charge_per_period ON billing_entry(lease_id, period) WHERE type = 'RENT_CHARGE';` (whitespace may differ), matching the spec text in docs/Rentbook — Personal Lease & Rent Manager.md.",
+            "crates/rentbook-store/src/migrations/mod.rs changes `static MIGRATIONS: [Migration; 1]` to `[Migration; 2]` with `Migration::new(3, include_str!(\"0003_billing.sql\"))` appended.",
+            "In crates/rentbook-store/tests/lease_repository.rs the assertion `assert_eq!(versions, [1, 2]);` now reads `[1, 2, 3]` and passes.",
+            "A test in crates/rentbook-store/tests/ledger_repository.rs queries sqlite_master and asserts billing_ledger, billing_entry, billing_allocation and one_rent_charge_per_period all exist.",
+            "billing_entry stores money as INTEGER amount_minor plus TEXT currency and dates as TEXT; no REAL column appears in 0003_billing.sql.",
+            "For a 10: a test sets up a vault with only migration 2 applied, then unlocks it with the full `migrations()` list and asserts version 3 and the billing tables are present."
+          ],
+          "failureExamples": [
+            "The index is written as `UNIQUE(lease_id, period)` on the table, which also blocks two Payment rows with NULL periods on some SQLite builds and no longer matches the spec's partial index.",
+            "Only fresh setups are tested, so a vault created before this phase never receives migration 3 because the new migration was given version 2 or reordered."
+          ],
+          "minScore": 7
+        },
+        {
+          "id": "save-get-round-trip",
+          "label": "Every ledger saved reads back equal",
+          "ruleStatement": "get after save returns a ledger equal to the saved one for every entry kind, reversals with Released allocations, and Some(\"\") vs None note/payer; all() returns every ledger ordered by lease id; the text maps round-trip every variant. 10 = all of that plus a header-only ledger reading back as Some(empty); 8 = every entry kind and released allocations round-trip; below 7 = any field lost.",
+          "passCriteria": [
+            "`cargo test -p rentbook-store --test ledger_repository` passes and includes a save-then-get test whose ledger contains all seven EntryKind values, at least one Reversal and at least one Released allocation, asserting `repo.get(id) == Ok(Some(ledger))`.",
+            "A test saves entries with note Some(\"\") and payer Some(\"\") alongside entries with None, and they read back unchanged (empty string is not stored as NULL).",
+            "A test saves ledgers for lease ids 3, 1, 2 and asserts all() returns them in order 1, 2, 3.",
+            "crates/rentbook-store/src/mapping/billing.rs has unit tests that round-trip every EntryKind through entry_kind_text/entry_kind_from_text and both allocation kinds, and that unknown text returns `MappingError::UnknownEntryKind` / `UnknownAllocationKind`.",
+            "For a 10: saving `LeaseLedger::new(id, currency)` with no entries makes get return `Some` of an equal empty ledger."
+          ],
+          "failureExamples": [
+            "note is written with `Option<&str>` filtered through `.filter(|s| !s.is_empty())`, so Some(\"\") reads back as None and restore produces a different ledger.",
+            "Released allocations store the released position but load it as the allocation's own position, so a reversal-heavy ledger fails restore with InconsistentParts."
+          ],
+          "minScore": 7
+        },
+        {
+          "id": "append-only-save-and-divergence",
+          "label": "Saves append only new rows and refuse a ledger that disagrees with stored history",
+          "ruleStatement": "save inserts only rows beyond what is stored, compares every stored entry and allocation row field by field with the aggregate's prefix, and reports Storage without changing anything when the stored prefix differs or is longer. 10 = same-count single-field divergence and currency mismatch both refused; 8 = longer stored prefix and differing prefix refused with nothing changed; below 7 = history rewritten or divergence undetected.",
+          "passCriteria": [
+            "A test saves a ledger, adds entries, saves again, and asserts the earlier rows are unchanged (same values and rowid) and only the new rows were added.",
+            "A test saves a ledger with 3 entries, then saves a ledger for the same lease with 2 entries, and gets `Err(LedgerRepositoryError::Storage(_))` with the 3 stored entries still present.",
+            "A test saves a ledger, then saves a ledger with the same number of entries but one stored entry's note or amount changed, and gets Storage with the stored row unchanged (proves the comparison is row by row, not by count).",
+            "save never issues `DELETE` or `UPDATE` against billing_entry or billing_allocation (grep crates/rentbook-store/src/ledger_repository.rs).",
+            "For a 10: saving a ledger whose currency differs from the stored billing_ledger.currency for that lease is Storage."
+          ],
+          "failureExamples": [
+            "save compares only `COUNT(*)` of stored entries with the aggregate's length, so a ledger whose first entry was altered in memory is accepted and the stored row silently disagrees with it.",
+            "save deletes all rows for the lease and reinserts them, which passes round-trip tests but breaks append-only history."
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "faults-are-storage-and-transaction-safe",
+          "label": "Every fault reaches callers as Storage and writes join the caller's transaction",
+          "ruleStatement": "SQL errors, mapping errors, restore errors and backstop-index violations all surface as LedgerRepositoryError::Storage, never as a panic or a BillingError; writes run inside a savepoint on the borrowed connection and roll back with a caller's transaction. 10 = all corruption kinds tested plus the savepoint failure path releases the savepoint; 8 = duplicate RENT_CHARGE, corrupt rows and caller rollback tested; below 7 = any panic on stored data or a BEGIN issued by the repository.",
+          "passCriteria": [
+            "A test inserts a raw second RENT_CHARGE row for the same (lease_id, period) and asserts the insert is refused by one_rent_charge_per_period; a save that hits the index returns `Err(LedgerRepositoryError::Storage(_))`.",
+            "Tests corrupt stored rows (unknown type text, date '2026-13-40', a currency other than the installation's, a negative released_position) and get returns `Err(LedgerRepositoryError::Storage(_))` for each, with no panic.",
+            "A test opens `vault.connection_mut().transaction()`, saves through `SqliteLeaseLedgerRepository::new(&tx, ..)`, drops tx, and asserts get on the plain connection returns Ok(None) — mirroring `writes_join_the_callers_transaction_and_roll_back_with_it` in tests/lease_repository.rs.",
+            "ledger_repository.rs uses `SAVEPOINT billing_write` and on failure runs both `ROLLBACK TO billing_write` and `RELEASE billing_write`, as lease_repository.rs does with `ROLLBACK TO leasing_write; RELEASE leasing_write`; grep finds no `BEGIN` or `.transaction(` in ledger_repository.rs.",
+            "No `.unwrap()`, `.expect(` or `as usize` cast on a row value appears in non-test code of ledger_repository.rs or mapping/billing.rs."
+          ],
+          "failureExamples": [
+            "released_position is read with `row.get::<_, i64>(..)? as usize`, so a negative stored value wraps to a huge index and restore panics or misreports.",
+            "On a failed insert the repository runs only `ROLLBACK TO billing_write` without RELEASE, leaving the savepoint open so the caller's next commit behaves unexpectedly.",
+            "The Restore arm maps BillingError straight through so callers see AppError::Billing for corrupt storage."
+          ],
+          "minScore": 8
+        }
+      ],
+      "healerHint": "If divergence or round-trip tests fail, load stored rows into LedgerEntryParts/AllocationParts and compare them with `ledger.to_parts()` element by element before inserting the tail, and map NULL vs '' for note/payer explicitly."
+    },
+    {
+      "id": "sqlite-unit-of-work",
+      "order": 4,
+      "name": "Add SQLite unit of work passing shared tests",
+      "goal": "Add a SQLite unit of work in rentbook-store that runs one command and its event handlers inside a single rusqlite transaction on the unlocked vault's connection, and prove it with the shared contract suite and a lock/unlock survival test.",
+      "rationale": "Commands must save a lease and its ledger together or not at all, and event handlers must run inside that same database transaction so a handler failure rolls everything back. Passing the same contract suite as the in-memory version proves the two behave identically.",
+      "filesAffected": [
+        "crates/rentbook-store/src/unit_of_work.rs",
+        "crates/rentbook-store/src/lib.rs",
+        "crates/rentbook-store/Cargo.toml",
+        "crates/rentbook-store/tests/unit_of_work_contract.rs",
+        "docs/roadmaps/rentbook/blockers.md",
+        "docs/roadmaps/rentbook/discoveries.md"
+      ],
+      "changes": [
+        "Add unit_of_work.rs with SqliteUnitOfWork<'c> { conn: &'c mut rusqlite::Connection, installation: Currency }, built from UnlockedVault::connection_mut() and installation_currency(); it does not own the vault.",
+        "Add a transaction-side struct (e.g. SqliteTransaction<'t>) holding SqliteLeaseRepository<'t> and SqliteLeaseLedgerRepository<'t> over the same &rusqlite::Transaction; implement LeaseRepository and LeaseLedgerRepository by delegation and the shared UnitOfWorkTransaction trait (parts() returns both views).",
+        "Add a generic run matching InMemoryUnitOfWork::run: open conn.transaction(), build both views over &tx, run the command, then every handler for every event in order, drop the views and call tx.commit() only when all succeed; any Err returns early and the dropped transaction rolls back.",
+        "Export SqliteUnitOfWork from lib.rs.",
+        "Add `rentbook-core = { path = \"../rentbook-core\", features = [\"test-support\"] }` under [dev-dependencies] only (normal dependency stays featureless).",
+        "Add tests/unit_of_work_contract.rs with a harness implementing the contract suite's factory trait that creates a fresh TempDir vault per case (begin_setup with Argon2Params::insecure_for_tests, confirm_setup_with(.., migrations())) and invoke the suite macro so every case runs against SQLite.",
+        "Add a test that a lease and its ledger written in one run survive vault.lock() then unlock_with_password_with(dir, password, migrations()) and read back equal.",
+        "Run the g6 command: cargo build && cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --check.",
+        "As the last step, only after the suite and the survival test pass: close the open blockers in the same phase: blockers.md entries on how one SQLite transaction maps onto run semantics, whether a generic run can be driven by a reusable suite, and how the billing header is created and prefix divergence detected; record the outcome in discoveries.md (account for the existing uncommitted edits to both files before committing)."
+      ],
+      "boundedContext": "rentbook-store persistence",
+      "layer": "infrastructure",
+      "blastRadius": "medium",
+      "inputs": [
+        "UnitOfWorkTransaction trait from shared-unit-of-work-trait",
+        "contract suite and harness trait from unit-of-work-contract-suite",
+        "SqliteLeaseLedgerRepository from sqlite-ledger-repository",
+        "discovery: UnlockedVault connection_mut/lock and *_with unlock paths"
+      ],
+      "expectedResult": "SqliteUnitOfWork in rentbook-store that passes the full shared contract suite and keeps a lease and ledger written in one run across vault lock and unlock.",
+      "dependsOn": [
+        "shared-unit-of-work-trait",
+        "unit-of-work-contract-suite",
+        "sqlite-ledger-repository"
+      ],
+      "guardNotes": [
+        "g1: test-support is enabled only in rentbook-store's [dev-dependencies], so rentbook-core's normal build still has only thiserror and time.",
+        "g4: new module under #![forbid(unsafe_code)]; no unsafe.",
+        "g5: rentbook-core is a path dependency (no '=' pin needed); no new external dependency.",
+        "g6: phase ends by running the full g6 command; vault setup uses Argon2Params::insecure_for_tests to keep it fast.",
+        "g7: handlers run on the same rusqlite::Transaction before commit and any handler Err rolls back; proven by the suite's handler cases.",
+        "g8: SQLite stays in rentbook-store; the unit of work borrows the vault's connection and the vault learns nothing about leases.",
+        "g11/g12: data lives only in the SQLCipher vault; the survival test goes through the real lock and password unlock.",
+        "g15: commit format followed; no push; uncommitted roadmap-doc edits handled before the commit."
+      ],
+      "rubric": [
+        {
+          "id": "contract-suite-parity",
+          "label": "SqliteUnitOfWork passes every shared contract case",
+          "ruleStatement": "The full contract suite runs against SqliteUnitOfWork through the exported macro with a harness that creates a fresh encrypted vault per case, with no case skipped or adapted. 10 = case names identical to the in-memory run and nothing ignored; 8 = macro invoked once and all cases pass; below 7 = any case skipped, ignored or reimplemented locally.",
+          "passCriteria": [
+            "`cargo test -p rentbook-store --test unit_of_work_contract` passes and lists the same case names (and count) as the in-memory suite run in rentbook-core.",
+            "crates/rentbook-store/tests/unit_of_work_contract.rs invokes the suite macro exactly once and contains no `#[ignore]` and no hand-written copy of a suite case.",
+            "The harness creates a fresh TempDir vault per case with `begin_setup(.., Argon2Params::insecure_for_tests())` and `confirm_setup_with(.., migrations())`.",
+            "The harness's run calls `SqliteUnitOfWork::run` and its committed reads use a new SqliteLeaseRepository / SqliteLeaseLedgerRepository on the vault's plain connection, outside any transaction."
+          ],
+          "failureExamples": [
+            "The harness reads committed state through the same open transaction, so rollback cases see their own uncommitted writes and the suite cannot tell commit from rollback.",
+            "One case is marked #[ignore] because the in-memory ledger semantics differ, hiding a real behaviour gap."
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "single-transaction-atomicity",
+          "label": "Command and handlers share one rusqlite transaction; commit only after all succeed",
+          "ruleStatement": "run opens exactly one rusqlite::Transaction, builds both repository views over it, runs the command then every handler for every event in order on that same transaction, and commits only after all succeed; any Err drops the transaction so nothing persists. 10 = structure plus suite cases pass plus no other commit path; 8 = suite handler-failure cases pass; below 7 = any write can persist after an error.",
+          "passCriteria": [
+            "In crates/rentbook-store/src/unit_of_work.rs, run calls `transaction()` once and `commit()` once, and the commit comes after the handler loop.",
+            "Both SqliteLeaseRepository and SqliteLeaseLedgerRepository inside the transaction-side struct are built from `&tx`, not from the outer connection.",
+            "`impl UnitOfWorkTransaction for` the transaction-side struct exists and its parts() returns both views.",
+            "The suite's handler-failure and failing-command cases pass against SQLite (part of `cargo test -p rentbook-store --test unit_of_work_contract`).",
+            "For a 10: no `execute_batch(\"COMMIT\")`, `BEGIN` or `unchecked_transaction` appears in unit_of_work.rs."
+          ],
+          "failureExamples": [
+            "The ledger view is built over `self.conn` (the outer connection) because of a borrow conflict, so ledger writes auto-commit and survive a handler failure.",
+            "tx.commit() is called right after the command and handlers run in a second transaction, so a handler failure no longer undoes the command."
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "durable-across-lock-unlock",
+          "label": "A lease and ledger written in one run survive locking and password unlock",
+          "ruleStatement": "Data committed by one run persists in the encrypted vault and reads back equal after vault.lock() and unlock_with_password_with(.., migrations()). 10 = ledger includes payments and allocations and both lease and ledger compared with full equality; 8 = lease and ledger read back equal; below 7 = test bypasses lock or reopens without the password path.",
+          "passCriteria": [
+            "A test in crates/rentbook-store/tests/unit_of_work_contract.rs (or a sibling test file) runs one SqliteUnitOfWork::run that inserts a lease and saves its ledger, then calls `vault.lock()` and `unlock_with_password_with(dir, password, migrations())`.",
+            "After unlock the test asserts `SqliteLeaseRepository::new(..).get(id) == Ok(Some(lease))` and `SqliteLeaseLedgerRepository::new(..).get(id) == Ok(Some(ledger))` with full equality.",
+            "SqliteUnitOfWork is built from `vault.connection_mut()` and `vault.installation_currency()` and does not own or wrap UnlockedVault (its struct holds `&mut Connection` and Currency).",
+            "For a 10: the persisted ledger includes a payment and its allocation, not only a rent charge."
+          ],
+          "failureExamples": [
+            "The survival test reopens the vault with the in-memory connection still alive instead of calling lock(), so it passes even if nothing was committed to disk.",
+            "SqliteUnitOfWork takes ownership of UnlockedVault, so the test cannot lock the vault without first dropping the unit of work and the API forces callers to rebuild it after every lock."
+          ],
+          "minScore": 7
+        },
+        {
+          "id": "test-support-stays-dev-only",
+          "label": "The contract feature is enabled only for rentbook-store's tests",
+          "ruleStatement": "rentbook-store enables rentbook-core's test-support feature only under [dev-dependencies]; normal builds of rentbook-store and rentbook-core never include the contract module. 10 = both cargo tree checks pass and normal dependency line unchanged; 8 = feature only in dev-dependencies; below 7 = feature enabled in [dependencies].",
+          "passCriteria": [
+            "crates/rentbook-store/Cargo.toml's `[dependencies]` entry for rentbook-core is still `rentbook-core = { path = \"../rentbook-core\" }` and the `test-support` feature appears only under `[dev-dependencies]`.",
+            "`cargo tree -p rentbook-store -e normal,features -i rentbook-core` does not show `test-support`.",
+            "`cargo tree -p rentbook-core -e normal` lists only thiserror and time.",
+            "No new external dependency is added to crates/rentbook-store/Cargo.toml (every non-path dependency still has an exact '=' version)."
+          ],
+          "failureExamples": [
+            "test-support is added to the normal rentbook-core dependency so the harness compiles more easily, shipping the contract module in release builds.",
+            "tempfile is moved to [dependencies] to build vaults in a shared helper."
+          ],
+          "minScore": 8
+        }
+      ],
+      "healerHint": "If a rollback case fails, check that both repository views borrow `&tx` (not the outer connection) and that commit happens only after the handler loop, then check the harness reads committed state from the plain connection."
+    }
+  ],
+  "successCriteria": [
+    "Done and correct means: (1) rentbook-core has a public LeaseLedger::restore (with public parts types for entries and allocation rows) that rebuilds a ledger from stored state and re-checks the ledger invariants. Each rejection has a unit test whose name starts with its INV id (inv_b…), and a restore of any ledger built by normal commands gives a ledger equal (PartialEq) to the original. (2) rentbook-core has one shared unit-of-work interface. InMemoryUnitOfWork implements it, and every existing caller (handlers, parts() call sites, .run( call sites) compiles and passes against it. (3) A reusable unit-of-work contract suite ships from rentbook-core behind a dependency-free, test-only Cargo feature (e.g. `test-support`). It covers: reads inside a run see staged writes, including insert, save and remove (also remove-after-insert); event handlers run before commit inside the same run; a command or handler failure rolls back every write to Lease and LeaseLedger; a successful run commits both together. It passes on InMemoryUnitOfWork. (4) rentbook-store has an appended migration 3 (0003_billing.sql) creating billing_* tables for ledger header, entries and allocation rows, plus the one_rent_charge_per_period backstop unique index. Rows are mapped by the decided rules: integer minor units + TEXT currency, 'YYYY-MM-DD' dates, fixed-match kind text such as 'RENT_CHARGE', and None kept distinct from an empty string. (5) SqliteLeaseLedgerRepository implements LeaseLedgerRepository (get/save/all) with Result errors as Storage(String). Save creates the header row on first save, appends only new entry and allocation rows, and reports a storage fault if the stored prefix differs from the aggregate. Save-then-get round-trip tests prove equality. A backstop violation surfaces as a storage fault, not a domain error. (6) A SQLite unit of work in rentbook-store passes the same contract suite (rentbook-store turns on the feature only in [dev-dependencies]). A lease and its ledger written in one run survive lock and unlock through the *_with vault paths. (7) The open blocker 'how one SQLite transaction maps onto InMemoryUnitOfWork::run semantics' and the horizon-6 unknowns this work answers are closed. (8) g1–g15 hold: cargo build, cargo test --workspace, cargo clippy --workspace --all-targets -- -D warnings and cargo fmt --check pass on a clean checkout. rentbook-core's normal deps are still only thiserror and time. Store deps are pinned with '='. forbid(unsafe_code) holds. Fixtures use invented data only.",
+    "Add LeaseLedger restore from stored parts: A public LeaseLedger::restore(LeaseLedgerParts) in rentbook-core that round-trips every command-built ledger (proptest) and rejects every non-command-producible stored state with an inv_bN_restore_rejects_… test.",
+    "Add shared unit of work transaction trait: A public object-safe UnitOfWorkTransaction trait in rentbook-core, implemented by the in-memory Transaction and used by EventHandler, with every existing test passing unchanged.",
+    "Add shared unit of work test suite: A public rentbook_core::application::contract suite behind the `test-support` feature that runs every run-semantics case against any harness and passes on InMemoryUnitOfWork.",
+    "Add SQLite ledger repository and billing migration: SqliteLeaseLedgerRepository in rentbook-store, backed by migration 3's billing_* tables, whose save-then-get round-trip and storage-fault tests pass.",
+    "Add SQLite unit of work passing shared tests: SqliteUnitOfWork in rentbook-store that passes the full shared contract suite and keeps a lease and ledger written in one run across vault lock and unlock."
+  ],
+  "deferred": [
+    "Encrypted export/import and the 'old export still opens after password change' criterion — a separate Slice 1 feature, deferred by the brief until this persistence slice is closed.",
+    "The Tauri + React app shell and wiring the SQLite unit of work into app commands — no app crate exists yet, and ADR 0001 puts it in a later horizon.",
+    "Tables for other modules (properties, expenses, documents, deposits/DepositAccount) — only leasing_* (already built) and billing_* belong to this slice.",
+    "Mapping backstop unique-index violations to domain errors — decided in horizon 6 that they are internal storage faults.",
+    "Any new business rule or change to ledger/lease behavior (allocation, arrears, write-off, manual allocation override) — this horizon persists existing aggregates; it does not change them.",
+    "Event replay or event sourcing for rebuilding aggregates — decided: current state plus restore constructors.",
+    "Lease::restore and SqliteLeaseRepository — already built in horizon 6; only touched if the shared unit-of-work interface needs a constructor or borrow change.",
+    "Changes to the vault crate (key hierarchy, keyfile, setup/unlock/recovery flows, migration runner) — the existing *_with paths already accept the store migration list.",
+    "Multi-connection concurrency, connection pooling, WAL tuning or performance work — one local SQLite file used by one process; nothing needs it yet.",
+    "Down-migrations or schema rollback — the migration path only goes forward (INV-S5 rejects newer schemas).",
+    "Prefix enforcement in InMemoryUnitOfWork's ledger save (making 'stored prefix differs' part of the shared contract) — a behaviour change to the in-memory implementation; per the orchestrator decision the suite only uses prefix-extending saves and the fault is tested in SQLite repository tests only. — held by the planner (YAGNI), not needed for this horizon's success bar",
+    "Proptest-driven SQLite ledger round-trip (would add a '=' pinned proptest dev-dep to rentbook-store) — core's restore round-trip property plus example-based store round-trip tests cover it now. — held by the planner (YAGNI), not needed for this horizon's success bar"
+  ],
+  "revision": 0
+}

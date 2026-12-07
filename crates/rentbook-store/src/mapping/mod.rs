@@ -1,11 +1,16 @@
 //! Conversions between domain values and their stored column values.
 
+mod billing;
 mod leasing;
 
 use rentbook_core::shared::{Currency, DateRangeError, Money, MoneyError, RentPeriodError};
 use thiserror::Error;
 use time::{Date, Month};
 
+pub(crate) use billing::{
+    allocation_kind_from_text, allocation_kind_text, entry_kind_from_text, entry_kind_text,
+    StoredAllocationKind,
+};
 pub(crate) use leasing::{end_reason_from_text, end_reason_text, status_from_text, status_text};
 
 #[derive(Debug, Error)]
@@ -26,6 +31,12 @@ pub(crate) enum MappingError {
     UnknownStatus(String),
     #[error("unknown end reason {0:?}")]
     UnknownEndReason(String),
+    #[error("unknown ledger entry type {0:?}")]
+    UnknownEntryKind(String),
+    #[error("unknown allocation kind {0:?}")]
+    UnknownAllocationKind(String),
+    #[error("stored position {0} is negative")]
+    NegativePosition(i64),
     #[error(transparent)]
     Money(#[from] MoneyError),
     #[error(transparent)]
@@ -44,6 +55,10 @@ pub(crate) fn id_from_sql(stored: i64) -> Result<u64, MappingError> {
 
 pub(crate) fn position_to_sql(position: usize) -> Result<i64, MappingError> {
     i64::try_from(position).map_err(|_| MappingError::PositionTooLarge(position))
+}
+
+pub(crate) fn position_from_sql(stored: i64) -> Result<usize, MappingError> {
+    usize::try_from(stored).map_err(|_| MappingError::NegativePosition(stored))
 }
 
 pub(crate) fn due_day_from_sql(stored: i64) -> Result<u8, MappingError> {
@@ -140,6 +155,15 @@ mod tests {
         ));
         assert_eq!(id_from_sql(i64::MAX).unwrap(), i64::MAX.unsigned_abs());
         assert!(matches!(id_from_sql(-1), Err(MappingError::NegativeId(-1))));
+    }
+
+    #[test]
+    fn positions_round_trip_and_negative_stored_positions_are_rejected() {
+        assert_eq!(position_from_sql(position_to_sql(3).unwrap()).unwrap(), 3);
+        assert!(matches!(
+            position_from_sql(-1),
+            Err(MappingError::NegativePosition(-1))
+        ));
     }
 
     #[test]

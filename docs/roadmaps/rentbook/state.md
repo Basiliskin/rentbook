@@ -12,3 +12,5 @@
 - 2026-12-06 | horizon 5 | completed | 6 phases (key hierarchy, keyfile, SQLCipher migrations, setup/unlock/recovery, password change, lock + inactivity); 0 amendments, 1 override (vault-keyfile-format: parse-errors-distinct)
 - 2026-12-06 | horizon 6 | planned | 4 phases (sqlite-lease-ledger-store); gate passed, 0 blockers, 2 majors + 1 minor fixed directly, 0 accepted
 - 2026-12-06 | horizon 6 | completed | 4 phases done (fallible ports, vault extra migrations, Lease::restore, rentbook-store SQLite lease repository); 0 amendments, 0 overrides
+- 2026-12-06 | horizon 7 | planned | 5 phases (sqlite-ledger-and-unit-of-work); gate passed, 0 blockers/majors, 4 minors fixed directly, 7 accepted
+- 2026-12-07 | horizon 7 | completed | 5 phases done (ledger restore, shared UoW trait, contract suite, SQLite ledger repository, SQLite unit of work); 0 amendments, 0 overrides

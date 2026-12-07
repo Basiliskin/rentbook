@@ -26,6 +26,34 @@ pub struct LedgerEntry {
     reverses_entry_id: Option<LedgerEntryId>,
 }
 
+/// Every value of a stored ledger entry, as `LeaseLedger::restore` takes it back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LedgerEntryParts {
+    pub id: LedgerEntryId,
+    pub kind: EntryKind,
+    pub signed_amount: Money,
+    pub period: Option<RentPeriod>,
+    pub date: Date,
+    pub note: Option<String>,
+    pub payer: Option<String>,
+    pub reverses_entry_id: Option<LedgerEntryId>,
+}
+
+impl From<LedgerEntryParts> for LedgerEntry {
+    fn from(parts: LedgerEntryParts) -> Self {
+        Self {
+            id: parts.id,
+            kind: parts.kind,
+            signed_amount: parts.signed_amount,
+            period: parts.period,
+            date: parts.date,
+            note: parts.note,
+            payer: parts.payer,
+            reverses_entry_id: parts.reverses_entry_id,
+        }
+    }
+}
+
 pub(super) struct NewEntry {
     pub(super) kind: EntryKind,
     pub(super) signed_amount: Money,
@@ -61,6 +89,19 @@ impl LedgerEntry {
             note: new.note,
             payer: new.payer,
             reverses_entry_id: new.reverses_entry_id,
+        }
+    }
+
+    pub fn to_parts(&self) -> LedgerEntryParts {
+        LedgerEntryParts {
+            id: self.id,
+            kind: self.kind,
+            signed_amount: self.signed_amount,
+            period: self.period,
+            date: self.date,
+            note: self.note.clone(),
+            payer: self.payer.clone(),
+            reverses_entry_id: self.reverses_entry_id,
         }
     }
 

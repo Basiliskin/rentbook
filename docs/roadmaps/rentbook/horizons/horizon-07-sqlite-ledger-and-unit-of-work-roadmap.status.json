@@ -1,0 +1,239 @@
+{
+  "roadmapFile": "docs/roadmaps/rentbook/horizons/horizon-07-sqlite-ledger-and-unit-of-work-roadmap.json",
+  "roadmapTask": "SQLite lease ledger repository and a SQLite unit of work that shares a contract test suite with InMemoryUnitOfWork",
+  "createdAt": "2026-12-07T06:27:46Z",
+  "updatedAt": "2026-12-07T14:48:32Z",
+  "roadmapRevision": 0,
+  "phases": [
+    {
+      "phaseId": "ledger-restore-from-parts",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-07T06:27:46Z",
+      "baseRef": "fbe0501657ae0101803cea9a52e3525540fc23d3",
+      "baseDirty": true,
+      "notes": "dirty at start (planning files, not this phase): docs/roadmaps/rentbook/{blockers,decisions,discoveries,state}.md, next-horizon-brief rename, horizon-07 roadmap .json/.md || Changed: billing/domain/{allocation,errors,lease_ledger,ledger_entry,mod}.rs; tests/lease_ledger_properties.rs; new tests/common/{mod,ledger_ops}.rs, tests/ledger_restore_properties.rs. Adds LeaseLedgerParts/LedgerEntryParts/AllocationParts + to_parts, LeaseLedger::restore replaying each stored entry through its public command (write-off replayed as lease_ended=true) then comparing entries/allocations; new BillingError::RentAlreadyPosted (INV-B2 restore) and InconsistentParts(InconsistentLedgerParts); 30 restore unit tests (inv_b1/b2/b3/b4/b5/b9/b10_restore_rejects_*, inconsistent_parts_*); Op generator moved to tests/common; round-trip proptest. g6 green locally. || Graded by helper: pass (10/9/10/10). Grader note: From<LedgerEntryParts>/From<AllocationParts> are public impls.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-07T06:33:12Z",
+      "gateRun": "g6: pass",
+      "gradeResult": {
+        "phaseId": "ledger-restore-from-parts",
+        "overallPass": true,
+        "dimensionScores": [
+          {
+            "dimensionId": "restore-round-trip-fidelity",
+            "score": 10,
+            "pass": true,
+            "evidence": "Round-trip property checked after every op (incl. Reverse/WriteOff/DepositTransfer); hand-built ledger with all 7 kinds and a Released allocation; Some(\"\") vs None tested; no balance in parts."
+          },
+          {
+            "dimensionId": "business-rule-rejection-per-inv",
+            "score": 9,
+            "pass": true,
+            "evidence": "Exact-variant tests for B1/B2/B3/B4/B5/B9/B10 and every 10-bar shape rule; held at 9 because two inv_b3/inv_b4 tests assert InconsistentParts::AllocationDiffersFromReplay, blurring the inv_bN_ vs inconsistent_parts_ naming split."
+          },
+          {
+            "dimensionId": "storage-only-faults-are-inconsistent-parts",
+            "score": 10,
+            "pass": true,
+            "evidence": "Separate inner variant per fault; gap, out-of-order, Released 99, own/later Released, amount-only difference, missing/extra allocation all asserted exactly; no unwrap/expect/indexing in restore path."
+          },
+          {
+            "dimensionId": "proptest-move-preserves-properties",
+            "score": 10,
+            "pass": true,
+            "evidence": "Same 4 tests listed; enum Op defined once in tests/common/ledger_ops.rs; generator body byte-identical apart from pub/imports; no allow attributes; clippy green."
+          }
+        ]
+      }
+    },
+    {
+      "phaseId": "shared-unit-of-work-trait",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-07T06:41:33Z",
+      "baseRef": "fbe0501657ae0101803cea9a52e3525540fc23d3",
+      "baseDirty": true,
+      "notes": "dirty at start: phase ledger-restore-from-parts files (billing/domain/*, tests/common, tests/ledger_restore_properties.rs, tests/lease_ledger_properties.rs) and planning docs — none overlap this phase || Changed: application/{unit_of_work,mod}.rs, leasing/application/{use_cases,lease_activator}.rs, billing/application/rent_poster.rs. Adds pub object-safe trait UnitOfWorkTransaction: LeaseRepository + LeaseLedgerRepository { parts() }, impl for Transaction (inherent parts kept), EventHandler and InMemoryUnitOfWork::run command bound take &mut dyn UnitOfWorkTransaction, 5 test closures + 3 test helpers retyped, trait re-exported. tests/ untouched. Test total 459 -> 460: the only new test is the trait doctest (external &mut dyn UnitOfWorkTransaction use). g6 green locally.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-07T06:43:27Z",
+      "gateRun": "g6: pass",
+      "gradeResult": {
+        "phaseId": "shared-unit-of-work-trait",
+        "overallPass": true,
+        "dimensionScores": [
+          {
+            "dimensionId": "trait-object-safe-and-exported",
+            "score": 10,
+            "pass": true,
+            "evidence": "Single parts() method, exported in the same pub use line; doctest uses &mut dyn UnitOfWorkTransaction from outside the crate and passes in g6."
+          },
+          {
+            "dimensionId": "handlers-retyped-to-trait",
+            "score": 10,
+            "pass": true,
+            "evidence": "EventHandler, run bound, 5 closures and 3 helpers retyped; concrete Transaction named only in unit_of_work.rs impl and mod.rs re-export; no non-test pub fn signature changed."
+          },
+          {
+            "dimensionId": "run-semantics-unchanged",
+            "score": 9,
+            "pass": true,
+            "evidence": "run body unchanged except the bound; one transaction shared by command and handlers; nothing under tests/ changed by this phase. Held at 9: total rose 459->460 from the new doctest."
+          }
+        ]
+      }
+    },
+    {
+      "phaseId": "unit-of-work-contract-suite",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-07T13:04:06Z",
+      "baseRef": "fbe0501657ae0101803cea9a52e3525540fc23d3",
+      "baseDirty": true,
+      "notes": "dirty at start: earlier horizon-7 phases (billing/domain/*, application/{mod,unit_of_work}.rs, leasing/application/*, rent_poster.rs, tests/common, tests/ledger_restore_properties.rs, tests/lease_ledger_properties.rs) and planning docs; application/{mod,unit_of_work}.rs overlap this phase || Changed: core/Cargo.toml ([features] test-support = []), application/mod.rs (cfg(any(test, feature)) pub mod contract), new application/contract.rs (UnitOfWorkHarness: empty/run/committed_leases/committed_ledgers + provided seeded; 12 pub generic cases; #[macro_export] unit_of_work_contract! with $crate paths), application/unit_of_work.rs (10 tests moved out; cfg(test) harness for InMemoryUnitOfWork + suite invocation). New cases: handler_reads_the_ledger_the_command_saved, removing_a_lease_inserted_in_the_same_run_leaves_no_trace. Committed-id case now extends the stored ledger. Tests 460 -> 462. g6, feature clippy, cargo tree green locally. || Graded by helper: pass (10/9/10). Grader note: macro cross-crate expansion proven only once rentbook-store invokes it.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-07T13:06:41Z",
+      "gateRun": "g6: pass; feature-build: pass; feature-clippy: pass; g1-cargo-tree: pass",
+      "gradeResult": {
+        "phaseId": "unit-of-work-contract-suite",
+        "overallPass": true,
+        "dimensionScores": [
+          {
+            "dimensionId": "test-support-feature-hygiene",
+            "score": 10,
+            "pass": true,
+            "evidence": "feature [] documented in Cargo.toml; non-test feature build + clippy green; cargo tree only thiserror/time; no date!/proptest/time::macros"
+          },
+          {
+            "dimensionId": "implementation-agnostic-harness",
+            "score": 9,
+            "pass": true,
+            "evidence": "no in-memory names in contract.rs; $crate paths; generic run; cross-crate expansion unproven until rentbook-store invokes it"
+          },
+          {
+            "dimensionId": "case-coverage-and-strength",
+            "score": 10,
+            "pass": true,
+            "evidence": "12 cases, original 10 names kept, full-snapshot rollback checks in 4 cases, only extending ledger saves; handler-failure case seeds an unrelated ledger"
+          }
+        ]
+      }
+    },
+    {
+      "phaseId": "sqlite-ledger-repository",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-07T13:08:06Z",
+      "baseRef": "fbe0501657ae0101803cea9a52e3525540fc23d3",
+      "baseDirty": true,
+      "notes": "Already dirty at start (earlier phases of horizon 07, uncommitted): crates/rentbook-core/Cargo.toml,crates/rentbook-core/src/application/mod.rs,crates/rentbook-core/src/application/unit_of_work.rs,crates/rentbook-core/src/billing/application/rent_poster.rs,crates/rentbook-core/src/billing/domain/allocation.rs,crates/rentbook-core/src/billing/domain/errors.rs,crates/rentbook-core/src/billing/domain/lease_ledger.rs,crates/rentbook-core/src/billing/domain/ledger_entry.rs,crates/rentbook-core/src/billing/domain/mod.rs,crates/rentbook-core/src/leasing/application/lease_activator.rs,crates/rentbook-core/src/leasing/application/use_cases.rs,crates/rentbook-core/tests/lease_ledger_properties.rs,docs/roadmaps/rentbook/archive/next-horizon-brief-for-horizon-07.md,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/state.md,crates/rentbook-core/src/application/contract.rs,crates/rentbook-core/tests/common/,crates/rentbook-core/tests/ledger_restore_properties.rs,docs/roadmaps/rentbook/horizons/horizon-07-sqlite-ledger-and-unit-of-work-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-07-sqlite-ledger-and-unit-of-work-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-07-sqlite-ledger-and-unit-of-work-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-07-sqlite-ledger-and-unit-of-work-roadmap.status.last_good.json || Changed: crates/rentbook-store/src/migrations/0003_billing.sql (new), src/migrations/mod.rs, src/mapping/billing.rs (new), src/mapping/mod.rs, src/ledger_repository.rs (new), src/lib.rs, tests/ledger_repository.rs (new, 18 tests), tests/lease_repository.rs ([1,2,3]). Migration 3 adds billing_ledger/billing_entry/billing_allocation + one_rent_charge_per_period; SqliteLeaseLedgerRepository loads via LeaseLedger::restore and saves append-only inside SAVEPOINT billing_write (header on first save, row-by-row prefix check, currency check). Also appended a horizon-7 discovery (vault enforces foreign keys). g6 green locally. || Compensation known: remove Migration::new(3,…), 0003_billing.sql and ledger_repository module, restore [1,2] assertion, discard local v3 test vaults.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-07T13:12:53Z",
+      "gateRun": [
+        {
+          "name": "g6",
+          "command": "cargo build && cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --check",
+          "exit": 0,
+          "pass": true
+        }
+      ],
+      "gradeResult": {
+        "phaseId": "sqlite-ledger-repository",
+        "dimensionScores": [
+          {
+            "dimensionId": "migration-forward-and-backstop",
+            "score": 10,
+            "pass": true,
+            "evidence": "Index verbatim from spec; no REAL; [Migration; 2]; [1,2,3]; 10: v2 vault upgraded to v3 on unlock is tested."
+          },
+          {
+            "dimensionId": "save-get-round-trip",
+            "score": 10,
+            "pass": true,
+            "evidence": "All 7 kinds + Reversal + Released round-trip (also across relock); Some(\"\") stored as \"\" not NULL; all() ordered; mapping round-trips; 10: header-only ledger reads back Some(empty)."
+          },
+          {
+            "dimensionId": "append-only-save-and-divergence",
+            "score": 10,
+            "pass": true,
+            "evidence": "starts_with prefix comparison per row; no DELETE/UPDATE; rowids unchanged on append; shorter ledger refused; 10: same-count payer and amount divergence plus stored-currency mismatch refused."
+          },
+          {
+            "dimensionId": "faults-are-storage-and-transaction-safe",
+            "score": 10,
+            "pass": true,
+            "evidence": "All StoreError arms map to Storage; index violation is Storage with nothing left; 13 corruptions fail get and all(); no unwrap/as usize; caller tx rollback; 10: savepoint release on failure tested via is_autocommit and continued caller tx."
+          }
+        ],
+        "overallPass": true
+      }
+    },
+    {
+      "phaseId": "sqlite-unit-of-work",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-07T14:45:47Z",
+      "baseRef": "fbe0501657ae0101803cea9a52e3525540fc23d3",
+      "baseDirty": true,
+      "notes": "dirty at start: crates/rentbook-core/Cargo.toml,crates/rentbook-core/src/application/mod.rs,crates/rentbook-core/src/application/unit_of_work.rs,crates/rentbook-core/src/billing/application/rent_poster.rs,crates/rentbook-core/src/billing/domain/allocation.rs,crates/rentbook-core/src/billing/domain/errors.rs,crates/rentbook-core/src/billing/domain/lease_ledger.rs,crates/rentbook-core/src/billing/domain/ledger_entry.rs,crates/rentbook-core/src/billing/domain/mod.rs,crates/rentbook-core/src/leasing/application/lease_activator.rs,crates/rentbook-core/src/leasing/application/use_cases.rs,crates/rentbook-core/tests/lease_ledger_properties.rs,crates/rentbook-store/src/lib.rs,crates/rentbook-store/src/mapping/mod.rs,crates/rentbook-store/src/migrations/mod.rs,crates/rentbook-store/tests/lease_repository.rs,docs/roadmaps/rentbook/archive/next-horizon-brief-for-horizon-07.md,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/state.md,crates/rentbook-core/src/application/contract.rs,crates/rentbook-core/tests/common/,crates/rentbook-core/tests/ledger_restore_properties.rs,crates/rentbook-store/src/ledger_repository.rs,crates/rentbook-store/src/mapping/billing.rs,crates/rentbook-store/src/migrations/0003_billing.sql,crates/rentbook-store/tests/ledger_repository.rs,docs/roadmaps/rentbook/horizons/horizon-07-sqlite-ledger-and-unit-of-work-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-07-sqlite-ledger-and-unit-of-work-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-07-sqlite-ledger-and-unit-of-work-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-07-sqlite-ledger-and-unit-of-work-roadmap.status.last_good.json | changed: crates/rentbook-store/src/unit_of_work.rs (new), crates/rentbook-store/tests/unit_of_work_contract.rs (new), crates/rentbook-store/src/lib.rs, crates/rentbook-store/Cargo.toml, docs/roadmaps/rentbook/blockers.md, docs/roadmaps/rentbook/discoveries.md (last four were already dirty at start; this phase added mod/export, the test-support dev-dep, closed blockers 24/28/33, appended one discovery line). SqliteUnitOfWork runs command+handlers on one rusqlite Transaction with both repo views over &tx, commits after the handler loop; contract suite invoked once via macro with a fresh TempDir vault per case, plus a lock/password-unlock survival test.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-07T14:48:32Z",
+      "gateRun": [
+        {
+          "name": "build",
+          "command": "cargo build",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "test",
+          "command": "cargo test --workspace",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "clippy",
+          "command": "cargo clippy --workspace --all-targets -- -D warnings",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "fmt",
+          "command": "cargo fmt --check",
+          "exit": 0,
+          "pass": true
+        }
+      ],
+      "gradeResult": {
+        "phaseId": "sqlite-unit-of-work",
+        "dimensionScores": [
+          {
+            "dimensionId": "contract-suite-parity",
+            "score": 10,
+            "pass": true,
+            "evidence": "13 passed, 0 ignored; 12 suite case names match the in-memory run one for one; macro invoked once; fresh TempDir vault per case; committed reads on vault.connection() outside any transaction."
+          },
+          {
+            "dimensionId": "single-transaction-atomicity",
+            "score": 10,
+            "pass": true,
+            "evidence": "One transaction(), both views over &tx, single commit after handler loop; handler/command failure cases pass on SQLite; no BEGIN/COMMIT/unchecked_transaction in unit_of_work.rs."
+          },
+          {
+            "dimensionId": "durable-across-lock-unlock",
+            "score": 10,
+            "pass": true,
+            "evidence": "One run inserts lease + saves ledger, then vault.lock() and unlock_with_password_with; full equality on both; ledger includes payment with asserted non-empty allocations; struct holds &mut Connection + Currency only."
+          },
+          {
+            "dimensionId": "test-support-stays-dev-only",
+            "score": 10,
+            "pass": true,
+            "evidence": "[dependencies] line unchanged; test-support only in [dev-dependencies]; both cargo tree checks pass; no new external dep."
+          }
+        ],
+        "overallPass": true
+      }
+    }
+  ]
+}
