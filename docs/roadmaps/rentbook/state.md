@@ -14,3 +14,5 @@
 - 2026-12-06 | horizon 6 | completed | 4 phases done (fallible ports, vault extra migrations, Lease::restore, rentbook-store SQLite lease repository); 0 amendments, 0 overrides
 - 2026-12-06 | horizon 7 | planned | 5 phases (sqlite-ledger-and-unit-of-work); gate passed, 0 blockers/majors, 4 minors fixed directly, 7 accepted
 - 2026-12-07 | horizon 7 | completed | 5 phases done (ledger restore, shared UoW trait, contract suite, SQLite ledger repository, SQLite unit of work); 0 amendments, 0 overrides
+- 2026-12-07 | horizon 8 | planned | 5 phases (vault-export-import); gate passed, 0 blockers/majors, 5 minors fixed directly, 1 accepted
+- 2026-12-08 | horizon 8 | completed | 5 phases done (installation id, snapshot format, export, import into fresh profile, store round-trip test); 2 amendments, 0 overrides

@@ -12,6 +12,7 @@ pub mod keys;
 mod migrations;
 pub mod recovery_words;
 mod settings;
+mod snapshot;
 pub mod vault;
 
 pub use activity_clock::{ActivityClock, FakeActivityClock, SystemActivityClock};
@@ -24,7 +25,9 @@ pub use keys::{
 };
 pub use migrations::{run_migrations, run_migrations_with, Migration, LATEST_SCHEMA_VERSION};
 pub use vault::{
-    begin_setup, confirm_setup, confirm_setup_with, unlock_with_password,
-    unlock_with_password_with, unlock_with_recovery_words, unlock_with_recovery_words_with,
-    LockOutcome, LockedVault, PendingSetup, UnlockedVault, DEFAULT_INACTIVITY_TIMEOUT,
+    begin_setup, confirm_setup, confirm_setup_with, import_with_password,
+    import_with_password_with, import_with_recovery_words, import_with_recovery_words_with,
+    unlock_with_password, unlock_with_password_with, unlock_with_recovery_words,
+    unlock_with_recovery_words_with, LockOutcome, LockedVault, PendingSetup, UnlockedVault,
+    DEFAULT_INACTIVITY_TIMEOUT,
 };

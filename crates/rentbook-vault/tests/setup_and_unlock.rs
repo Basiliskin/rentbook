@@ -327,3 +327,123 @@ fn inv_s8_corrupt_stored_currency_reads_as_corrupt_settings() {
         Err(VaultError::CorruptSettings)
     ));
 }
+
+fn stored_installation_id(vault: &UnlockedVault) -> String {
+    vault
+        .connection()
+        .query_row(
+            "SELECT value FROM settings WHERE key = 'installation_id'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+fn installation_id_rows(vault: &UnlockedVault) -> i64 {
+    vault
+        .connection()
+        .query_row(
+            "SELECT count(*) FROM settings WHERE key = 'installation_id'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+fn is_well_formed_id(id: &str) -> bool {
+    id.len() == 32
+        && id
+            .chars()
+            .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))
+}
+
+fn confirmed_vault(dir: &Path) -> (UnlockedVault, String) {
+    let pending = begin(dir);
+    let words = typed(&pending);
+    let vault = confirm_setup(&pending, &words).unwrap();
+    (vault, words)
+}
+
+#[test]
+fn inv_s11_setup_writes_installation_id() {
+    let dir = TempDir::new().unwrap();
+    let (vault, _) = confirmed_vault(dir.path());
+
+    let id = stored_installation_id(&vault);
+    assert!(is_well_formed_id(&id), "malformed id {id:?}");
+    assert_eq!(installation_id_rows(&vault), 1);
+}
+
+#[test]
+fn inv_s11_two_setups_get_different_installation_ids() {
+    let first_dir = TempDir::new().unwrap();
+    let second_dir = TempDir::new().unwrap();
+    let (first, _) = confirmed_vault(first_dir.path());
+    let (second, _) = confirmed_vault(second_dir.path());
+
+    assert_ne!(
+        stored_installation_id(&first),
+        stored_installation_id(&second)
+    );
+}
+
+#[test]
+fn inv_s11_unlock_backfills_missing_installation_id() {
+    let dir = TempDir::new().unwrap();
+    let (vault, words) = confirmed_vault(dir.path());
+    let delete_id = "DELETE FROM settings WHERE key = 'installation_id'";
+    vault.connection().execute(delete_id, []).unwrap();
+    vault.lock();
+
+    let by_password = unlock_with_password(dir.path(), PASSWORD).unwrap();
+    assert!(is_well_formed_id(&stored_installation_id(&by_password)));
+    assert_eq!(installation_id_rows(&by_password), 1);
+    by_password.connection().execute(delete_id, []).unwrap();
+    by_password.lock();
+
+    let by_words = unlock_with_recovery_words(dir.path(), &words).unwrap();
+    assert!(is_well_formed_id(&stored_installation_id(&by_words)));
+    assert_eq!(installation_id_rows(&by_words), 1);
+}
+
+#[test]
+fn inv_s11_installation_id_is_stable_across_unlocks() {
+    let dir = TempDir::new().unwrap();
+    let (vault, words) = confirmed_vault(dir.path());
+    let after_setup = stored_installation_id(&vault);
+    vault.lock();
+    let database = dir.path().join("rentbook.db");
+    let db_before = fs::read(&database).unwrap();
+
+    let by_password = unlock_with_password(dir.path(), PASSWORD).unwrap();
+    let after_password = stored_installation_id(&by_password);
+    by_password.lock();
+    assert_eq!(fs::read(&database).unwrap(), db_before);
+
+    let by_words = unlock_with_recovery_words(dir.path(), &words).unwrap();
+    let after_words = stored_installation_id(&by_words);
+    by_words.lock();
+    assert_eq!(fs::read(&database).unwrap(), db_before);
+
+    assert_eq!(after_setup, after_password);
+    assert_eq!(after_setup, after_words);
+}
+
+#[test]
+fn inv_s11_malformed_stored_installation_id_fails_unlock_as_corrupt_settings() {
+    let dir = TempDir::new().unwrap();
+    let (vault, _) = confirmed_vault(dir.path());
+    vault
+        .connection()
+        .execute(
+            "UPDATE settings SET value = 'not-an-id' WHERE key = 'installation_id'",
+            [],
+        )
+        .unwrap();
+    vault.lock();
+
+    assert!(matches!(
+        unlock_with_password(dir.path(), PASSWORD),
+        Err(VaultError::CorruptSettings)
+    ));
+}

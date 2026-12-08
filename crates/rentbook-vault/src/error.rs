@@ -41,6 +41,14 @@ pub enum VaultError {
     MissingDatabase,
     #[error("the stored settings are damaged")]
     CorruptSettings,
+    #[error("the file is damaged or is not a Rentbook export")]
+    MalformedSnapshot,
+    #[error("export format version {0} is not supported by this version of Rentbook")]
+    UnsupportedSnapshotVersion(u16),
+    #[error("the export was changed after it was written, or does not belong to this key")]
+    SnapshotTampered,
+    #[error("the database inside the export does not match its recorded size or checksum")]
+    SnapshotDigestMismatch,
     #[error(transparent)]
     Io(#[from] std::io::Error),
     #[error(transparent)]

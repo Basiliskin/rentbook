@@ -49,7 +49,7 @@ pub fn run_migrations_with(conn: &mut Connection, extra: &[Migration]) -> Result
     apply(conn, &combined)
 }
 
-fn validate_extra(extra: &[Migration]) -> Result<(), VaultError> {
+pub(crate) fn validate_extra(extra: &[Migration]) -> Result<(), VaultError> {
     let mut previous = LATEST_SCHEMA_VERSION;
     for migration in extra {
         if migration.version <= previous {
@@ -82,6 +82,17 @@ fn apply(conn: &mut Connection, migrations: &[Migration]) -> Result<(), VaultErr
         tx.commit()?;
     }
     Ok(())
+}
+
+/// The highest schema version a database may carry when opened with `extra`, which must already
+/// have passed [`validate_extra`].
+pub(crate) fn supported_version(extra: &[Migration]) -> i64 {
+    extra.last().map_or(LATEST_SCHEMA_VERSION, |m| m.version)
+}
+
+/// The highest version recorded in `schema_migrations`, counting caller-supplied migrations.
+pub(crate) fn max_applied_version(conn: &Connection) -> Result<i64, VaultError> {
+    Ok(applied_versions(conn)?.last().copied().unwrap_or(0))
 }
 
 fn applied_versions(conn: &Connection) -> Result<BTreeSet<i64>, VaultError> {
@@ -119,6 +130,16 @@ mod tests {
     fn latest_schema_version_matches_the_embedded_list() {
         assert_eq!(MIGRATIONS.last().unwrap().version, LATEST_SCHEMA_VERSION);
         assert!(MIGRATIONS.windows(2).all(|w| w[0].version < w[1].version));
+    }
+
+    #[test]
+    fn supported_version_is_the_last_caller_migration_or_the_vault_latest() {
+        assert_eq!(supported_version(&[]), LATEST_SCHEMA_VERSION);
+        let extra = [
+            Migration::new(2, "CREATE TABLE invented_a (id INTEGER);"),
+            Migration::new(5, "CREATE TABLE invented_b (id INTEGER);"),
+        ];
+        assert_eq!(supported_version(&extra), 5);
     }
 
     #[test]

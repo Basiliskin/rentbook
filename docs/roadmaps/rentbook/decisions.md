@@ -46,3 +46,14 @@
 - 2026-12-06 | horizon 7 | SQLite ledger save is append-only (header on first save, row-by-row prefix check → Storage); InMemory save unchanged; shared suite uses only extending saves — user-confirmed
 - 2026-12-06 | horizon 7 | LeaseLedger::restore replays stored entries and requires recomputed entries/allocations to equal stored; storage-only faults = BillingError::InconsistentParts, tests inconsistent_parts_… — user-confirmed
 - 2026-12-06 | horizon 7 | SqliteUnitOfWork borrows the vault's &mut Connection + Currency (never owns the vault); billing_ledger has no FK to leasing_lease — user-confirmed
+- 2026-12-07 | horizon 8 | Manual import writes only into a fresh, empty profile (no keyfile, no DB); replacing an existing vault's data waits for the Slice 2 Drive restore — user-confirmed
+- 2026-12-07 | horizon 8 | Export file = spec §10 layout exactly: header magic RBSN, formatVersion, salt, argon2Params, two MK wraps, nonce (no nested keyfile bytes); AAD = header; Slice 2 reuses it — user-confirmed
+- 2026-12-07 | horizon 8 | An imported profile opens with the export-time password or the recovery key (header salt/params/wraps become its keyfile); password can be changed after unlock — user-confirmed
+- 2026-12-07 | horizon 8 | installation_id is a settings row (written at setup, INSERT OR IGNORE backfill on unlock), never a vault migration — a vault migration 2 would collide with the store's migration 2
+- 2026-12-07 | horizon 8 | Export createdAt is a caller-supplied unix-seconds i64; no wall-clock trait and no time dependency in rentbook-vault
+- 2026-12-07 | horizon 8 | INV-S11: each unlocked profile has exactly one well-formed installation id (32 lowercase hex) that never changes; a malformed one fails unlock (CorruptSettings) — because the export manifest names its installation
+- 2026-12-07 | horizon 8 | INV-S12: any change to an export file's header or body is rejected with a typed error (MalformedSnapshot, UnsupportedSnapshotVersion, SnapshotTampered, SnapshotDigestMismatch), never a panic or success
+- 2026-12-07 | horizon 8 | INV-S13: an export is one atomic file, encrypted under the backup key, holding an online-backup DB copy (still SQLCipher under the db key) and no plaintext secret
+- 2026-12-08 | horizon 8 | INV-S14: an export opens with its export-time password or the recovery key; a later password change on the source does not affect it — because import restores the header's wraps as the keyfile unchanged
+- 2026-12-08 | horizon 8 | INV-S15: import writes only into an empty profile and writes nothing unless every check passes (secret, AEAD, digest, schema) — DB renamed in first, keyfile last, a missing folder created only then
+- 2026-12-08 | horizon 8 | After an import two installations may share one installationId (it travels in the DB copy); Slice 2's foreign-newer backup warning must tolerate that, not treat it as corruption

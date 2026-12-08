@@ -1,0 +1,351 @@
+{
+  "roadmapFile": "docs/roadmaps/rentbook/horizons/horizon-08-vault-export-import-roadmap.json",
+  "roadmapTask": "encrypted export and import of the vault, proving an old export still opens after a password change",
+  "createdAt": "2026-12-07T15:16:34Z",
+  "updatedAt": "2026-12-08T07:23:54Z",
+  "roadmapRevision": 0,
+  "phases": [
+    {
+      "phaseId": "add-installation-id-setting",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-07T15:16:34Z",
+      "baseRef": "24a8fcfcca327faf94fefb16de2d3deee89dc0f2",
+      "baseDirty": true,
+      "notes": "dirty at start: docs/roadmaps/rentbook/{blockers,decisions,discoveries,state}.md, horizon-08 roadmap .json/.md (untracked) | changed: crates/rentbook-vault/src/settings.rs (INSTALLATION_ID_KEY, ensure_installation_id INSERT OR IGNORE, read_installation_id with 32-lowercase-hex check, new_installation_id from 16 OsRng bytes {:02x}, 5 inv_s11 unit tests), crates/rentbook-vault/src/vault.rs (build_database writes id after currency; open_unlocked backfills then validates), crates/rentbook-vault/tests/setup_and_unlock.rs (5 inv_s11 tests), docs/roadmaps/rentbook/decisions.md (INV-S11 line). Amendment 1: id accessor deferred to add-vault-export (clippy dead_code).",
+      "unplannedFiles": [],
+      "amendments": [
+        {
+          "at": "2026-12-07T15:18:20Z",
+          "by": "execute",
+          "reason": "changes asked for a pub(crate) id accessor on UnlockedVault for the export phase; with no caller in this phase it is dead code and the g6 gate (clippy -D warnings) refuses it, and an allow attribute would loosen the guard. The accessor moves to add-vault-export, which is its first caller; this phase validates the id on unlock instead.",
+          "grounding": "cargo build: warning: method `installation_id` is never used (vault.rs:140); g6 clippy -D warnings",
+          "before": {
+            "changes": [
+              "In settings.rs add INSTALLATION_ID_KEY = \"installation_id\", pub(crate) fn read_installation_id(conn) -> Result<String, VaultError> returning CorruptSettings when missing or not 32 lowercase hex chars, and pub(crate) fn ensure_installation_id(conn) doing INSERT OR IGNORE with a new id.",
+              "Generate the id from 16 OsRng bytes as 32 lowercase hex characters formatted with {:02x}; no hex crate.",
+              "In build_database (vault.rs ~330-340) write the installation_id row in the same transaction as installation_currency.",
+              "In the unlock path shared by unlock_with_password_with and unlock_with_recovery_words_with, call ensure_installation_id after migrations and before returning UnlockedVault (backfill, no-op when present).",
+              "Add a pub(crate) accessor on UnlockedVault for the id, for the export phase; not public API.",
+              "Add tests inv_s11_setup_writes_installation_id, inv_s11_unlock_backfills_missing_installation_id (delete the row via raw connection, unlock, well-formed id appears), inv_s11_installation_id_is_stable_across_unlocks; invented fixtures, Argon2Params::insecure_for_tests().",
+              "Record INV-S11 ('every unlocked profile has exactly one well-formed installation id that never changes') in docs/roadmaps/rentbook/decisions.md."
+            ]
+          },
+          "after": {
+            "changes": [
+              "In settings.rs add INSTALLATION_ID_KEY = \"installation_id\", pub(crate) fn read_installation_id(conn) -> Result<String, VaultError> returning CorruptSettings when missing or not 32 lowercase hex chars, and pub(crate) fn ensure_installation_id(conn) doing INSERT OR IGNORE with a new id.",
+              "Generate the id from 16 OsRng bytes as 32 lowercase hex characters formatted with {:02x}; no hex crate.",
+              "In build_database (vault.rs ~330-340) write the installation_id row in the same transaction as installation_currency.",
+              "In the unlock path shared by unlock_with_password_with and unlock_with_recovery_words_with, call ensure_installation_id after migrations and before returning UnlockedVault (backfill, no-op when present).",
+              "Validate the stored id with read_installation_id on every unlock (malformed or missing after backfill = CorruptSettings); the pub(crate) UnlockedVault accessor moves to add-vault-export, its first caller.",
+              "Add tests inv_s11_setup_writes_installation_id, inv_s11_unlock_backfills_missing_installation_id (delete the row via raw connection, unlock, well-formed id appears), inv_s11_installation_id_is_stable_across_unlocks; invented fixtures, Argon2Params::insecure_for_tests().",
+              "Record INV-S11 ('every unlocked profile has exactly one well-formed installation id that never changes') in docs/roadmaps/rentbook/decisions.md."
+            ]
+          }
+        }
+      ],
+      "completedAt": "2026-12-07T15:19:18Z",
+      "gateRun": "build: pass; test: pass; clippy: pass; fmt: pass",
+      "gradeResult": {
+        "phaseId": "add-installation-id-setting",
+        "dimensionScores": [
+          {
+            "dimensionId": "setup-writes-one-well-formed-id",
+            "score": 9,
+            "pass": true,
+            "evidence": "10 inv_s11 tests pass; setup test checks pattern and count=1; two TempDir setups differ; id written in build_database after currency, before rename/keyfile; {b:02x} over 16 OsRng bytes; no Cargo change. Not 10: no explicit transaction, same as currency write."
+          },
+          {
+            "dimensionId": "backfill-is-idempotent-and-stable",
+            "score": 10,
+            "pass": true,
+            "evidence": "INSERT OR IGNORE, no REPLACE/UPDATE; backfill in shared open_unlocked; password_change.rs unedited and passing. 10: backfill tested on both unlock paths and stability test asserts DB bytes unchanged after each path."
+          },
+          {
+            "dimensionId": "malformed-id-is-typed-error",
+            "score": 10,
+            "pass": true,
+            "evidence": "Unit tests cover no row, 31, 33, uppercase, 'g', empty; reader shape matches currency reader; error.rs unchanged. 10: every listed form tested plus an integration test proving CorruptSettings reaches unlock."
+          },
+          {
+            "dimensionId": "no-schema-or-api-change",
+            "score": 9,
+            "pass": true,
+            "evidence": "No migrations change, LATEST_SCHEMA_VERSION=1, database.rs unedited and passing, lib.rs unchanged; accessor deferred per amendment 1."
+          }
+        ],
+        "overallPass": true
+      }
+    },
+    {
+      "phaseId": "add-snapshot-file-format",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-07T18:03:41Z",
+      "baseRef": "24a8fcfcca327faf94fefb16de2d3deee89dc0f2",
+      "baseDirty": true,
+      "notes": "dirty at start: add-installation-id-setting uncommitted (crates/rentbook-vault/src/{settings,vault}.rs, tests/setup_and_unlock.rs), docs/roadmaps/rentbook/{blockers,decisions,discoveries,state}.md, horizon-08 files (untracked) | changed: crates/rentbook-vault/src/snapshot.rs (new: spec §10 202-byte header RBSN+v1+salt+params+2 wraps+nonce as AAD, manifest encode/decode with bounds-checked take helpers, seal/parse_header/open_body, 16 inv_s12 tests + 32-case proptest), error.rs (4 snapshot variants), keyfile.rs (from_parts with param validation, parse routed through it, cfg(test) accessors, from_parts test), lib.rs (#[cfg(test)] mod snapshot), docs/roadmaps/rentbook/decisions.md (INV-S12). Amendment 2: cfg(test) gating instead of dead code (clippy -D warnings). | Verified inline: 4 gates green, grade 10/10/10/9, no 10 re-scored. Compensation known: delete snapshot.rs, its lib.rs mod line, the 4 VaultError variants, the cfg(test) Keyfile accessor block (from_parts may stay; parse uses it).",
+      "unplannedFiles": [
+        "docs/roadmaps/rentbook/discoveries.md"
+      ],
+      "amendments": [
+        {
+          "at": "2026-12-07T18:05:40Z",
+          "by": "execute",
+          "reason": "The contract makes snapshot.rs crate-private with no callers outside its tests until add-vault-export, so every item in it and the four new Keyfile accessors are dead code in the library build, and the g6 gate (clippy -D warnings) rejects them. Adding an allow would loosen the guard. The same goal is met by compiling the unused code only for tests until its first caller exists.",
+          "grounding": "cargo clippy --workspace --all-targets -- -D warnings: 20 errors, e.g. function `seal` is never used, methods `salt`, `argon2_params`, `password_wrap`, and `recovery_wrap` are never used",
+          "before": {
+            "changes": [
+              "Create snapshot.rs with the spec §10 header exactly: magic b\"RBSN\" (4 bytes), formatVersion u16 LE = 1, 16-byte salt, Argon2 params (three u32 LE), password wrap of the master key (72 bytes, WrappedKey::to_bytes), recovery wrap (72 bytes), 24-byte XChaCha20 nonce — no nested keyfile magic or version. The AEAD additional authenticated data (AAD: bytes the cipher checks but does not encrypt) is exactly these serialized header bytes.",
+              "Define SnapshotManifest {schema_version: i64 (matches schema_migrations.version and SchemaTooNew), app_version: String, installation_id: String, created_at: i64, db_sha256: [u8;32], db_size: u64, blob_addresses: Vec<[u8;32]>} serialized as fixed-width LE fields with u32 length prefixes for strings and a u32 count for blob_addresses; plaintext body = manifest followed by exactly db_size bytes of DB copy. No serde or new dependency.",
+              "Add pub(crate) fn seal(keyfile: &Keyfile, manifest: &SnapshotManifest, db: &[u8], key: &BackupKey) -> Vec<u8> using an OsRng nonce and XChaCha20-Poly1305 Payload { msg, aad: header_bytes }.",
+              "Add pub(crate) fn parse_header(bytes) -> Result<(Keyfile, header_len), VaultError> (magic, formatVersion, framing, Keyfile::from_parts) and pub(crate) fn open_body(bytes, key: &BackupKey) -> Result<(SnapshotManifest, Zeroizing<Vec<u8>>), VaultError> that decrypts, parses the manifest, rejects non-empty blob_addresses, DB length != db_size and SHA-256 != db_sha256.",
+              "Add VaultError variants MalformedSnapshot, UnsupportedSnapshotVersion, SnapshotTampered (AEAD tag check failed), SnapshotDigestMismatch; none carries secret bytes.",
+              "Add pub(crate) Keyfile accessors (salt, argon2_params, password_wrap, recovery_wrap) and a pub(crate) Keyfile::from_parts that validates params like parse does, so the header is built from and turned back into a Keyfile without embedding RBKF bytes; keep the decrypted payload in Zeroizing buffers.",
+              "Add tests inv_s12_seal_open_round_trip, inv_s12_bad_magic_is_malformed_snapshot, inv_s12_unknown_format_version_rejected, inv_s12_flipped_header_byte_rejected, inv_s12_flipped_body_byte_is_tampered, inv_s12_digest_or_size_mismatch_rejected, plus a proptest (32 cases, insecure params) that flips one byte anywhere and always gets a typed error, never a panic or success.",
+              "Record INV-S12 ('any change to an export file's header or body is rejected with a typed error') in decisions.md."
+            ]
+          },
+          "after": {
+            "changes": [
+              "Create snapshot.rs with the spec §10 header exactly: magic b\"RBSN\" (4 bytes), formatVersion u16 LE = 1, 16-byte salt, Argon2 params (three u32 LE), password wrap of the master key (72 bytes, WrappedKey::to_bytes), recovery wrap (72 bytes), 24-byte XChaCha20 nonce — no nested keyfile magic or version. The AEAD additional authenticated data (AAD: bytes the cipher checks but does not encrypt) is exactly these serialized header bytes.",
+              "Define SnapshotManifest {schema_version: i64 (matches schema_migrations.version and SchemaTooNew), app_version: String, installation_id: String, created_at: i64, db_sha256: [u8;32], db_size: u64, blob_addresses: Vec<[u8;32]>} serialized as fixed-width LE fields with u32 length prefixes for strings and a u32 count for blob_addresses; plaintext body = manifest followed by exactly db_size bytes of DB copy. No serde or new dependency.",
+              "Add pub(crate) fn seal(keyfile: &Keyfile, manifest: &SnapshotManifest, db: &[u8], key: &BackupKey) -> Vec<u8> using an OsRng nonce and XChaCha20-Poly1305 Payload { msg, aad: header_bytes }.",
+              "Add pub(crate) fn parse_header(bytes) -> Result<(Keyfile, header_len), VaultError> (magic, formatVersion, framing, Keyfile::from_parts) and pub(crate) fn open_body(bytes, key: &BackupKey) -> Result<(SnapshotManifest, Zeroizing<Vec<u8>>), VaultError> that decrypts, parses the manifest, rejects non-empty blob_addresses, DB length != db_size and SHA-256 != db_sha256.",
+              "Add VaultError variants MalformedSnapshot, UnsupportedSnapshotVersion, SnapshotTampered (AEAD tag check failed), SnapshotDigestMismatch; none carries secret bytes.",
+              "Add pub(crate) Keyfile accessors (salt, argon2_params, password_wrap, recovery_wrap) and a pub(crate) Keyfile::from_parts that validates params like parse does, so the header is built from and turned back into a Keyfile without embedding RBKF bytes; keep the decrypted payload in Zeroizing buffers.",
+              "Add tests inv_s12_seal_open_round_trip, inv_s12_bad_magic_is_malformed_snapshot, inv_s12_unknown_format_version_rejected, inv_s12_flipped_header_byte_rejected, inv_s12_flipped_body_byte_is_tampered, inv_s12_digest_or_size_mismatch_rejected, plus a proptest (32 cases, insecure params) that flips one byte anywhere and always gets a typed error, never a panic or success.",
+              "Record INV-S12 ('any change to an export file's header or body is rejected with a typed error') in decisions.md.",
+              "Gate the not-yet-called code with #[cfg(test)]: lib.rs declares #[cfg(test)] mod snapshot; and the four Keyfile accessors sit in a #[cfg(test)] impl block; add-vault-export, the first non-test caller, removes both gates. Keyfile::parse builds through from_parts, so from_parts is live code."
+            ]
+          }
+        }
+      ],
+      "completedAt": "2026-12-07T18:07:01Z",
+      "gateRun": [
+        {
+          "name": "build",
+          "command": "cargo build",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "test",
+          "command": "cargo test --workspace",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "clippy",
+          "command": "cargo clippy --workspace --all-targets -- -D warnings",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "fmt",
+          "command": "cargo fmt --check",
+          "exit": 0,
+          "pass": true
+        }
+      ],
+      "gradeResult": {
+        "phaseId": "add-snapshot-file-format",
+        "dimensionScores": [
+          {
+            "dimensionId": "header-is-exactly-spec-10",
+            "score": 10,
+            "pass": true,
+            "evidence": "Offset test asserts every field range and no RBKF in [0..202]; beyond a 9, it independently decrypts [202..] with nonce=[178..202] and aad=[0..202]; fresh-nonce test; module doc table."
+          },
+          {
+            "dimensionId": "every-tamper-is-a-typed-error",
+            "score": 10,
+            "pass": true,
+            "evidence": "Six named tests plus ten more; 32-case proptest; truncation 0..217 all MalformedSnapshot via split_first_chunk/split_at_checked; version checked before AEAD; seal does not recompute digest. Beyond a 9: wrong-backup-key test and all 202 header bytes flipped."
+          },
+          {
+            "dimensionId": "manifest-framing-is-bounded",
+            "score": 10,
+            "pass": true,
+            "evidence": "Edge-case round trip; u32::MAX string length and blob count tests; listed blob rejected; size mismatch both ways. Beyond a 9: no allocation from an unchecked length (take_slice before to_vec, checked_mul), no with_capacity."
+          },
+          {
+            "dimensionId": "crate-private-and-secret-hygiene",
+            "score": 9,
+            "pass": true,
+            "evidence": "Under amendment 2: #[cfg(test)] mod snapshot, pub(crate) API, cfg(test) accessors, from_parts m_cost 0 test, parse routed through from_parts, Zeroizing plaintext and DB, unit variants, no Cargo diff. Not 10: extend_from_slice(db) in seal can reallocate the Zeroizing plaintext Vec and free the old buffer (manifest bytes only) unwiped."
+          }
+        ],
+        "overallPass": true
+      }
+    },
+    {
+      "phaseId": "add-vault-export",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-07T18:08:18Z",
+      "baseRef": "24a8fcfcca327faf94fefb16de2d3deee89dc0f2",
+      "baseDirty": true,
+      "notes": "dirty at start: phases 1-2 uncommitted (crates/rentbook-vault/src/{error,keyfile,lib,settings,vault,snapshot}.rs, tests/setup_and_unlock.rs), docs/roadmaps/rentbook/{blockers,decisions,discoveries,state}.md, horizon-08 files | changed: Cargo.toml (rusqlite backup feature), migrations/mod.rs (pub(crate) max_applied_version), keyfile.rs (replace_file_atomically pub(crate); accessors no longer cfg(test)), lib.rs (snapshot module no longer cfg(test), per amendment 2), snapshot.rs (read side parse_header/open_body/decode/take* stay cfg(test) until import: dead code under g6), vault.rs (UnlockedVault::export_to + copy_database via Backup into dot temp DB keyed with db key, TempDatabase drop guard, temp_database_name(purpose); 6 inv_s13 unit tests), tests/export.rs (2 inv_s13 temp-file tests), decisions.md (INV-S13). Recovery words checked as adjacent pairs plus full phrase and recovery key bytes, to avoid chance 3-letter matches. | Verified inline: 4 gates green, grade 9/10/9/9, the 10 has earned evidence (kept). Compensation known: remove export_to/copy_database/TempDatabase and the inv_s13 tests, drop the backup feature, restore cfg(test) gates on mod snapshot and the Keyfile accessors.",
+      "unplannedFiles": [
+        "crates/rentbook-vault/src/lib.rs",
+        "crates/rentbook-vault/src/snapshot.rs",
+        "docs/roadmaps/rentbook/discoveries.md"
+      ],
+      "completedAt": "2026-12-07T18:11:40Z",
+      "gradeResult": {
+        "phaseId": "add-vault-export",
+        "dimensionScores": [
+          {
+            "dimensionId": "manifest-and-header-match-source",
+            "score": 9,
+            "pass": true,
+            "evidence": "All manifest fields asserted against source; caller migration v2 counted; header bytes[6..178] equal on-disk keyfile after change_password. Not a 10: manifest not re-asserted on the post-change export."
+          },
+          {
+            "dimensionId": "db-copy-is-online-backup-under-db-key",
+            "score": 10,
+            "pass": true,
+            "evidence": "Backup::new/run_to_completion into a temp DB opened with the db key; no VACUUM INTO/fs::copy; rusqlite =0.43.0 + backup. Copy is not plaintext SQLite, opens under the db key with a probe row committed just before export, and fails WrongDatabaseKey under another key: proven both ways, current rows included."
+          },
+          {
+            "dimensionId": "atomic-write-and-temp-cleanup",
+            "score": 9,
+            "pass": true,
+            "evidence": "replace_file_atomically used; TempDatabase guard removes temp DB + -journal; success and missing-folder Io error paths tested; double export replaces. Not a 10: target-side temp cleanup on write/rename failure not tested."
+          },
+          {
+            "dimensionId": "no-plaintext-secret-or-data",
+            "score": 9,
+            "pass": true,
+            "evidence": "Master key, password KEK, recovery key, db/blobs/backup subkeys, password, full phrase, 49-char probe marker checked; words checked as adjacent pairs (documented, avoids chance matches) rather than singly."
+          }
+        ],
+        "overallPass": true
+      },
+      "gateRun": [
+        {
+          "name": "build",
+          "command": "cargo build",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "test",
+          "command": "cargo test --workspace",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "clippy",
+          "command": "cargo clippy --workspace --all-targets -- -D warnings",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "fmt",
+          "command": "cargo fmt --check",
+          "exit": 0,
+          "pass": true
+        }
+      ]
+    },
+    {
+      "phaseId": "add-vault-import-into-fresh-profile",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-08T07:15:52Z",
+      "baseRef": "24a8fcfcca327faf94fefb16de2d3deee89dc0f2",
+      "baseDirty": true,
+      "notes": "dirty at start: phases 1-3 uncommitted (crates/rentbook-vault/Cargo.toml, src/{error,keyfile,lib,migrations/mod,settings,vault,snapshot}.rs, tests/{setup_and_unlock,export}.rs), docs/roadmaps/rentbook/{blockers,decisions,discoveries,state}.md, horizon-08 files | changed: crates/rentbook-vault/src/vault.rs (import_with_password(_with), import_with_recovery_words(_with) over a shared import(): validate_extra, ensure_empty_profile, read file, parse_header, open with secret, open_body, SchemaTooNew vs supported_version; write_restored_profile: create_dir_all, fsynced dot temp DB via TempDatabase guard, ensure_empty_profile recheck, rename, Keyfile::write_atomic last, DB removed if keyfile write fails; #[cfg(test)] inv_s14 test: restored DB bytes == decrypted copy, keyfile == header), migrations/mod.rs (pub(crate) validate_extra, supported_version + unit test), lib.rs (4 re-exports), tests/import.rs (new: inv_s14 x3, inv_s15 x5, malformed recovery words), decisions.md (INV-S14, INV-S15), snapshot.rs (unplanned: read side parse_header/open_body/decode/take* no longer #[cfg(test)]; import is their first caller, per amendment 2) | Verified inline: first pass clippy red (type_complexity, fixed), second pass 4 gates + doc tests green, grade 9/9/10/9, the 10 has earned evidence (kept). Compensation known: remove the four import functions, import()/write_restored_profile, their re-exports, supported_version, tests/import.rs and the cfg(test) inv_s14 test; restore cfg(test) on the snapshot read side.",
+      "unplannedFiles": [
+        "crates/rentbook-vault/src/snapshot.rs"
+      ],
+      "gateRun": "build: pass, test: pass, clippy: pass, fmt: pass, doc-tests: pass",
+      "failures": [
+        {
+          "at": "2026-12-08T07:19:00Z",
+          "attempt": 1,
+          "by": "execute",
+          "kind": "gate",
+          "detail": "error: very complex type used (clippy::type_complexity) --> crates/rentbook-vault/tests/import.rs:211:19",
+          "gate": "cargo clippy --workspace --all-targets -- -D warnings",
+          "resolvedBy": "gate-fix",
+          "resolution": "tests/import.rs: tuple of boxed closures replaced by an Attempt struct and an Import type alias; no allow attribute"
+        }
+      ],
+      "completedAt": "2026-12-08T07:20:20Z",
+      "gradeResult": {
+        "phaseId": "add-vault-import-into-fresh-profile",
+        "dimensionScores": [
+          {
+            "dimensionId": "old-export-still-opens-and-recovery-key-unlocks",
+            "score": 9,
+            "pass": true,
+            "evidence": "Export before change_password; old password and words-only imports each unlock with the same secret; new password -> WrongPassword with targets unchanged; keyfile[6..178] equal export; currency and installation_id match; cfg(test) test: restored DB bytes == decrypted copy."
+          },
+          {
+            "dimensionId": "all-checks-before-any-write",
+            "score": 9,
+            "pass": true,
+            "evidence": "All checks precede write_restored_profile (create_dir_all, fsynced temp, recheck, rename, keyfile last, DB removed on keyfile failure); 6 refusal kinds compared by full folder snapshot and missing target stays absent; AlreadySetUp/LeftoverDatabase byte-identical; stray dot file does not block."
+          },
+          {
+            "dimensionId": "schema-gate-honours-extra-migrations",
+            "score": 10,
+            "pass": true,
+            "evidence": "SchemaTooNew{2,1} with target absent; same file imports with EXTRA and unlocks; unordered extra with a nonexistent export path yields InvalidMigrationList not Io, making before-read ordering observable; supported_version unit-tested both branches."
+          },
+          {
+            "dimensionId": "public-surface-mirrors-unlock",
+            "score": 9,
+            "pass": true,
+            "evidence": "Exactly four re-exports with (dir, file, secret[, extra]) -> Result<(), VaultError>; words parsed by RecoveryKey::from_words with matching errors tested; no new pub key material; compile_fail doc tests pass."
+          }
+        ],
+        "overallPass": true
+      }
+    },
+    {
+      "phaseId": "test-store-export-import-round-trip",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-08T07:22:05Z",
+      "baseRef": "24a8fcfcca327faf94fefb16de2d3deee89dc0f2",
+      "baseDirty": true,
+      "notes": "Already dirty at start (earlier horizon-8 phases, uncommitted): crates/rentbook-vault/{Cargo.toml,src/error.rs,src/keyfile.rs,src/lib.rs,src/migrations/mod.rs,src/settings.rs,src/vault.rs,src/snapshot.rs,tests/setup_and_unlock.rs,tests/export.rs,tests/import.rs}; docs/roadmaps/rentbook/{blockers,decisions,discoveries,state}.md; horizon-08 roadmap files. Changed: crates/rentbook-store/tests/export_import_round_trip.rs (new), docs/roadmaps/rentbook/blockers.md, docs/roadmaps/rentbook/decisions.md (both already dirty; this phase only resolved the horizon 5 export blocker line and appended the shared-installationId decision). Store integration test seeds a lease + ledger (charge + payment with allocations) via SqliteUnitOfWork, exports, drops the source profile, imports into a fresh TempDir and compares whole aggregates + currency; second test exports before change_password, imports with recovery words, unlocks by old password and by words, and asserts the new password is refused.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-08T07:23:54Z",
+      "gradeResult": {
+        "phaseId": "test-store-export-import-round-trip",
+        "dimensionScores": [
+          {
+            "dimensionId": "export-import-reproduces-business-state",
+            "score": 9,
+            "pass": true,
+            "evidence": "Whole-aggregate get equality for lease and ledger (charge + payment with allocations, committed via SqliteUnitOfWork::run), currency equal, separate TempDir, source locked and folder dropped before import."
+          },
+          {
+            "dimensionId": "old-export-opens-after-password-change-via-recovery",
+            "score": 10,
+            "pass": true,
+            "evidence": "Export before change_password; recovery-words import only; unlock by old password and by words each compared; new password -> WrongPassword. Source folder deleted after password change so import cannot fall back on the current keyfile; each unlock on a fresh connection."
+          },
+          {
+            "dimensionId": "test-only-and-layer-respecting",
+            "score": 9,
+            "pass": true,
+            "evidence": "All *_with calls pass migrations(); no rentbook-store src/Cargo.toml change; no floats; vault src has no Lease."
+          }
+        ],
+        "overallPass": true
+      },
+      "gateRun": "build: pass, test: pass, clippy: pass, fmt: pass"
+    }
+  ]
+}

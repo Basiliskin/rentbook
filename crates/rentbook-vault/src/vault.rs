@@ -5,25 +5,35 @@
 
 use std::fmt;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use rand_core::{OsRng, RngCore};
 use rentbook_core::shared::Currency;
+use rusqlite::backup::Backup;
 use rusqlite::Connection;
+use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use crate::activity_clock::{ActivityClock, SystemActivityClock};
 use crate::database::open_database;
 use crate::error::VaultError;
-use crate::keyfile::Keyfile;
+use crate::keyfile::{replace_file_atomically, Keyfile};
 use crate::keys::{Argon2Params, MasterKey, RecoveryKey};
-use crate::migrations::{run_migrations_with, Migration};
+use crate::migrations::{
+    max_applied_version, run_migrations_with, supported_version, validate_extra, Migration,
+};
 use crate::recovery_words::WORD_COUNT;
-use crate::settings::{read_installation_currency, write_installation_currency};
+use crate::settings::{
+    ensure_installation_id, read_installation_currency, read_installation_id,
+    write_installation_currency,
+};
+use crate::snapshot::{self, SnapshotManifest};
 
 const KEYFILE_NAME: &str = "rentbook.keyfile";
 const DATABASE_NAME: &str = "rentbook.db";
+const BACKUP_PAGES_PER_STEP: i32 = 256;
 
 pub const DEFAULT_INACTIVITY_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
@@ -157,6 +167,40 @@ impl UnlockedVault {
         replacement.open_with_password(new_password)?;
         replacement.write_atomic(&self.dir.join(KEYFILE_NAME))
     }
+
+    /// Writes an encrypted export of the whole vault to `file`, replacing any file already there.
+    ///
+    /// The header carries the keyfile as it is on disk now, so the export opens with the current
+    /// password or the recovery words. `created_at` is unix seconds supplied by the caller.
+    pub fn export_to(&self, file: &Path, created_at: i64) -> Result<(), VaultError> {
+        let keyfile = read_keyfile(&self.dir)?;
+        let db = self.copy_database()?;
+        let manifest = SnapshotManifest {
+            schema_version: max_applied_version(&self.conn)?,
+            app_version: env!("CARGO_PKG_VERSION").to_owned(),
+            installation_id: read_installation_id(&self.conn)?,
+            created_at,
+            db_sha256: Sha256::digest(&db).into(),
+            db_size: db.len() as u64,
+            blob_addresses: Vec::new(),
+        };
+        let sealed = snapshot::seal(&keyfile, &manifest, &db, &self.master.backup_key());
+        replace_file_atomically(file, &sealed, |_| Ok(()))
+    }
+
+    /// Copies the live database with SQLite's online backup API, so a concurrent write cannot tear
+    /// a page. The copy stays SQLCipher-encrypted under the same `db` key.
+    fn copy_database(&self) -> Result<Vec<u8>, VaultError> {
+        let temp = TempDatabase(self.dir.join(temp_database_name("export")));
+        let mut copy = open_database(&temp.0, &self.master.db_key())?;
+        Backup::new(&self.conn, &mut copy)?.run_to_completion(
+            BACKUP_PAGES_PER_STEP,
+            Duration::ZERO,
+            None,
+        )?;
+        copy.close().map_err(|(_, error)| error)?;
+        Ok(fs::read(&temp.0)?)
+    }
 }
 
 impl fmt::Debug for UnlockedVault {
@@ -243,7 +287,7 @@ pub fn confirm_setup_with(
     }
     ensure_empty_profile(&pending.dir)?;
 
-    let temp_db = pending.dir.join(temp_database_name());
+    let temp_db = pending.dir.join(temp_database_name("setup"));
     if let Err(error) = build_database(&temp_db, pending, extra) {
         remove_temp_database(&temp_db);
         return Err(error);
@@ -304,6 +348,90 @@ pub fn unlock_with_recovery_words_with(
     open_unlocked(dir, master, extra)
 }
 
+/// Restores an export into an empty profile folder, opening it with the password it was exported
+/// under. A later password change on the source vault does not affect the export.
+///
+/// The restored profile gets the export's keyfile and database unchanged, so it then opens with
+/// [`unlock_with_password`] or [`unlock_with_recovery_words`]. Every check runs before anything is
+/// written: a wrong password, a damaged file, a newer schema or a folder that already holds a
+/// vault leaves the folder as it was, and a missing folder is created only on success.
+pub fn import_with_password(dir: &Path, file: &Path, password: &str) -> Result<(), VaultError> {
+    import_with_password_with(dir, file, password, &[])
+}
+
+/// [`import_with_password`], accepting exports whose schema includes `extra`.
+pub fn import_with_password_with(
+    dir: &Path,
+    file: &Path,
+    password: &str,
+    extra: &[Migration],
+) -> Result<(), VaultError> {
+    import(dir, file, extra, |keyfile| {
+        keyfile.open_with_password(password)
+    })
+}
+
+/// [`import_with_password`], opening the export with the 24 recovery words instead.
+pub fn import_with_recovery_words(dir: &Path, file: &Path, words: &str) -> Result<(), VaultError> {
+    import_with_recovery_words_with(dir, file, words, &[])
+}
+
+/// [`import_with_recovery_words`], accepting exports whose schema includes `extra`.
+pub fn import_with_recovery_words_with(
+    dir: &Path,
+    file: &Path,
+    words: &str,
+    extra: &[Migration],
+) -> Result<(), VaultError> {
+    import(dir, file, extra, |keyfile| {
+        keyfile.open_with_recovery_key(&RecoveryKey::from_words(words)?)
+    })
+}
+
+fn import(
+    dir: &Path,
+    file: &Path,
+    extra: &[Migration],
+    open: impl FnOnce(&Keyfile) -> Result<MasterKey, VaultError>,
+) -> Result<(), VaultError> {
+    validate_extra(extra)?;
+    ensure_empty_profile(dir)?;
+    let bytes = fs::read(file)?;
+    let (keyfile, _) = snapshot::parse_header(&bytes)?;
+    let master = open(&keyfile)?;
+    let (manifest, db) = snapshot::open_body(&bytes, &master.backup_key())?;
+    drop(master);
+    let supported = supported_version(extra);
+    if manifest.schema_version > supported {
+        return Err(VaultError::SchemaTooNew {
+            found: manifest.schema_version,
+            supported,
+        });
+    }
+    write_restored_profile(dir, &keyfile, &db)
+}
+
+/// Same order as setup: database under a temporary name, renamed into place, keyfile last.
+fn write_restored_profile(dir: &Path, keyfile: &Keyfile, db: &[u8]) -> Result<(), VaultError> {
+    fs::create_dir_all(dir)?;
+    let temp = TempDatabase(dir.join(temp_database_name("import")));
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temp.0)?;
+    file.write_all(db)?;
+    file.sync_all()?;
+    drop(file);
+    ensure_empty_profile(dir)?;
+    let db_path = dir.join(DATABASE_NAME);
+    fs::rename(&temp.0, &db_path)?;
+    if let Err(error) = keyfile.write_atomic(&dir.join(KEYFILE_NAME)) {
+        let _ = fs::remove_file(&db_path);
+        return Err(error);
+    }
+    Ok(())
+}
+
 fn ensure_empty_profile(dir: &Path) -> Result<(), VaultError> {
     if dir.join(KEYFILE_NAME).try_exists()? {
         return Err(VaultError::AlreadySetUp);
@@ -320,11 +448,11 @@ fn words_match(expected: &[String; WORD_COUNT], typed: &str) -> bool {
     tokens.len() == WORD_COUNT && tokens.iter().zip(expected).all(|(t, e)| *t == e.as_str())
 }
 
-fn temp_database_name() -> String {
+fn temp_database_name(purpose: &str) -> String {
     let mut suffix = [0u8; 8];
     OsRng.fill_bytes(&mut suffix);
     let suffix: String = suffix.iter().map(|b| format!("{b:02x}")).collect();
-    format!(".{DATABASE_NAME}.setup-tmp-{suffix}")
+    format!(".{DATABASE_NAME}.{purpose}-tmp-{suffix}")
 }
 
 fn build_database(
@@ -335,6 +463,7 @@ fn build_database(
     let mut conn = open_database(path, &pending.master.db_key())?;
     run_migrations_with(&mut conn, extra)?;
     write_installation_currency(&conn, pending.currency)?;
+    ensure_installation_id(&conn)?;
     conn.close().map_err(|(_, error)| error)?;
     Ok(())
 }
@@ -344,6 +473,15 @@ fn remove_temp_database(path: &Path) {
     let mut journal = path.as_os_str().to_owned();
     journal.push("-journal");
     let _ = fs::remove_file(journal);
+}
+
+/// Removes a temporary database and its rollback journal when dropped, on success and on error.
+struct TempDatabase(PathBuf);
+
+impl Drop for TempDatabase {
+    fn drop(&mut self) {
+        remove_temp_database(&self.0);
+    }
 }
 
 fn read_keyfile(dir: &Path) -> Result<Keyfile, VaultError> {
@@ -366,10 +504,257 @@ fn open_unlocked(
     let mut conn = open_database(&db_path, &master.db_key())?;
     run_migrations_with(&mut conn, extra)?;
     let currency = read_installation_currency(&conn)?;
+    ensure_installation_id(&conn)?;
+    read_installation_id(&conn)?;
     Ok(UnlockedVault::new(
         dir.to_path_buf(),
         master,
         conn,
         currency,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keys::derive_password_kek;
+    use crate::snapshot::{open_body, parse_header};
+    use rusqlite::params;
+    use tempfile::TempDir;
+
+    const PASSWORD: &str = "invented-password-for-tests";
+    const NEW_PASSWORD: &str = "invented-new-password-for-tests";
+    const MARKER: &str = "invented-probe-marker-0123456789-abcdefghijklmnop";
+    const CREATED_AT: i64 = 1_765_000_000;
+
+    struct Fixture {
+        profile: TempDir,
+        out: TempDir,
+        vault: UnlockedVault,
+        words: String,
+    }
+
+    impl Fixture {
+        fn export_path(&self) -> PathBuf {
+            self.out.path().join("rentbook.export")
+        }
+
+        fn export(&self) -> Vec<u8> {
+            self.vault
+                .export_to(&self.export_path(), CREATED_AT)
+                .unwrap();
+            fs::read(self.export_path()).unwrap()
+        }
+
+        fn write_probe(&self) {
+            self.vault
+                .connection()
+                .execute(
+                    "INSERT INTO settings (key, value) VALUES ('invented_probe', ?1)",
+                    params![MARKER],
+                )
+                .unwrap();
+        }
+    }
+
+    fn set_up_with(extra: &[Migration]) -> Fixture {
+        let profile = tempfile::tempdir().unwrap();
+        let currency = Currency::new("ILS").unwrap();
+        let pending = begin_setup(
+            profile.path(),
+            currency,
+            PASSWORD,
+            Argon2Params::insecure_for_tests(),
+        )
+        .unwrap();
+        let words = pending.recovery_words().join(" ");
+        let vault = confirm_setup_with(&pending, &words, extra).unwrap();
+        Fixture {
+            profile,
+            out: tempfile::tempdir().unwrap(),
+            vault,
+            words,
+        }
+    }
+
+    fn set_up() -> Fixture {
+        set_up_with(&[])
+    }
+
+    fn opened(fixture: &Fixture, bytes: &[u8]) -> (SnapshotManifest, Zeroizing<Vec<u8>>) {
+        open_body(bytes, &fixture.vault.master.backup_key()).unwrap()
+    }
+
+    fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+        haystack.windows(needle.len()).any(|w| w == needle)
+    }
+
+    #[test]
+    fn inv_s13_export_writes_parseable_snapshot() {
+        let fixture = set_up();
+        let bytes = fixture.export();
+
+        let (header_keyfile, _) = parse_header(&bytes).unwrap();
+        assert_eq!(
+            header_keyfile,
+            read_keyfile(fixture.profile.path()).unwrap()
+        );
+        let (manifest, db) = opened(&fixture, &bytes);
+
+        let conn = fixture.vault.connection();
+        let max_version: i64 = conn
+            .query_row("SELECT max(version) FROM schema_migrations", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        let stored_id: String = conn
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'installation_id'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(manifest.schema_version, max_version);
+        assert_eq!(manifest.app_version, "0.1.0");
+        assert_eq!(manifest.installation_id, stored_id);
+        assert_eq!(manifest.created_at, CREATED_AT);
+        assert_eq!(manifest.db_size, db.len() as u64);
+        assert_eq!(manifest.db_sha256, <[u8; 32]>::from(Sha256::digest(&*db)));
+        assert!(manifest.blob_addresses.is_empty());
+    }
+
+    #[test]
+    fn inv_s13_manifest_counts_caller_migrations() {
+        let extra = [Migration::new(
+            2,
+            "CREATE TABLE invented_extra (id INTEGER);",
+        )];
+        let fixture = set_up_with(&extra);
+
+        let (manifest, _) = opened(&fixture, &fixture.export());
+
+        assert_eq!(manifest.schema_version, 2);
+    }
+
+    #[test]
+    fn inv_s13_export_after_password_change_carries_the_current_wraps() {
+        let mut fixture = set_up();
+        fixture
+            .vault
+            .change_password(PASSWORD, NEW_PASSWORD, Argon2Params::insecure_for_tests())
+            .unwrap();
+
+        let bytes = fixture.export();
+
+        let keyfile_on_disk = fs::read(fixture.profile.path().join(KEYFILE_NAME)).unwrap();
+        assert_eq!(&bytes[6..178], &keyfile_on_disk[6..178]);
+        let (header_keyfile, _) = parse_header(&bytes).unwrap();
+        let master = header_keyfile.open_with_password(NEW_PASSWORD).unwrap();
+        assert_eq!(master.as_bytes(), fixture.vault.master.as_bytes());
+        assert!(matches!(
+            header_keyfile.open_with_password(PASSWORD),
+            Err(VaultError::WrongPassword)
+        ));
+    }
+
+    #[test]
+    fn inv_s13_db_copy_needs_db_key() {
+        let fixture = set_up();
+        fixture.write_probe();
+
+        let (_, db) = opened(&fixture, &fixture.export());
+
+        assert!(!db.starts_with(b"SQLite format 3\0"));
+        let copy_path = fixture.out.path().join("copy.db");
+        fs::write(&copy_path, &*db).unwrap();
+        let copy = open_database(&copy_path, &fixture.vault.master.db_key()).unwrap();
+        let probe: String = copy
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'invented_probe'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(probe, MARKER);
+        drop(copy);
+        assert!(matches!(
+            open_database(&copy_path, &MasterKey::generate().db_key()),
+            Err(VaultError::WrongDatabaseKey)
+        ));
+    }
+
+    #[test]
+    fn inv_s13_export_holds_no_plaintext_secret() {
+        let fixture = set_up();
+        fixture.write_probe();
+        let bytes = fixture.export();
+
+        let keyfile = read_keyfile(fixture.profile.path()).unwrap();
+        let password_kek =
+            derive_password_kek(PASSWORD, keyfile.salt(), &keyfile.argon2_params()).unwrap();
+        let recovery_key = RecoveryKey::from_words(&fixture.words).unwrap();
+        let master = &fixture.vault.master;
+        let (db, blobs, backup) = (master.db_key(), master.blobs_key(), master.backup_key());
+        let secrets: [(&str, &[u8]); 9] = [
+            ("master key", master.as_bytes()),
+            ("password KEK", password_kek.as_bytes()),
+            ("recovery key", recovery_key.as_bytes()),
+            ("db subkey", db.as_bytes()),
+            ("blobs subkey", blobs.as_bytes()),
+            ("backup subkey", backup.as_bytes()),
+            ("password", PASSWORD.as_bytes()),
+            ("recovery phrase", fixture.words.as_bytes()),
+            ("probe row", MARKER.as_bytes()),
+        ];
+        for (name, secret) in secrets {
+            assert!(!contains(&bytes, secret), "export contains the {name}");
+        }
+        // Word pairs, not single words: a three-letter word can turn up by chance in the ciphertext.
+        let words: Vec<&str> = fixture.words.split(' ').collect();
+        for pair in words.windows(2) {
+            let pair = pair.join(" ");
+            assert!(
+                !contains(&bytes, pair.as_bytes()),
+                "export contains {pair:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn inv_s13_second_export_to_the_same_path_replaces_the_first() {
+        let fixture = set_up();
+        let first = fixture.export();
+        fixture.write_probe();
+
+        let second = fixture.export();
+
+        assert_ne!(first, second);
+        let (manifest, db) = opened(&fixture, &second);
+        assert_eq!(manifest.db_size, db.len() as u64);
+        assert_eq!(entries(fixture.out.path()), ["rentbook.export"]);
+    }
+
+    #[test]
+    fn inv_s14_import_restores_the_exported_database_and_keyfile_unchanged() {
+        let fixture = set_up();
+        fixture.write_probe();
+        let bytes = fixture.export();
+        let target = fixture.out.path().join("restored");
+
+        import_with_password(&target, &fixture.export_path(), PASSWORD).unwrap();
+
+        let (_, db) = opened(&fixture, &bytes);
+        assert_eq!(fs::read(target.join(DATABASE_NAME)).unwrap(), *db);
+        let (header_keyfile, _) = parse_header(&bytes).unwrap();
+        assert_eq!(read_keyfile(&target).unwrap(), header_keyfile);
+    }
+
+    fn entries(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
 }

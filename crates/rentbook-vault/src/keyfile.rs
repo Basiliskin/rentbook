@@ -115,6 +115,21 @@ impl Keyfile {
             t_cost: u32::from_le_bytes(*take(&mut rest)?),
             p_cost: u32::from_le_bytes(*take(&mut rest)?),
         };
+        let password_wrap = WrappedKey::from_bytes(take::<WRAPPED_LEN>(&mut rest)?)?;
+        let recovery_wrap = WrappedKey::from_bytes(take::<WRAPPED_LEN>(&mut rest)?)?;
+        if !rest.is_empty() {
+            return Err(VaultError::MalformedKeyfile);
+        }
+        Self::from_parts(salt, argon2_params, password_wrap, recovery_wrap)
+    }
+
+    /// Rejects the same Argon2 parameters `parse` rejects, with `MalformedKeyfile`.
+    pub(crate) fn from_parts(
+        salt: PasswordSalt,
+        argon2_params: Argon2Params,
+        password_wrap: WrappedKey,
+        recovery_wrap: WrappedKey,
+    ) -> Result<Self, VaultError> {
         argon2::Params::new(
             argon2_params.m_cost_kib,
             argon2_params.t_cost,
@@ -122,11 +137,6 @@ impl Keyfile {
             Some(KEY_LEN),
         )
         .map_err(|_| VaultError::MalformedKeyfile)?;
-        let password_wrap = WrappedKey::from_bytes(take::<WRAPPED_LEN>(&mut rest)?)?;
-        let recovery_wrap = WrappedKey::from_bytes(take::<WRAPPED_LEN>(&mut rest)?)?;
-        if !rest.is_empty() {
-            return Err(VaultError::MalformedKeyfile);
-        }
         Ok(Self {
             salt,
             argon2_params,
@@ -138,6 +148,24 @@ impl Keyfile {
     /// Replaces the file at `path` so that it always holds either the complete old keyfile or the complete new one.
     pub fn write_atomic(&self, path: &Path) -> Result<(), VaultError> {
         replace_file_atomically(path, &self.to_bytes(), |_| Ok(()))
+    }
+}
+
+impl Keyfile {
+    pub(crate) fn salt(&self) -> &PasswordSalt {
+        &self.salt
+    }
+
+    pub(crate) fn argon2_params(&self) -> Argon2Params {
+        self.argon2_params
+    }
+
+    pub(crate) fn password_wrap(&self) -> &WrappedKey {
+        &self.password_wrap
+    }
+
+    pub(crate) fn recovery_wrap(&self) -> &WrappedKey {
+        &self.recovery_wrap
     }
 }
 
@@ -159,7 +187,7 @@ fn take<'a, const N: usize>(rest: &mut &'a [u8]) -> Result<&'a [u8; N], VaultErr
     Ok(field)
 }
 
-fn replace_file_atomically(
+pub(crate) fn replace_file_atomically(
     path: &Path,
     bytes: &[u8],
     before_rename: impl FnOnce(&Path) -> io::Result<()>,
@@ -331,6 +359,22 @@ mod tests {
         ));
         let recovered = changed.open_with_recovery_key(&rk).unwrap();
         assert_eq!(recovered.as_bytes(), mk.as_bytes());
+    }
+
+    #[test]
+    fn from_parts_rejects_the_argon2_params_parse_rejects() {
+        let keyfile = sealed(&MasterKey::generate(), &RecoveryKey::generate());
+        let zero_memory = Argon2Params {
+            m_cost_kib: 0,
+            ..keyfile.argon2_params
+        };
+        let result = Keyfile::from_parts(
+            keyfile.salt,
+            zero_memory,
+            keyfile.password_wrap.clone(),
+            keyfile.recovery_wrap.clone(),
+        );
+        assert!(matches!(result, Err(VaultError::MalformedKeyfile)));
     }
 
     proptest! {
