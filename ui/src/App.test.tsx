@@ -12,6 +12,8 @@ type Handlers = Partial<Record<CommandName, () => Promise<unknown>>>;
 let status: SessionStatus;
 let handlers: Handlers;
 
+const OPENING_COMMANDS: CommandName[] = ["confirm_setup", "unlock_with_password", "set_new_password"];
+
 beforeEach(() => {
   vi.useFakeTimers();
   status = "unlocked";
@@ -21,6 +23,8 @@ beforeEach(() => {
     const handler = handlers[command];
     if (handler) return handler();
     if (command === "session_state") return Promise.resolve(status);
+    if (command === "list_properties") return Promise.resolve([]);
+    if (OPENING_COMMANDS.includes(command)) return Promise.resolve({ activationWarning: null });
     return Promise.resolve(undefined);
   }) as typeof call);
 });
@@ -120,4 +124,26 @@ test("no activity is reported after locking", async () => {
   fireEvent.keyDown(window, { key: "a" });
   fireEvent.wheel(window);
   expect(calls("record_activity")).toBe(0);
+});
+
+async function unlockWithPassword() {
+  fireEvent.change(screen.getByLabelText("Password"), { target: { value: "correct horse" } });
+  fireEvent.click(screen.getByRole("button", { name: "Unlock" }));
+  await act(async () => {});
+}
+
+test("an activation warning from unlocking is shown on Home and cleared by the next clean unlock", async () => {
+  status = "locked";
+  handlers.unlock_with_password = () => Promise.resolve({ activationWarning: "leases not activated" });
+  await launch();
+  await unlockWithPassword();
+  expect(heading("Vault unlocked")).not.toBeNull();
+  expect(screen.getByRole("alert").textContent).toBe("leases not activated");
+
+  fireEvent.click(screen.getByRole("button", { name: "Lock" }));
+  await act(async () => {});
+  handlers.unlock_with_password = () => Promise.resolve({ activationWarning: null });
+  await unlockWithPassword();
+  expect(heading("Vault unlocked")).not.toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
 });

@@ -37,6 +37,8 @@ pub(crate) enum MappingError {
     UnknownAllocationKind(String),
     #[error("stored position {0} is negative")]
     NegativePosition(i64),
+    #[error("stored {column} {value} is out of range")]
+    OutOfRange { column: &'static str, value: i64 },
     #[error(transparent)]
     Money(#[from] MoneyError),
     #[error(transparent)]
@@ -59,6 +61,16 @@ pub(crate) fn position_to_sql(position: usize) -> Result<i64, MappingError> {
 
 pub(crate) fn position_from_sql(stored: i64) -> Result<usize, MappingError> {
     usize::try_from(stored).map_err(|_| MappingError::NegativePosition(stored))
+}
+
+pub(crate) fn count_from_sql<T: TryFrom<i64>>(
+    column: &'static str,
+    stored: i64,
+) -> Result<T, MappingError> {
+    T::try_from(stored).map_err(|_| MappingError::OutOfRange {
+        column,
+        value: stored,
+    })
 }
 
 pub(crate) fn due_day_from_sql(stored: i64) -> Result<u8, MappingError> {
@@ -164,6 +176,20 @@ mod tests {
             position_from_sql(-1),
             Err(MappingError::NegativePosition(-1))
         ));
+    }
+
+    #[test]
+    fn counts_read_back_only_when_they_fit_their_type() {
+        assert_eq!(count_from_sql::<u8>("beds", 3).unwrap(), 3);
+        assert_eq!(count_from_sql::<u32>("area_sqm", 85).unwrap(), 85);
+        assert!(matches!(
+            count_from_sql::<u8>("beds", 256),
+            Err(MappingError::OutOfRange {
+                column: "beds",
+                value: 256
+            })
+        ));
+        assert!(count_from_sql::<u32>("area_sqm", -1).is_err());
     }
 
     #[test]

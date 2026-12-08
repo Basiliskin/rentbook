@@ -6,7 +6,7 @@ use zeroize::Zeroizing;
 
 use super::join_failed;
 use crate::error::CommandError;
-use crate::session::Session;
+use crate::session::{Opened, Session};
 
 #[tauri::command]
 pub async fn recover_with_words(
@@ -24,7 +24,7 @@ pub async fn recover_with_words(
 pub async fn set_new_password(
     session: State<'_, Arc<Session>>,
     new_password: String,
-) -> Result<(), CommandError> {
+) -> Result<Opened, CommandError> {
     let new_password = Zeroizing::new(new_password);
     let session = Arc::clone(&session);
     spawn_blocking(move || session.set_new_password(&new_password))

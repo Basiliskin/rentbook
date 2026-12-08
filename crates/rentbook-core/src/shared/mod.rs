@@ -8,6 +8,6 @@ mod rent_period;
 
 pub use clock::{Clock, FixedClock};
 pub use date_range::{DateRange, DateRangeError};
-pub use ids::{LeaseId, LedgerEntryId, TenantId, UnitId};
+pub use ids::{LeaseId, LedgerEntryId, PropertyId, TenantId, UnitId};
 pub use money::{Currency, Money, MoneyError};
 pub use rent_period::{RentPeriod, RentPeriodError};

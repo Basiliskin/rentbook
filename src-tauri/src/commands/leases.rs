@@ -1,0 +1,253 @@
+use std::sync::Arc;
+
+use rentbook_core::application::{AppError, UnitOfWorkTransaction};
+use rentbook_core::leasing::application::{self as use_cases, LeaseRepository};
+use rentbook_core::leasing::domain::{
+    EndReason, Lease, LeaseStatus, LeasingError, LeasingEvent, NewLease,
+};
+use rentbook_core::properties::application::RepositoryUnitLookup;
+use rentbook_core::shared::{DateRange, LeaseId, Money, RentPeriod, TenantId, UnitId};
+use rentbook_store::SqliteUnitOfWork;
+use serde::{Deserialize, Serialize};
+use tauri::async_runtime::spawn_blocking;
+use tauri::State;
+use time::{Date, Month};
+
+use super::join_failed;
+use crate::error::CommandError;
+use crate::session::Session;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum LeaseDisplayStatus {
+    Draft,
+    Signed,
+    Active,
+    Ended,
+    Cancelled,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LeaseRowDto {
+    pub id: u64,
+    pub unit_id: u64,
+    pub tenant_ids: Vec<u64>,
+    pub start: String,
+    pub end: String,
+    pub current_rent: i64,
+    pub currency: String,
+    pub due_day: u8,
+    pub deposit: i64,
+    pub display_status: LeaseDisplayStatus,
+    pub is_holdover: bool,
+}
+
+/// The terms a landlord enters for a new lease. Amounts are integer minor units in the
+/// installation currency; dates are `YYYY-MM-DD`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LeaseTerms {
+    pub unit_id: u64,
+    pub tenant_ids: Vec<u64>,
+    pub start: String,
+    pub end: String,
+    pub rent: i64,
+    pub due_day: u8,
+    pub deposit: i64,
+}
+
+#[tauri::command]
+pub async fn list_leases(
+    session: State<'_, Arc<Session>>,
+) -> Result<Vec<LeaseRowDto>, CommandError> {
+    let session = Arc::clone(&session);
+    spawn_blocking(move || list_leases_in(&session))
+        .await
+        .map_err(join_failed)?
+}
+
+#[tauri::command]
+pub async fn draft_lease(
+    session: State<'_, Arc<Session>>,
+    terms: LeaseTerms,
+) -> Result<u64, CommandError> {
+    let session = Arc::clone(&session);
+    spawn_blocking(move || draft_lease_in(&session, terms))
+        .await
+        .map_err(join_failed)?
+}
+
+#[tauri::command]
+pub async fn sign_lease(
+    session: State<'_, Arc<Session>>,
+    lease_id: u64,
+) -> Result<(), CommandError> {
+    let session = Arc::clone(&session);
+    spawn_blocking(move || sign_lease_in(&session, lease_id))
+        .await
+        .map_err(join_failed)?
+}
+
+#[tauri::command]
+pub async fn cancel_lease(
+    session: State<'_, Arc<Session>>,
+    lease_id: u64,
+) -> Result<(), CommandError> {
+    let session = Arc::clone(&session);
+    spawn_blocking(move || cancel_lease_in(&session, lease_id))
+        .await
+        .map_err(join_failed)?
+}
+
+/// Every lease, ordered by id, with status, holdover and rent as of the session's today.
+pub fn list_leases_in(session: &Session) -> Result<Vec<LeaseRowDto>, CommandError> {
+    session.with_store(|store, today| {
+        let mut leases = on_leases(store, |tx| Ok((tx.parts().0.all()?, Vec::new())))?;
+        leases.sort_by_key(Lease::id);
+        Ok(leases.iter().map(|lease| lease_row(lease, today)).collect())
+    })
+}
+
+/// Drafts in the installation currency; the unit and tenant checks and the insert are one run.
+pub fn draft_lease_in(session: &Session, terms: LeaseTerms) -> Result<u64, CommandError> {
+    let term = parse_term(&terms.start, &terms.end)?;
+    session.with_store(|store, _| {
+        let currency = store.installation();
+        let money =
+            |minor| Money::new(minor, currency, currency).map_err(|_| CommandError::internal());
+        let (rent, deposit) = (money(terms.rent)?, money(terms.deposit)?);
+        on_leases(store, |tx| {
+            let id = LeaseRepository::next_id(tx)?;
+            let new = NewLease {
+                id,
+                unit_id: UnitId::from_raw(terms.unit_id),
+                tenant_ids: terms
+                    .tenant_ids
+                    .iter()
+                    .copied()
+                    .map(TenantId::from_raw)
+                    .collect(),
+                term,
+                rent,
+                due_day: terms.due_day,
+                deposit,
+            };
+            let (leases, properties, tenants) = tx.lease_drafting();
+            let events =
+                use_cases::draft_lease(leases, &RepositoryUnitLookup(properties), tenants, new)?;
+            Ok((id.raw(), events))
+        })
+    })
+}
+
+pub fn sign_lease_in(session: &Session, lease_id: u64) -> Result<(), CommandError> {
+    session.with_store(|store, today| {
+        on_leases(store, |tx| {
+            let events = use_cases::sign_lease(tx.parts().0, LeaseId::from_raw(lease_id), today)?;
+            Ok(((), events))
+        })
+    })
+}
+
+/// Only a Signed lease whose start date has not yet come can be cancelled.
+pub fn cancel_lease_in(session: &Session, lease_id: u64) -> Result<(), CommandError> {
+    session.with_store(|store, today| {
+        on_leases(store, |tx| {
+            let events = use_cases::cancel_lease(tx.parts().0, LeaseId::from_raw(lease_id), today)?;
+            Ok(((), events))
+        })
+    })
+}
+
+fn on_leases<T>(
+    store: &mut SqliteUnitOfWork<'_>,
+    work: impl FnOnce(&mut dyn UnitOfWorkTransaction) -> Result<(T, Vec<LeasingEvent>), AppError>,
+) -> Result<T, CommandError> {
+    store.run(work, &[]).map_err(CommandError::from)
+}
+
+fn lease_row(lease: &Lease, today: Date) -> LeaseRowDto {
+    let term = lease.term();
+    let rent = current_rent(lease, today);
+    LeaseRowDto {
+        id: lease.id().raw(),
+        unit_id: lease.unit_id().raw(),
+        tenant_ids: lease.tenant_ids().iter().map(|id| id.raw()).collect(),
+        start: iso_date(term.start()),
+        end: iso_date(term.end()),
+        current_rent: rent.minor(),
+        currency: rent.currency().as_str().to_owned(),
+        due_day: lease.due_day(),
+        deposit: lease.deposit().minor(),
+        display_status: display_status(lease),
+        is_holdover: lease.is_holdover(today),
+    }
+}
+
+fn display_status(lease: &Lease) -> LeaseDisplayStatus {
+    match (lease.status(), lease.end_reason()) {
+        (LeaseStatus::Draft, _) => LeaseDisplayStatus::Draft,
+        (LeaseStatus::Signed, _) => LeaseDisplayStatus::Signed,
+        (LeaseStatus::Active, _) => LeaseDisplayStatus::Active,
+        (LeaseStatus::Ended, Some(EndReason::Cancelled)) => LeaseDisplayStatus::Cancelled,
+        (LeaseStatus::Ended, _) => LeaseDisplayStatus::Ended,
+    }
+}
+
+/// A lease that has not started yet has no rent for today's period, so it shows its first rent.
+fn current_rent(lease: &Lease, today: Date) -> Money {
+    let schedule = lease.rent_schedule();
+    RentPeriod::of(today)
+        .ok()
+        .and_then(|period| schedule.rent_for(period))
+        .unwrap_or_else(|| schedule.entries()[0].amount())
+}
+
+fn iso_date(date: Date) -> String {
+    format!(
+        "{:04}-{:02}-{:02}",
+        date.year(),
+        u8::from(date.month()),
+        date.day()
+    )
+}
+
+fn parse_term(start: &str, end: &str) -> Result<DateRange, CommandError> {
+    let (start, end) = (parse_date(start)?, parse_date(end)?);
+    DateRange::new(start, end)
+        .map_err(|_| AppError::from(LeasingError::TermStartNotBeforeEnd { start, end }).into())
+}
+
+fn parse_date(text: &str) -> Result<Date, CommandError> {
+    let invalid = || CommandError::validation("enter each date as YYYY-MM-DD");
+    let mut parts = text.trim().splitn(3, '-');
+    let mut next = || parts.next().ok_or_else(invalid);
+    let (year, month, day) = (next()?, next()?, next()?);
+    if year.len() != 4 || month.len() != 2 || day.len() != 2 {
+        return Err(invalid());
+    }
+    let year: i32 = year.parse().map_err(|_| invalid())?;
+    let month: u8 = month.parse().map_err(|_| invalid())?;
+    let day: u8 = day.parse().map_err(|_| invalid())?;
+    let month = Month::try_from(month).map_err(|_| invalid())?;
+    Date::from_calendar_date(year, month, day).map_err(|_| invalid())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn iso_dates_round_trip() {
+        let date = Date::from_calendar_date(2026, Month::January, 5).unwrap();
+        assert_eq!(iso_date(date), "2026-01-05");
+        assert_eq!(parse_date("2026-01-05").unwrap(), date);
+    }
+
+    #[test]
+    fn malformed_dates_are_a_validation_refusal() {
+        for text in ["2026-1-05", "2026-02-30", "05/01/2026", "2026-01", ""] {
+            assert!(parse_date(text).is_err(), "{text}");
+        }
+    }
+}

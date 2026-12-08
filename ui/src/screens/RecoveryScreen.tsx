@@ -8,7 +8,7 @@ interface RecoveryScreenProps {
   call: Call;
   step: RecoveryStep;
   onRecovered: () => void;
-  onUnlocked: () => void;
+  onUnlocked: (activationWarning: string | null) => void;
   onLeave: () => void;
 }
 
@@ -111,7 +111,7 @@ function WordsStep({ call, onRecovered, onBack }: WordsStepProps) {
 
 interface NewPasswordStepProps {
   call: Call;
-  onUnlocked: () => void;
+  onUnlocked: (activationWarning: string | null) => void;
   onLeft: () => void;
 }
 
@@ -138,8 +138,8 @@ function NewPasswordStep({ call, onUnlocked, onLeft }: NewPasswordStepProps) {
     setBusy(true);
     setError(null);
     try {
-      await call("set_new_password", { newPassword: typed });
-      onUnlocked();
+      const { activationWarning } = await call("set_new_password", { newPassword: typed });
+      onUnlocked(activationWarning);
     } catch (failure) {
       setError(errorMessage(failure));
       setBusy(false);

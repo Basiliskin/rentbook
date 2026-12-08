@@ -36,6 +36,9 @@ impl From<StoreError> for LeaseRepositoryError {
 pub struct SqliteLeaseRepository<'c> {
     conn: &'c Connection,
     installation: Currency,
+    /// Keeps `next_id` from handing out an id this repository removed, as the in-memory stage
+    /// does for a staged removal.
+    highest_removed: Option<u64>,
 }
 
 struct LeaseRow {
@@ -72,7 +75,11 @@ impl LeaseRow {
 
 impl<'c> SqliteLeaseRepository<'c> {
     pub fn new(conn: &'c Connection, installation: Currency) -> Self {
-        Self { conn, installation }
+        Self {
+            conn,
+            installation,
+            highest_removed: None,
+        }
     }
 
     fn select(&self, filter: &str, params: impl Params) -> Result<Vec<Lease>, StoreError> {
@@ -270,7 +277,9 @@ impl LeaseRepository for SqliteLeaseRepository<'_> {
     }
 
     fn remove(&mut self, id: LeaseId) -> Result<(), LeaseRepositoryError> {
-        Ok(self.in_savepoint(|| self.delete(id))?)
+        self.in_savepoint(|| self.delete(id))?;
+        self.highest_removed = self.highest_removed.max(Some(id.raw()));
+        Ok(())
     }
 
     fn leases_on_unit(&self, unit_id: UnitId) -> Result<Vec<Lease>, LeaseRepositoryError> {
@@ -280,5 +289,18 @@ impl LeaseRepository for SqliteLeaseRepository<'_> {
 
     fn all(&self) -> Result<Vec<Lease>, LeaseRepositoryError> {
         Ok(self.select("", [])?)
+    }
+
+    fn next_id(&self) -> Result<LeaseId, LeaseRepositoryError> {
+        let stored: Option<i64> = self
+            .conn
+            .query_row("SELECT MAX(id) FROM leasing_lease", [], |row| row.get(0))
+            .map_err(StoreError::from)?;
+        let stored = stored
+            .map(id_from_sql)
+            .transpose()
+            .map_err(StoreError::from)?;
+        let highest = stored.max(self.highest_removed);
+        Ok(LeaseId::from_raw(highest.map_or(1, |id| id + 1)))
     }
 }

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-edit-tenant"
+description = "Enables the edit_tenant command without any pre-configured scope."
+commands.allow = ["edit_tenant"]
+
+[[permission]]
+identifier = "deny-edit-tenant"
+description = "Denies the edit_tenant command without any pre-configured scope."
+commands.deny = ["edit_tenant"]

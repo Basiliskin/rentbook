@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-sign-lease"
+description = "Enables the sign_lease command without any pre-configured scope."
+commands.allow = ["sign_lease"]
+
+[[permission]]
+identifier = "deny-sign-lease"
+description = "Denies the sign_lease command without any pre-configured scope."
+commands.deny = ["sign_lease"]

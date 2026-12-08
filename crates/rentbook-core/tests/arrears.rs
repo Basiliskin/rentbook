@@ -1,3 +1,4 @@
+use rentbook_core::application::contract::{InMemoryTenants, KnownUnits};
 use rentbook_core::application::{AppError, InMemoryUnitOfWork};
 use rentbook_core::billing::application::{
     arrears, post_due_rent, write_off, ArrearsRow, OverdueCharge,
@@ -56,12 +57,16 @@ fn add_active_lease(uow: &mut InMemoryUnitOfWork, spec: LeaseSpec) {
     uow.run(
         |tx| {
             let (leases, _) = tx.parts();
+            let unit_id = UnitId::from_raw(spec.id * 10);
+            let tenant_id = TenantId::from_raw(spec.id * 100);
             draft_lease(
                 leases,
+                &KnownUnits::new([unit_id]),
+                &InMemoryTenants::with_ids([tenant_id]),
                 NewLease {
                     id: lease(spec.id),
-                    unit_id: UnitId::from_raw(spec.id * 10),
-                    tenant_ids: vec![TenantId::from_raw(spec.id * 100)],
+                    unit_id,
+                    tenant_ids: vec![tenant_id],
                     term: DateRange::new(spec.start, spec.end).unwrap(),
                     rent: shekels(spec.rent),
                     due_day: spec.due_day,

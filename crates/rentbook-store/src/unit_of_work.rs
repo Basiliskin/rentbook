@@ -1,12 +1,19 @@
 use rentbook_core::application::{AppError, EventHandler, UnitOfWorkTransaction};
 use rentbook_core::billing::application::{LeaseLedgerRepository, LedgerRepositoryError};
 use rentbook_core::billing::domain::LeaseLedger;
-use rentbook_core::leasing::application::{LeaseRepository, LeaseRepositoryError};
-use rentbook_core::leasing::domain::Lease;
-use rentbook_core::shared::{Currency, LeaseId, UnitId};
+use rentbook_core::leasing::application::{
+    LeaseRepository, LeaseRepositoryError, TenantRepository, TenantRepositoryError,
+};
+use rentbook_core::leasing::domain::{Lease, Tenant};
+use rentbook_core::properties::application::{PropertyRepository, PropertyRepositoryError};
+use rentbook_core::properties::domain::Property;
+use rentbook_core::shared::{Currency, LeaseId, PropertyId, TenantId, UnitId};
 use rusqlite::Connection;
 
-use crate::{SqliteLeaseLedgerRepository, SqliteLeaseRepository};
+use crate::{
+    SqliteLeaseLedgerRepository, SqliteLeaseRepository, SqlitePropertyRepository,
+    SqliteTenantRepository,
+};
 
 /// Runs one command and its event handlers inside a single SQLite transaction on a borrowed
 /// vault connection: everything commits together, or the transaction is dropped and rolls back.
@@ -18,6 +25,10 @@ pub struct SqliteUnitOfWork<'c> {
 impl<'c> SqliteUnitOfWork<'c> {
     pub fn new(conn: &'c mut Connection, installation: Currency) -> Self {
         Self { conn, installation }
+    }
+
+    pub fn installation(&self) -> Currency {
+        self.installation
     }
 
     pub fn run<T, E, C>(
@@ -33,6 +44,8 @@ impl<'c> SqliteUnitOfWork<'c> {
             let mut views = SqliteTransaction {
                 leases: SqliteLeaseRepository::new(&tx, self.installation),
                 ledgers: SqliteLeaseLedgerRepository::new(&tx, self.installation),
+                properties: SqlitePropertyRepository::new(&tx),
+                tenants: SqliteTenantRepository::new(&tx),
             };
             let (value, events) = command(&mut views)?;
             for event in &events {
@@ -54,11 +67,31 @@ fn storage_fault(error: rusqlite::Error) -> AppError {
 struct SqliteTransaction<'t> {
     leases: SqliteLeaseRepository<'t>,
     ledgers: SqliteLeaseLedgerRepository<'t>,
+    properties: SqlitePropertyRepository<'t>,
+    tenants: SqliteTenantRepository<'t>,
 }
 
 impl UnitOfWorkTransaction for SqliteTransaction<'_> {
     fn parts(&mut self) -> (&mut dyn LeaseRepository, &mut dyn LeaseLedgerRepository) {
         (&mut self.leases, &mut self.ledgers)
+    }
+
+    fn properties(&mut self) -> &mut dyn PropertyRepository {
+        &mut self.properties
+    }
+
+    fn tenants(&mut self) -> &mut dyn TenantRepository {
+        &mut self.tenants
+    }
+
+    fn lease_drafting(
+        &mut self,
+    ) -> (
+        &mut dyn LeaseRepository,
+        &dyn PropertyRepository,
+        &dyn TenantRepository,
+    ) {
+        (&mut self.leases, &self.properties, &self.tenants)
     }
 }
 
@@ -86,6 +119,10 @@ impl LeaseRepository for SqliteTransaction<'_> {
     fn all(&self) -> Result<Vec<Lease>, LeaseRepositoryError> {
         LeaseRepository::all(&self.leases)
     }
+
+    fn next_id(&self) -> Result<LeaseId, LeaseRepositoryError> {
+        LeaseRepository::next_id(&self.leases)
+    }
 }
 
 impl LeaseLedgerRepository for SqliteTransaction<'_> {
@@ -99,5 +136,60 @@ impl LeaseLedgerRepository for SqliteTransaction<'_> {
 
     fn all(&self) -> Result<Vec<LeaseLedger>, LedgerRepositoryError> {
         LeaseLedgerRepository::all(&self.ledgers)
+    }
+}
+
+impl PropertyRepository for SqliteTransaction<'_> {
+    fn get(&self, id: PropertyId) -> Result<Option<Property>, PropertyRepositoryError> {
+        PropertyRepository::get(&self.properties, id)
+    }
+
+    fn insert(&mut self, property: Property) -> Result<(), PropertyRepositoryError> {
+        PropertyRepository::insert(&mut self.properties, property)
+    }
+
+    fn save(&mut self, property: Property) -> Result<(), PropertyRepositoryError> {
+        PropertyRepository::save(&mut self.properties, property)
+    }
+
+    fn all(&self) -> Result<Vec<Property>, PropertyRepositoryError> {
+        PropertyRepository::all(&self.properties)
+    }
+
+    fn property_with_unit(
+        &self,
+        unit_id: UnitId,
+    ) -> Result<Option<Property>, PropertyRepositoryError> {
+        self.properties.property_with_unit(unit_id)
+    }
+
+    fn next_property_id(&self) -> Result<PropertyId, PropertyRepositoryError> {
+        self.properties.next_property_id()
+    }
+
+    fn next_unit_id(&self) -> Result<UnitId, PropertyRepositoryError> {
+        self.properties.next_unit_id()
+    }
+}
+
+impl TenantRepository for SqliteTransaction<'_> {
+    fn get(&self, id: TenantId) -> Result<Option<Tenant>, TenantRepositoryError> {
+        TenantRepository::get(&self.tenants, id)
+    }
+
+    fn insert(&mut self, tenant: Tenant) -> Result<(), TenantRepositoryError> {
+        TenantRepository::insert(&mut self.tenants, tenant)
+    }
+
+    fn save(&mut self, tenant: Tenant) -> Result<(), TenantRepositoryError> {
+        TenantRepository::save(&mut self.tenants, tenant)
+    }
+
+    fn all(&self) -> Result<Vec<Tenant>, TenantRepositoryError> {
+        TenantRepository::all(&self.tenants)
+    }
+
+    fn next_id(&self) -> Result<TenantId, TenantRepositoryError> {
+        TenantRepository::next_id(&self.tenants)
     }
 }

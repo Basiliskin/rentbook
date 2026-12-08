@@ -11,6 +11,18 @@
     "allow-recover-with-words",
     "allow-set-new-password",
     "allow-lock",
-    "allow-record-activity"
+    "allow-record-activity",
+    "allow-list-properties",
+    "allow-add-property",
+    "allow-edit-property",
+    "allow-add-unit",
+    "allow-edit-unit",
+    "allow-list-tenants",
+    "allow-add-tenant",
+    "allow-edit-tenant",
+    "allow-list-leases",
+    "allow-draft-lease",
+    "allow-sign-lease",
+    "allow-cancel-lease"
   ]
 }

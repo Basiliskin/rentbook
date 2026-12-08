@@ -5,7 +5,7 @@ import { UnlockScreen } from "./UnlockScreen";
 
 afterEach(cleanup);
 
-function renderUnlock(result: Promise<void>) {
+function renderUnlock(result: Promise<unknown>) {
   const call = vi.fn(() => result);
   const onUnlocked = vi.fn();
   render(<UnlockScreen call={call as unknown as Call} onUnlocked={onUnlocked} onRecover={vi.fn()} />);
@@ -16,10 +16,10 @@ function renderUnlock(result: Promise<void>) {
 }
 
 test("a correct password unlocks and clears the field", async () => {
-  const { call, onUnlocked, field } = renderUnlock(Promise.resolve());
+  const { call, onUnlocked, field } = renderUnlock(Promise.resolve({ activationWarning: null }));
   expect(field.value).toBe("");
   expect(field.type).toBe("password");
-  await vi.waitFor(() => expect(onUnlocked).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(onUnlocked).toHaveBeenCalledWith(null));
   expect(call).toHaveBeenCalledWith("unlock_with_password", { password: "correct horse" });
 });
 
@@ -31,4 +31,9 @@ test("a wrong password shows a clear message and stays on Unlock", async () => {
   expect(field.value).toBe("");
   expect(screen.getByRole("heading", { name: "Unlock Rentbook" })).toBeDefined();
   expect(onUnlocked).not.toHaveBeenCalled();
+});
+
+test("an activation warning from the unlock is handed on", async () => {
+  const { onUnlocked } = renderUnlock(Promise.resolve({ activationWarning: "leases not activated" }));
+  await vi.waitFor(() => expect(onUnlocked).toHaveBeenCalledWith("leases not activated"));
 });

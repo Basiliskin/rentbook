@@ -2,11 +2,14 @@ use rentbook_core::application::contract::UnitOfWorkHarness;
 use rentbook_core::application::{AppError, EventHandler, UnitOfWorkTransaction};
 use rentbook_core::billing::application::LeaseLedgerRepository;
 use rentbook_core::billing::domain::LeaseLedger;
-use rentbook_core::leasing::application::LeaseRepository;
-use rentbook_core::leasing::domain::{Lease, NewLease};
+use rentbook_core::leasing::application::{LeaseRepository, TenantRepository};
+use rentbook_core::leasing::domain::{Lease, NewLease, Tenant};
+use rentbook_core::properties::application::PropertyRepository;
+use rentbook_core::properties::domain::Property;
 use rentbook_core::shared::{Currency, DateRange, LeaseId, Money, RentPeriod, TenantId, UnitId};
 use rentbook_store::{
-    migrations, SqliteLeaseLedgerRepository, SqliteLeaseRepository, SqliteUnitOfWork,
+    migrations, SqliteLeaseLedgerRepository, SqliteLeaseRepository, SqlitePropertyRepository,
+    SqliteTenantRepository, SqliteUnitOfWork,
 };
 use rentbook_vault::{
     begin_setup, confirm_setup_with, unlock_with_password_with, Argon2Params, UnlockedVault,
@@ -62,6 +65,14 @@ impl UnitOfWorkHarness for SqliteHarness {
     fn committed_ledgers(&self) -> Vec<LeaseLedger> {
         let repo = SqliteLeaseLedgerRepository::new(self.vault.connection(), ils());
         LeaseLedgerRepository::all(&repo).unwrap()
+    }
+
+    fn committed_properties(&self) -> Vec<Property> {
+        PropertyRepository::all(&SqlitePropertyRepository::new(self.vault.connection())).unwrap()
+    }
+
+    fn committed_tenants(&self) -> Vec<Tenant> {
+        TenantRepository::all(&SqliteTenantRepository::new(self.vault.connection())).unwrap()
     }
 }
 

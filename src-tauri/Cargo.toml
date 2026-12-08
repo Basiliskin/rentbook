@@ -17,6 +17,8 @@ rentbook-vault = { path = "../crates/rentbook-vault" }
 rentbook-store = { path = "../crates/rentbook-store" }
 tauri = { version = "=2.13.0", features = [] }
 serde = { version = "=1.0.229", features = ["derive"] }
+chrono = { version = "=0.4.45", default-features = false, features = ["clock"] }
+time = { version = "=0.3.55", default-features = false }
 zeroize = "=1.9.2"
 
 [dev-dependencies]

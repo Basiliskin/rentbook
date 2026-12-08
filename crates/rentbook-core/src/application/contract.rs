@@ -6,9 +6,21 @@ use time::{Date, Month};
 
 use crate::billing::application::LeaseLedgerRepository;
 use crate::billing::domain::LeaseLedger;
-use crate::leasing::application::{LeaseRepository, LeaseRepositoryError};
-use crate::leasing::domain::{Lease, LeaseStatus, NewLease};
-use crate::shared::{Currency, DateRange, LeaseId, Money, RentPeriod, TenantId, UnitId};
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::leasing::application::{
+    add_tenant, draft_lease, LeaseRepository, LeaseRepositoryError, TenantRepository,
+    TenantRepositoryError,
+};
+use crate::leasing::domain::{Lease, LeaseStatus, NewLease, Tenant, TenantDetails};
+use crate::properties::application::{
+    add_property, add_unit, PropertyRepositoryError, RepositoryUnitLookup, UnitLookup,
+    UnitLookupError,
+};
+use crate::properties::domain::{Address, Property, PropertyParts, UnitParts, UnitSpecs};
+use crate::shared::{
+    Currency, DateRange, LeaseId, Money, PropertyId, RentPeriod, TenantId, UnitId,
+};
 
 use super::{AppError, EventHandler, UnitOfWorkTransaction};
 
@@ -29,6 +41,12 @@ pub trait UnitOfWorkHarness: Sized {
 
     /// Every committed ledger, in `LeaseId` order.
     fn committed_ledgers(&self) -> Vec<LeaseLedger>;
+
+    /// Every committed property, in `PropertyId` order.
+    fn committed_properties(&self) -> Vec<Property>;
+
+    /// Every committed tenant, in `TenantId` order.
+    fn committed_tenants(&self) -> Vec<Tenant>;
 
     fn seeded(leases: Vec<Lease>, ledgers: Vec<LeaseLedger>) -> Self {
         let mut harness = Self::empty();
@@ -68,6 +86,12 @@ macro_rules! unit_of_work_contract {
             leases_on_unit_includes_staged_leases_and_excludes_staged_removals,
             all_ledgers_include_staged_saves_in_lease_id_order,
             all_ledgers_exclude_saves_from_a_failed_command,
+            staged_properties_and_tenants_are_read_inside_the_run_and_committed_with_it,
+            failing_command_leaves_properties_and_tenants_unchanged,
+            inserting_an_existing_property_or_tenant_id_is_rejected_and_changes_nothing,
+            saving_a_property_or_tenant_never_inserted_is_not_found,
+            next_ids_count_committed_and_staged_rows_including_staged_removals,
+            draft_lease_sees_a_unit_and_tenant_added_earlier_in_the_same_run,
         );
     };
     (@cases $harness:ty; $($case:ident),+ $(,)?) => {
@@ -470,4 +494,366 @@ pub fn all_ledgers_exclude_saves_from_a_failed_command<H: UnitOfWorkHarness>() {
             no_handlers(),
         )
         .unwrap();
+}
+
+fn property(raw: u64, units: &[(u64, &str)]) -> Property {
+    Property::restore(PropertyParts {
+        id: PropertyId::from_raw(raw),
+        address_lines: vec![format!("{raw} Herzl St"), "Haifa".into()],
+        units: units
+            .iter()
+            .map(|&(unit, label)| UnitParts {
+                id: UnitId::from_raw(unit),
+                label: label.into(),
+                specs: UnitSpecs::default(),
+            })
+            .collect(),
+    })
+    .unwrap()
+}
+
+fn tenant(raw: u64, name: &str) -> Tenant {
+    let details = TenantDetails {
+        display_name: name.into(),
+        ..TenantDetails::default()
+    };
+    Tenant::new(TenantId::from_raw(raw), details).unwrap()
+}
+
+type PeopleSnapshot = (Vec<Property>, Vec<Tenant>);
+
+fn people<H: UnitOfWorkHarness>(harness: &H) -> PeopleSnapshot {
+    (harness.committed_properties(), harness.committed_tenants())
+}
+
+fn seeded_with_people<H: UnitOfWorkHarness>(properties: Vec<Property>, tenants: Vec<Tenant>) -> H {
+    let mut harness = H::empty();
+    harness
+        .run(
+            |tx| {
+                for property in properties {
+                    tx.properties().insert(property)?;
+                }
+                for tenant in tenants {
+                    tx.tenants().insert(tenant)?;
+                }
+                Ok(((), no_events()))
+            },
+            no_handlers(),
+        )
+        .expect("seeding properties and tenants");
+    harness
+}
+
+pub fn staged_properties_and_tenants_are_read_inside_the_run_and_committed_with_it<
+    H: UnitOfWorkHarness,
+>() {
+    let mut harness: H = seeded_with_people(vec![property(1, &[(10, "A")])], vec![]);
+
+    harness
+        .run(
+            |tx| {
+                tx.properties().insert(property(2, &[(20, "Ground")]))?;
+                tx.tenants().insert(tenant(5, "Dana"))?;
+
+                assert_eq!(
+                    tx.properties().get(PropertyId::from_raw(2)),
+                    Ok(Some(property(2, &[(20, "Ground")])))
+                );
+                assert_eq!(
+                    tx.properties().property_with_unit(UnitId::from_raw(20)),
+                    Ok(Some(property(2, &[(20, "Ground")])))
+                );
+                let ids: Vec<PropertyId> =
+                    tx.properties().all()?.iter().map(Property::id).collect();
+                assert_eq!(ids, vec![PropertyId::from_raw(1), PropertyId::from_raw(2)]);
+                assert_eq!(
+                    tx.tenants().get(TenantId::from_raw(5)),
+                    Ok(Some(tenant(5, "Dana")))
+                );
+                assert_eq!(tx.tenants().all(), Ok(vec![tenant(5, "Dana")]));
+                Ok(((), no_events()))
+            },
+            no_handlers(),
+        )
+        .unwrap();
+
+    assert_eq!(
+        people(&harness),
+        (
+            vec![property(1, &[(10, "A")]), property(2, &[(20, "Ground")])],
+            vec![tenant(5, "Dana")]
+        )
+    );
+}
+
+pub fn failing_command_leaves_properties_and_tenants_unchanged<H: UnitOfWorkHarness>() {
+    let mut harness: H =
+        seeded_with_people(vec![property(1, &[(10, "A")])], vec![tenant(5, "Dana")]);
+    let before = people(&harness);
+
+    let result: Result<(), AppError> = harness.run(
+        |tx| {
+            add_unit(
+                tx.properties(),
+                PropertyId::from_raw(1),
+                "B",
+                UnitSpecs::default(),
+            )?;
+            tx.properties().insert(property(2, &[(20, "Ground")]))?;
+            tx.tenants().save(tenant(5, "Dana Levi"))?;
+            tx.tenants().insert(tenant(6, "Yossi"))?;
+            Err(AppError::LeaseNotFound(id(99)))
+        },
+        no_handlers(),
+    );
+
+    assert_eq!(result, Err(AppError::LeaseNotFound(id(99))));
+    assert_eq!(people(&harness), before);
+}
+
+pub fn inserting_an_existing_property_or_tenant_id_is_rejected_and_changes_nothing<
+    H: UnitOfWorkHarness,
+>() {
+    let mut harness: H =
+        seeded_with_people(vec![property(1, &[(10, "A")])], vec![tenant(5, "Dana")]);
+    let before = people(&harness);
+
+    let committed_property = harness.run(
+        |tx| {
+            tx.tenants().insert(tenant(6, "Yossi"))?;
+            tx.properties().insert(property(1, &[(30, "C")]))?;
+            Ok(((), no_events()))
+        },
+        no_handlers(),
+    );
+    assert_eq!(
+        committed_property,
+        Err(AppError::PropertyAlreadyExists(PropertyId::from_raw(1)))
+    );
+
+    let committed_tenant = harness.run(
+        |tx| {
+            tx.tenants().insert(tenant(5, "Other Dana"))?;
+            Ok(((), no_events()))
+        },
+        no_handlers(),
+    );
+    assert_eq!(
+        committed_tenant,
+        Err(AppError::TenantAlreadyExists(TenantId::from_raw(5)))
+    );
+
+    let staged = harness.run(
+        |tx| {
+            tx.properties().insert(property(2, &[(20, "Ground")]))?;
+            assert_eq!(
+                tx.properties().insert(property(2, &[(21, "First")])),
+                Err(PropertyRepositoryError::AlreadyExists(
+                    PropertyId::from_raw(2)
+                ))
+            );
+            tx.tenants().insert(tenant(7, "Noa"))?;
+            assert_eq!(
+                tx.tenants().insert(tenant(7, "Noa")),
+                Err(TenantRepositoryError::AlreadyExists(TenantId::from_raw(7)))
+            );
+            tx.tenants().insert(tenant(7, "Noa"))?;
+            Ok(((), no_events()))
+        },
+        no_handlers(),
+    );
+    assert_eq!(
+        staged,
+        Err(AppError::TenantAlreadyExists(TenantId::from_raw(7)))
+    );
+    assert_eq!(people(&harness), before);
+}
+
+pub fn saving_a_property_or_tenant_never_inserted_is_not_found<H: UnitOfWorkHarness>() {
+    let mut harness = H::empty();
+
+    harness
+        .run(
+            |tx| {
+                assert_eq!(
+                    tx.properties().save(property(3, &[])),
+                    Err(PropertyRepositoryError::NotFound(PropertyId::from_raw(3)))
+                );
+                assert_eq!(
+                    tx.tenants().save(tenant(4, "Dana")),
+                    Err(TenantRepositoryError::NotFound(TenantId::from_raw(4)))
+                );
+                Ok(((), no_events()))
+            },
+            no_handlers(),
+        )
+        .unwrap();
+
+    assert_eq!(people(&harness), (vec![], vec![]));
+}
+
+pub fn next_ids_count_committed_and_staged_rows_including_staged_removals<H: UnitOfWorkHarness>() {
+    let mut harness: H = seeded_with_people(
+        vec![property(2, &[(7, "A")]), property(1, &[(3, "B")])],
+        vec![tenant(4, "Dana")],
+    );
+    harness
+        .run(
+            |tx| {
+                LeaseRepository::insert(tx, lease(3, 7))?;
+                Ok(((), no_events()))
+            },
+            no_handlers(),
+        )
+        .unwrap();
+
+    harness
+        .run(
+            |tx| {
+                assert_eq!(LeaseRepository::next_id(tx), Ok(id(4)));
+                assert_eq!(
+                    tx.properties().next_property_id(),
+                    Ok(PropertyId::from_raw(3))
+                );
+                assert_eq!(tx.properties().next_unit_id(), Ok(UnitId::from_raw(8)));
+                assert_eq!(TenantRepository::next_id(tx), Ok(TenantId::from_raw(5)));
+
+                LeaseRepository::insert(tx, lease(4, 7))?;
+                tx.properties().insert(property(3, &[(8, "C")]))?;
+                tx.tenants().insert(tenant(5, "Yossi"))?;
+                assert_eq!(LeaseRepository::next_id(tx), Ok(id(5)));
+                assert_eq!(
+                    tx.properties().next_property_id(),
+                    Ok(PropertyId::from_raw(4))
+                );
+                assert_eq!(tx.properties().next_unit_id(), Ok(UnitId::from_raw(9)));
+                assert_eq!(TenantRepository::next_id(tx), Ok(TenantId::from_raw(6)));
+
+                LeaseRepository::insert(tx, lease(5, 7))?;
+                LeaseRepository::remove(tx, id(5))?;
+                assert_eq!(LeaseRepository::next_id(tx), Ok(id(6)));
+                Ok(((), no_events()))
+            },
+            no_handlers(),
+        )
+        .unwrap();
+}
+
+pub fn draft_lease_sees_a_unit_and_tenant_added_earlier_in_the_same_run<H: UnitOfWorkHarness>() {
+    let mut harness = H::empty();
+
+    let lease_id = harness
+        .run(
+            |tx| {
+                let address = Address::new(vec!["1 Herzl St".into()])?;
+                let property_id = add_property(tx.properties(), address)?;
+                let unit_id = add_unit(tx.properties(), property_id, "A", UnitSpecs::default())?;
+                let details = TenantDetails {
+                    display_name: "Dana".into(),
+                    ..TenantDetails::default()
+                };
+                let tenant_id = add_tenant(tx.tenants(), details)?;
+                let lease_id = LeaseRepository::next_id(tx)?;
+
+                let (leases, properties, tenants) = tx.lease_drafting();
+                let events = draft_lease(
+                    leases,
+                    &RepositoryUnitLookup(properties),
+                    tenants,
+                    NewLease {
+                        id: lease_id,
+                        unit_id,
+                        tenant_ids: vec![tenant_id],
+                        term: DateRange::new(
+                            day(2026, Month::March, 15),
+                            day(2027, Month::March, 14),
+                        )
+                        .unwrap(),
+                        rent: shekels(450_000),
+                        due_day: 1,
+                        deposit: shekels(900_000),
+                    },
+                )?;
+                Ok((lease_id, events))
+            },
+            &[],
+        )
+        .unwrap();
+
+    let leases = harness.committed_leases();
+    assert_eq!(leases.len(), 1);
+    assert_eq!(leases[0].id(), lease_id);
+    assert_eq!(leases[0].status(), LeaseStatus::Draft);
+    assert_eq!(harness.committed_properties().len(), 1);
+    assert_eq!(harness.committed_tenants().len(), 1);
+}
+
+/// A unit lookup that knows exactly the given unit ids.
+pub struct KnownUnits(BTreeSet<UnitId>);
+
+impl KnownUnits {
+    pub fn new(ids: impl IntoIterator<Item = UnitId>) -> Self {
+        Self(ids.into_iter().collect())
+    }
+}
+
+impl UnitLookup for KnownUnits {
+    fn unit_exists(&self, unit_id: UnitId) -> Result<bool, UnitLookupError> {
+        Ok(self.0.contains(&unit_id))
+    }
+}
+
+/// A tenant repository held in memory, without a unit of work.
+#[derive(Default)]
+pub struct InMemoryTenants(BTreeMap<TenantId, Tenant>);
+
+impl InMemoryTenants {
+    /// Holds one tenant per id, each named after its id.
+    pub fn with_ids(ids: impl IntoIterator<Item = TenantId>) -> Self {
+        Self(
+            ids.into_iter()
+                .map(|id| {
+                    let details = TenantDetails {
+                        display_name: format!("Tenant {}", id.raw()),
+                        ..TenantDetails::default()
+                    };
+                    (id, Tenant::new(id, details).expect("a non-blank name"))
+                })
+                .collect(),
+        )
+    }
+}
+
+impl TenantRepository for InMemoryTenants {
+    fn get(&self, id: TenantId) -> Result<Option<Tenant>, TenantRepositoryError> {
+        Ok(self.0.get(&id).cloned())
+    }
+
+    fn insert(&mut self, tenant: Tenant) -> Result<(), TenantRepositoryError> {
+        if self.0.contains_key(&tenant.id()) {
+            return Err(TenantRepositoryError::AlreadyExists(tenant.id()));
+        }
+        self.0.insert(tenant.id(), tenant);
+        Ok(())
+    }
+
+    fn save(&mut self, tenant: Tenant) -> Result<(), TenantRepositoryError> {
+        match self.0.get_mut(&tenant.id()) {
+            Some(stored) => {
+                *stored = tenant;
+                Ok(())
+            }
+            None => Err(TenantRepositoryError::NotFound(tenant.id())),
+        }
+    }
+
+    fn all(&self) -> Result<Vec<Tenant>, TenantRepositoryError> {
+        Ok(self.0.values().cloned().collect())
+    }
+
+    fn next_id(&self) -> Result<TenantId, TenantRepositoryError> {
+        let highest = self.0.keys().map(|id| id.raw()).max();
+        Ok(TenantId::from_raw(highest.unwrap_or(0) + 1))
+    }
 }

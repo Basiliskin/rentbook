@@ -3,13 +3,17 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use rentbook_core::shared::Currency;
+use rentbook_core::leasing::application::activate_due_leases;
+use rentbook_core::shared::{Clock, Currency};
+use rentbook_store::SqliteUnitOfWork;
 use rentbook_vault::{
     ActivityClock, Argon2Params, LockOutcome, PendingSetup, ProfileState, RecoveredLockOutcome,
     RecoveredVault, SystemActivityClock, UnlockedVault,
 };
 use serde::Serialize;
+use time::Date;
 
+use crate::clock::LocalDateClock;
 use crate::error::CommandError;
 
 /// The installation currencies the app offers at setup.
@@ -34,6 +38,17 @@ pub enum SessionStatus {
     Unlocked,
 }
 
+/// What opening the vault reports besides success. A failed lease activation never keeps the
+/// vault closed; it comes back here as a message to show.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Opened {
+    pub activation_warning: Option<String>,
+}
+
+const ACTIVATION_WARNING: &str =
+    "Leases due to start could not be marked active. Your records are open; lock and unlock to try again.";
+
 struct SharedClock(Arc<dyn ActivityClock>);
 
 impl ActivityClock for SharedClock {
@@ -49,6 +64,7 @@ pub struct Session {
     params: Argon2Params,
     timeout: Duration,
     clock: Arc<dyn ActivityClock>,
+    date_clock: Box<dyn Clock + Send + Sync>,
 }
 
 impl Session {
@@ -59,7 +75,14 @@ impl Session {
             params,
             timeout,
             clock: Arc::new(SystemActivityClock),
+            date_clock: Box::new(LocalDateClock::new()),
         }
+    }
+
+    /// Replaces the clock that says what day it is for lease activation and data commands.
+    pub fn with_date_clock(mut self, clock: impl Clock + Send + Sync + 'static) -> Self {
+        self.date_clock = Box::new(clock);
+        self
     }
 
     /// Replaces the clock every vault opened from now on reads for its inactivity check.
@@ -101,18 +124,18 @@ impl Session {
         Ok(words)
     }
 
-    pub fn confirm_setup(&self, typed_words: &str) -> Result<(), CommandError> {
+    /// Activates due leases even on the empty database, so every way into Unlocked activates.
+    pub fn confirm_setup(&self, typed_words: &str) -> Result<Opened, CommandError> {
         let mut state = self.state();
         let SessionState::PendingSetup(pending) = &*state else {
             return Err(CommandError::wrong_state("setup has not been started"));
         };
         let vault =
             rentbook_vault::confirm_setup_with(pending, typed_words, rentbook_store::migrations())?;
-        *state = SessionState::Unlocked(self.attach_clock(vault));
-        Ok(())
+        Ok(self.open(&mut state, self.attach_clock(vault)))
     }
 
-    pub fn unlock_with_password(&self, password: &str) -> Result<(), CommandError> {
+    pub fn unlock_with_password(&self, password: &str) -> Result<Opened, CommandError> {
         let mut state = self.state();
         ensure_closed(&state)?;
         let vault = rentbook_vault::unlock_with_password_with(
@@ -120,8 +143,7 @@ impl Session {
             password,
             rentbook_store::migrations(),
         )?;
-        *state = SessionState::Unlocked(self.attach_clock(vault));
-        Ok(())
+        Ok(self.open(&mut state, self.attach_clock(vault)))
     }
 
     /// Opens the vault with the recovery words for someone who forgot the password; the only
@@ -138,15 +160,12 @@ impl Session {
         Ok(())
     }
 
-    pub fn set_new_password(&self, new_password: &str) -> Result<(), CommandError> {
+    pub fn set_new_password(&self, new_password: &str) -> Result<Opened, CommandError> {
         let mut state = self.state();
         match mem::replace(&mut *state, SessionState::Locked) {
             SessionState::Recovered(vault) => {
                 match vault.set_new_password(new_password, self.params) {
-                    Ok(unlocked) => {
-                        *state = SessionState::Unlocked(unlocked);
-                        Ok(())
-                    }
+                    Ok(unlocked) => Ok(self.open(&mut state, unlocked)),
                     Err((vault, error)) => {
                         *state = SessionState::Recovered(vault);
                         Err(error.into())
@@ -163,6 +182,21 @@ impl Session {
                 *state = closed;
                 Err(CommandError::locked())
             }
+        }
+    }
+
+    /// Lends the open vault's records and today's date to `work`, as one unit of work per call.
+    /// The session stays locked against every other command until `work` returns.
+    pub fn with_store<T>(
+        &self,
+        work: impl FnOnce(&mut SqliteUnitOfWork<'_>, Date) -> Result<T, CommandError>,
+    ) -> Result<T, CommandError> {
+        match &mut *self.state() {
+            SessionState::Unlocked(vault) => self.lend_store(vault, work),
+            SessionState::Recovered(_) => Err(CommandError::wrong_state(
+                "set a new password before opening your records",
+            )),
+            _ => Err(CommandError::locked()),
         }
     }
 
@@ -218,6 +252,41 @@ impl Session {
 
     fn attach_clock(&self, vault: UnlockedVault) -> UnlockedVault {
         vault.with_clock(SharedClock(self.clock.clone()))
+    }
+
+    fn lend_store<T>(
+        &self,
+        vault: &mut UnlockedVault,
+        work: impl FnOnce(&mut SqliteUnitOfWork<'_>, Date) -> Result<T, CommandError>,
+    ) -> Result<T, CommandError> {
+        let currency = vault.installation_currency();
+        let mut store = SqliteUnitOfWork::new(vault.connection_mut(), currency);
+        work(&mut store, self.date_clock.today())
+    }
+
+    fn open(&self, state: &mut SessionState, vault: UnlockedVault) -> Opened {
+        *state = SessionState::Unlocked(vault);
+        let activation_warning = match state {
+            SessionState::Unlocked(vault) => self.activate_due_leases(vault).err(),
+            _ => None,
+        };
+        Opened { activation_warning }
+    }
+
+    fn activate_due_leases(&self, vault: &mut UnlockedVault) -> Result<(), String> {
+        let clock = &*self.date_clock;
+        self.lend_store(vault, |store, _| {
+            store
+                .run(
+                    |tx| Ok(((), activate_due_leases(tx.parts().0, clock)?)),
+                    &[],
+                )
+                .map_err(|error| {
+                    eprintln!("rentbook: lease activation failed: {error}");
+                    CommandError::internal()
+                })
+        })
+        .map_err(|_| ACTIVATION_WARNING.to_owned())
     }
 }
 

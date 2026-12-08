@@ -9,7 +9,7 @@ import type { Call } from "../ipc/invoke";
 
 interface SetupScreenProps {
   call: Call;
-  onUnlocked: () => void;
+  onUnlocked: (activationWarning: string | null) => void;
 }
 
 type Step =
@@ -44,8 +44,8 @@ export function SetupScreen({ call, onUnlocked }: SetupScreenProps) {
     setBusy(true);
     setError(null);
     try {
-      await call("confirm_setup", { typedWords });
-      onUnlocked();
+      const { activationWarning } = await call("confirm_setup", { typedWords });
+      onUnlocked(activationWarning);
     } catch (failure) {
       setError(
         errorKind(failure) === "NotConfirmed"

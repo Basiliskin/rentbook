@@ -1,3 +1,4 @@
+use rentbook_core::application::contract::{InMemoryTenants, KnownUnits};
 use rentbook_core::application::{AppError, InMemoryUnitOfWork};
 use rentbook_core::billing::application::LedgerLastPostedRentPeriod;
 use rentbook_core::billing::domain::LeaseLedger;
@@ -25,12 +26,16 @@ fn change_rent_reads_the_last_posted_period_from_the_ledger_in_the_same_transact
     uow.run(
         |tx| {
             let (leases, ledgers) = tx.parts();
+            let unit_id = UnitId::from_raw(10);
+            let tenant_id = TenantId::from_raw(100);
             draft_lease(
                 leases,
+                &KnownUnits::new([unit_id]),
+                &InMemoryTenants::with_ids([tenant_id]),
                 NewLease {
                     id: lease_id,
-                    unit_id: UnitId::from_raw(10),
-                    tenant_ids: vec![TenantId::from_raw(100)],
+                    unit_id,
+                    tenant_ids: vec![tenant_id],
                     term: DateRange::new(date!(2026 - 03 - 15), date!(2027 - 03 - 14)).unwrap(),
                     rent: shekels(450_000),
                     due_day: 1,

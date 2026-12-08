@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-edit-property"
+description = "Enables the edit_property command without any pre-configured scope."
+commands.allow = ["edit_property"]
+
+[[permission]]
+identifier = "deny-edit-property"
+description = "Denies the edit_property command without any pre-configured scope."
+commands.deny = ["edit_property"]

@@ -1,6 +1,7 @@
 #![forbid(unsafe_code)]
 
-mod commands;
+mod clock;
+pub mod commands;
 pub mod error;
 pub mod session;
 
@@ -38,6 +39,18 @@ pub fn run() {
             commands::recovery::set_new_password,
             commands::lock::lock,
             commands::lock::record_activity,
+            commands::properties::list_properties,
+            commands::properties::add_property,
+            commands::properties::edit_property,
+            commands::properties::add_unit,
+            commands::properties::edit_unit,
+            commands::tenants::list_tenants,
+            commands::tenants::add_tenant,
+            commands::tenants::edit_tenant,
+            commands::leases::list_leases,
+            commands::leases::draft_lease,
+            commands::leases::sign_lease,
+            commands::leases::cancel_lease,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the Rentbook app");

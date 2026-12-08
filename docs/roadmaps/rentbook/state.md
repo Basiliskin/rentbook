@@ -19,3 +19,5 @@
 - 2026-12-08 | horizon 9 | planned | 6 phases (desktop-shell); gate passed after heal: 1 blocker (vault phase split, user-confirmed) + 1 major healed, 4 minors fixed directly, 1 accepted
 - 2026-12-08 | horizon 9 | manual run | user ran tauri:dev: setup, lock, unlock, wrong password, recovery + new password, new unlocks/old refused, 15-min auto-lock all passed; profile has keyfile + db, no temp file
 - 2026-12-08 | horizon 9 | completed | 6 phases done (profile state, recovery new password, desktop shell, session commands, setup/unlock/lock screens, recovery screen); 0 amendments, 0 overrides
+- 2026-12-08 | horizon 10 | planned | 7 phases (data-screens); gate passed after heal: 1 blocker (error-kind mapping moved to properties-screen) + 1 major (time dep) fixed directly, 2 minors accepted
+- 2026-12-08 | horizon 10 | completed | 7 phases done (properties, tenants, unit of work, date clock+activation, properties/tenants/leases screens); 0 amendments, 0 overrides; manual tauri:dev check of leases still owed

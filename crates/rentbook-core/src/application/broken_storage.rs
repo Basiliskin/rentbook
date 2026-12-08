@@ -1,8 +1,14 @@
 use crate::billing::application::{LeaseLedgerRepository, LedgerRepositoryError};
 use crate::billing::domain::LeaseLedger;
-use crate::leasing::application::{LeaseRepository, LeaseRepositoryError};
-use crate::leasing::domain::Lease;
-use crate::shared::{LeaseId, UnitId};
+use crate::leasing::application::{
+    LeaseRepository, LeaseRepositoryError, TenantRepository, TenantRepositoryError,
+};
+use crate::leasing::domain::{Lease, Tenant};
+use crate::properties::application::{
+    PropertyRepository, PropertyRepositoryError, UnitLookup, UnitLookupError,
+};
+use crate::properties::domain::Property;
+use crate::shared::{LeaseId, PropertyId, TenantId, UnitId};
 
 use super::AppError;
 
@@ -34,6 +40,9 @@ impl LeaseRepository for BrokenLeases {
     fn all(&self) -> Result<Vec<Lease>, LeaseRepositoryError> {
         Err(LeaseRepositoryError::Storage(FAULT.into()))
     }
+    fn next_id(&self) -> Result<LeaseId, LeaseRepositoryError> {
+        Err(LeaseRepositoryError::Storage(FAULT.into()))
+    }
 }
 
 /// Fails every call, as a database that cannot be reached would.
@@ -48,5 +57,62 @@ impl LeaseLedgerRepository for BrokenLedgers {
     }
     fn all(&self) -> Result<Vec<LeaseLedger>, LedgerRepositoryError> {
         Err(LedgerRepositoryError::Storage(FAULT.into()))
+    }
+}
+
+/// Fails every call, as a database that cannot be reached would.
+pub struct BrokenUnitLookup;
+
+impl UnitLookup for BrokenUnitLookup {
+    fn unit_exists(&self, _: UnitId) -> Result<bool, UnitLookupError> {
+        Err(UnitLookupError::Storage(FAULT.into()))
+    }
+}
+
+/// Fails every call, as a database that cannot be reached would.
+pub struct BrokenTenants;
+
+impl TenantRepository for BrokenTenants {
+    fn get(&self, _: TenantId) -> Result<Option<Tenant>, TenantRepositoryError> {
+        Err(TenantRepositoryError::Storage(FAULT.into()))
+    }
+    fn insert(&mut self, _: Tenant) -> Result<(), TenantRepositoryError> {
+        Err(TenantRepositoryError::Storage(FAULT.into()))
+    }
+    fn save(&mut self, _: Tenant) -> Result<(), TenantRepositoryError> {
+        Err(TenantRepositoryError::Storage(FAULT.into()))
+    }
+    fn all(&self) -> Result<Vec<Tenant>, TenantRepositoryError> {
+        Err(TenantRepositoryError::Storage(FAULT.into()))
+    }
+    fn next_id(&self) -> Result<TenantId, TenantRepositoryError> {
+        Err(TenantRepositoryError::Storage(FAULT.into()))
+    }
+}
+
+/// Fails every call, as a database that cannot be reached would.
+pub struct BrokenProperties;
+
+impl PropertyRepository for BrokenProperties {
+    fn get(&self, _: PropertyId) -> Result<Option<Property>, PropertyRepositoryError> {
+        Err(PropertyRepositoryError::Storage(FAULT.into()))
+    }
+    fn insert(&mut self, _: Property) -> Result<(), PropertyRepositoryError> {
+        Err(PropertyRepositoryError::Storage(FAULT.into()))
+    }
+    fn save(&mut self, _: Property) -> Result<(), PropertyRepositoryError> {
+        Err(PropertyRepositoryError::Storage(FAULT.into()))
+    }
+    fn all(&self) -> Result<Vec<Property>, PropertyRepositoryError> {
+        Err(PropertyRepositoryError::Storage(FAULT.into()))
+    }
+    fn property_with_unit(&self, _: UnitId) -> Result<Option<Property>, PropertyRepositoryError> {
+        Err(PropertyRepositoryError::Storage(FAULT.into()))
+    }
+    fn next_property_id(&self) -> Result<PropertyId, PropertyRepositoryError> {
+        Err(PropertyRepositoryError::Storage(FAULT.into()))
+    }
+    fn next_unit_id(&self) -> Result<UnitId, PropertyRepositoryError> {
+        Err(PropertyRepositoryError::Storage(FAULT.into()))
     }
 }

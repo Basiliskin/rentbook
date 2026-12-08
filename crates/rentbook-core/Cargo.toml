@@ -13,5 +13,7 @@ thiserror = "2"
 time = { version = "0.3", default-features = false }
 
 [dev-dependencies]
+# Lets this crate's own integration tests use the test-support doubles.
+rentbook-core = { path = ".", features = ["test-support"] }
 proptest = "1"
 time = { version = "0.3", default-features = false, features = ["macros"] }

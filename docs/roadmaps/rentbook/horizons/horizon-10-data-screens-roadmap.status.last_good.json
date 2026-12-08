@@ -1,0 +1,392 @@
+{
+  "roadmapFile": "docs/roadmaps/rentbook/horizons/horizon-10-data-screens-roadmap.json",
+  "roadmapTask": "Add the first Slice 1 data screens to the desktop app: properties/units, tenants and leases, wired to rentbook-store",
+  "createdAt": "2026-12-08T14:59:56Z",
+  "updatedAt": "2026-12-08T17:55:04Z",
+  "roadmapRevision": 0,
+  "phases": [
+    {
+      "phaseId": "properties-core",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-08T14:59:56Z",
+      "baseRef": "234729cbc96c0f4e48f109c44392d30484f643c1",
+      "baseDirty": true,
+      "notes": "Already dirty at start: docs/roadmaps/rentbook/{decisions,discoveries,state}.md and the horizon-10 roadmap .json/.md (PLAN output). Changed: shared/ids.rs, shared/mod.rs, lib.rs, application/error.rs; new properties/{mod.rs, domain/{mod,errors,property}.rs, application/{mod,ports,unit_lookup,use_cases}.rs}, tests/properties_use_cases.rs. Adds PropertyId, the Properties module (Address, UnitSpecs, Unit, Property with INV-P1 through one free_label check used by add/edit/restore, PropertyParts/UnitParts), PropertyRepository + UnitLookup ports with module-local errors, add/edit property and unit use cases, and AppError variants + From impls. Extra domain error DuplicateUnitId (restore/add refuse a unit id listed twice).",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-08T15:04:46Z",
+      "gateRun": "build: pass; test: pass; clippy: pass; fmt: pass",
+      "gradeResult": {
+        "phaseId": "properties-core",
+        "dimensionScores": [
+          {
+            "dimensionId": "inv-p1-every-entry-path",
+            "score": 10,
+            "pass": true,
+            "evidence": "5 inv_p1 tests pass (add, edit to other label, edit keeping own label, restore, trimming); restore and add share free_label with edit; empty label/address tested; DuplicateUnitId also refused."
+          },
+          {
+            "dimensionId": "id-allocation-unique-across-properties",
+            "score": 9,
+            "pass": true,
+            "evidence": "Distinct ids across two properties, id 1 on empty repo, add_unit uses next_unit_id. Not 10: fake has no committed/staged split; staged case to be proved on real stores."
+          },
+          {
+            "dimensionId": "port-errors-and-apperror-mapping",
+            "score": 10,
+            "pass": true,
+            "evidence": "Every PropertyRepositoryError and UnitLookupError variant mapped and unit-tested; duplicate label surfaces as AppError::Properties; BrokenProperties proves storage messages survive end to end."
+          },
+          {
+            "dimensionId": "properties-layer-boundary",
+            "score": 10,
+            "pass": true,
+            "evidence": "No rusqlite/tauri/serde in properties; deps unchanged; UnitLookup only UnitId->bool; thin RepositoryUnitLookup tested incl. storage fault; PropertyId on raw_conversions! line; no occupancy on Unit."
+          }
+        ],
+        "overallPass": true
+      }
+    },
+    {
+      "phaseId": "tenant-and-draft-checks",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-08T15:07:22Z",
+      "baseRef": "234729cbc96c0f4e48f109c44392d30484f643c1",
+      "baseDirty": true,
+      "notes": "Already dirty at start: properties-core phase output (uncommitted: shared/ids.rs, shared/mod.rs, lib.rs, application/error.rs, properties/, tests/properties_use_cases.rs) and PLAN output docs. Changed: crates/rentbook-core/{Cargo.toml, src/application/{contract,broken_storage,error}.rs, src/billing/application/rent_poster.rs (test module), src/leasing/application/{mod,ports,use_cases}.rs, src/leasing/domain/{mod,errors}.rs, new src/leasing/domain/tenant.rs, tests/{arrears,leasing_use_cases,rent_poster_properties}.rs}, Cargo.lock, discoveries.md. Adds Tenant (TenantDetails/TenantParts, trimmed non-blank name, no government ID), TenantRepository port + TenantRepositoryError + AppError::TenantNotFound/TenantAlreadyExists, add_tenant/edit_tenant, LeasingError::EmptyTenantName/UnknownUnit/UnknownTenant; draft_lease(leases, units: &dyn UnitLookup, tenants: &dyn TenantRepository, new) checks unit and every tenant before insert; draft_renewal unchanged with a doc comment. Test doubles KnownUnits/InMemoryTenants in application::contract (test-support); BrokenUnitLookup/BrokenTenants in broken_storage (cfg(test)); rentbook-core dev-depends on itself with test-support so plain cargo test -p rentbook-core compiles its integration tests. Compensation known: revert this change set; draft_lease returns to its two-argument signature with its callers.",
+      "unplannedFiles": [
+        "crates/rentbook-core/Cargo.toml",
+        "Cargo.lock",
+        "crates/rentbook-core/src/application/broken_storage.rs"
+      ],
+      "completedAt": "2026-12-08T15:13:46Z",
+      "gradeResult": {
+        "phaseId": "tenant-and-draft-checks",
+        "dimensionScores": [
+          {
+            "dimensionId": "draft-refuses-unknown-refs-without-writing",
+            "score": 10,
+            "pass": true,
+            "evidence": "Unit and every tenant checked before insert; tests for unknown unit, unknown first tenant, unknown second-of-two, and storage faults from both lookups (Storage, not Unknown*), each with nothing staged; plus a positive two-tenant draft."
+          },
+          {
+            "dimensionId": "leasing-depends-on-port-only",
+            "score": 10,
+            "pass": true,
+            "evidence": "Only properties import in leasing is use_cases.rs:8 UnitLookup; draft_renewal signature unchanged with a doc comment explaining the deliberate non-check, also recorded in discoveries.md."
+          },
+          {
+            "dimensionId": "tenant-aggregate-minimal-pii",
+            "score": 10,
+            "pass": true,
+            "evidence": "Tenant holds only display_name/phone/email/notes; new/edit/restore share trimmed validation; empty and whitespace names tested at domain and use-case level; edit of unknown id gives TenantNotFound."
+          },
+          {
+            "dimensionId": "test-stubs-reachable-and-callers-updated",
+            "score": 10,
+            "pass": true,
+            "evidence": "Plain cargo test -p rentbook-core, --features test-support and --workspace all pass; stubs pub behind cfg(any(test, feature)); existing tests changed only at draft_lease call sites with same ids."
+          }
+        ],
+        "overallPass": true
+      },
+      "gateRun": "build: pass; test-workspace: pass; clippy: pass; fmt: pass; test-core-plain: pass; test-core-test-support: pass"
+    },
+    {
+      "phaseId": "unit-of-work-properties-tenants",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-08T17:17:15Z",
+      "baseRef": "234729cbc96c0f4e48f109c44392d30484f643c1",
+      "baseDirty": true,
+      "notes": "Already dirty at start (earlier phases of this horizon, uncommitted): Cargo.lock,crates/rentbook-core/Cargo.toml,crates/rentbook-core/src/application/broken_storage.rs,crates/rentbook-core/src/application/contract.rs,crates/rentbook-core/src/application/error.rs,crates/rentbook-core/src/billing/application/rent_poster.rs,crates/rentbook-core/src/leasing/application/mod.rs,crates/rentbook-core/src/leasing/application/ports.rs,crates/rentbook-core/src/leasing/application/use_cases.rs,crates/rentbook-core/src/leasing/domain/errors.rs,crates/rentbook-core/src/leasing/domain/mod.rs,crates/rentbook-core/src/lib.rs,crates/rentbook-core/src/shared/ids.rs,crates/rentbook-core/src/shared/mod.rs,crates/rentbook-core/tests/arrears.rs,crates/rentbook-core/tests/leasing_use_cases.rs,crates/rentbook-core/tests/rent_poster_properties.rs,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/state.md,crates/rentbook-core/src/leasing/domain/tenant.rs,crates/rentbook-core/src/properties/,crates/rentbook-core/tests/properties_use_cases.rs,docs/roadmaps/rentbook/horizons/horizon-10-data-screens-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-10-data-screens-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-10-data-screens-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-10-data-screens-roadmap.status.last_good.json || Changed: core application/unit_of_work.rs (Stage<K,V> generic; property+tenant maps/stages; UnitOfWorkTransaction gains PropertyRepository+TenantRepository supertraits, properties(), tenants(), lease_drafting()), application/contract.rs (harness committed_properties/committed_tenants + 6 cases in @cases), application/broken_storage.rs (BrokenLeases::next_id, BrokenProperties), leasing/application/ports.rs (LeaseRepository::next_id), lease_terms_query.rs (test fake next_id), properties/application/unit_lookup.rs (test using BrokenProperties); store migrations 0004_properties.sql (properties_property, properties_address_line, properties_unit with UNIQUE(property_id,label)) + 0005_leasing_tenant.sql, migrations/mod.rs [4 entries], property_repository.rs, tenant_repository.rs, lease_repository.rs (next_id via MAX(id) and highest_removed), unit_of_work.rs, lib.rs, mapping/mod.rs (count_from_sql), tests property_repository.rs, tenant_repository.rs, unit_of_work_contract.rs, ledger_repository.rs + lease_repository.rs schema lists -> [1..5]. Address lines got their own table (lines may hold any text). Tenant writes are one upsert statement, so no savepoint. g4 green locally. || Compensation understood: revert the phase change before any profile migrates to v4/v5; after release, roll forward with a fix migration (SchemaTooNew).",
+      "unplannedFiles": [
+        "crates/rentbook-core/src/properties/application/unit_lookup.rs",
+        "crates/rentbook-store/src/mapping/mod.rs",
+        "crates/rentbook-store/tests/lease_repository.rs"
+      ],
+      "completedAt": "2026-12-08T17:25:41Z",
+      "gradeResult": {
+        "phaseId": "unit-of-work-properties-tenants",
+        "dimensionScores": [
+          {
+            "dimensionId": "contract-cases-registered-and-run-twice",
+            "score": 10,
+            "pass": true,
+            "evidence": "All 6 new cases are in the @cases list and each passes twice, in-memory and SQLite; the rollback case stages a new property, a unit on a committed property, a tenant edit and a new tenant, then asserts committed state is unchanged."
+          },
+          {
+            "dimensionId": "next-id-counts-staged-rows",
+            "score": 9,
+            "pass": true,
+            "evidence": "next_id for leases, properties, units and tenants is checked before and after staged inserts on both harnesses; unit ids are global; a lease removed in the same run still advances next_id; Stage is generic over K. Removal guard covers leases only (properties and tenants have no remove)."
+          },
+          {
+            "dimensionId": "migrations-forward-only-and-schema-tests",
+            "score": 10,
+            "pass": true,
+            "evidence": "0002 and 0003 are unchanged; the array has 4 entries (v4, v5); both schema lists read [1..5]; an inv_p1 raw-SQL test exists; an upgrade-from-v3 test unlocks and writes a property."
+          },
+          {
+            "dimensionId": "store-restore-and-error-fidelity",
+            "score": 10,
+            "pass": true,
+            "evidence": "Round-trips with all specs set and none; tenants sparse and complete (email None); AlreadyExists and NotFound are typed; no SQL in core; corrupted-row tests for both repositories map to Storage."
+          }
+        ],
+        "overallPass": true
+      },
+      "gateRun": "g4-build: pass; g4-test: pass; g4-clippy: pass; g4-fmt: pass; g13: pass"
+    },
+    {
+      "phaseId": "app-date-clock-and-activation",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-08T17:27:43Z",
+      "baseRef": "234729cbc96c0f4e48f109c44392d30484f643c1",
+      "baseDirty": true,
+      "notes": "Started with the tree dirty from the earlier horizon-10 phases (uncommitted). Changed: src-tauri/Cargo.toml, src-tauri/src/clock.rs (new), src-tauri/src/lib.rs, src-tauri/src/session.rs, src-tauri/src/commands/{unlock,setup,recovery}.rs, src-tauri/tests/commands.rs, ui/src/ipc/contract.ts, ui/src/App.tsx, ui/src/App.test.tsx, ui/src/screens/{Unlock,Setup,Recovery,Home}Screen.tsx and their .test.tsx, Cargo.lock. Change: LocalDateClock (chrono =0.4.45 clock, catch_unwind on the zone read, UTC fallback warned once, Date::MIN past year 9999); Session::new defaults to LocalDateClock (so lib.rs::run uses it via Session::new; lib.rs only adds mod clock), with_date_clock pins it; with_store lends SqliteUnitOfWork + today only when Unlocked (Locked for NoProfile/PendingSetup/Locked, WrongState for Recovered); confirm_setup/unlock_with_password/set_new_password set Unlocked, then run activate_due_leases in one SqliteUnitOfWork::run and return Opened { activationWarning } (camelCase), never an error; UI passes activationWarning via onUnlocked(warning) into an App-level state beside the unchanged View union, HomeScreen shows it in role=alert. The forced-failure test uses real data (two back-to-back Signed leases on one unit hit one_active_lease_per_unit), no test hook.",
+      "unplannedFiles": [
+        "ui/src/App.test.tsx",
+        "Cargo.lock"
+      ],
+      "completedAt": "2026-12-08T17:34:32Z",
+      "gateRun": [
+        {
+          "name": "cargo-build",
+          "command": "cargo build",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "cargo-test-workspace",
+          "command": "cargo test --workspace",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "cargo-clippy",
+          "command": "cargo clippy --workspace --all-targets -- -D warnings",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "cargo-fmt",
+          "command": "cargo fmt --check",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "ui-typecheck",
+          "command": "cd ui && npm run typecheck",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "ui-test",
+          "command": "cd ui && npm test",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "ui-build",
+          "command": "cd ui && npm run build",
+          "exit": 0,
+          "pass": true
+        }
+      ],
+      "gradeResult": {
+        "phaseId": "app-date-clock-and-activation",
+        "dimensionScores": [
+          {
+            "dimensionId": "activation-on-every-unlock-never-locks-out",
+            "score": 9,
+            "pass": true,
+            "evidence": "All three unlock paths go through Session::open (Unlocked first, then one SqliteUnitOfWork::run); password, recovery, same-day rerun and real-data failure (one_active_lease_per_unit) tested over TempDir. Not 10: setup path only checked on an empty DB."
+          },
+          {
+            "dimensionId": "local-date-clock-thread-safe-and-pinnable",
+            "score": 10,
+            "pass": true,
+            "evidence": "chrono Local in catch_unwind, no string conversion, once-only UTC warning; spawned-thread and forced-fallback tests; exact pins, no local-offset. 10: every command test pins the date through with_date_clock via the session() helper."
+          },
+          {
+            "dimensionId": "with-store-state-gate",
+            "score": 10,
+            "pass": true,
+            "evidence": "Only Unlocked lends the store; Locked/NoProfile give CommandError::locked() (message checked), Recovered gives WrongState and the closure never runs, and auto-lock is tested. 10: all four states named for a 10 are covered."
+          },
+          {
+            "dimensionId": "activation-warning-reaches-home",
+            "score": 9,
+            "pass": true,
+            "evidence": "Opened is camelCase, with a serde pin test; contract.ts types it; each entry screen passes it to onUnlocked; App state goes to HomeScreen role=alert; Vitest covers the warning on every path plus the clear on the next clean unlock. Not 10: no null check on the Recovery path."
+          }
+        ],
+        "overallPass": true
+      }
+    },
+    {
+      "phaseId": "properties-screen",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-08T17:35:58Z",
+      "baseRef": "234729cbc96c0f4e48f109c44392d30484f643c1",
+      "baseDirty": true,
+      "notes": "Started with the tree dirty from the earlier horizon-10 phases (uncommitted, 63 paths). Changed: src-tauri/src/commands/properties.rs (new: five commands, sync *_in fns over Session::with_store for tests, PropertyDto/UnitDto/UnitSpecsDto), commands/mod.rs, lib.rs (commands module now pub; 5 handlers), build.rs, capabilities/default.json, permissions/autogenerated/{list_properties,add_property,edit_property,add_unit,edit_unit}.toml (new, untracked until the horizon commit like the other new files), error.rs (Domain, DuplicateUnitLabel, From<AppError> with written messages), tests/commands.rs (count 13, 12 new tests), ui/src/ipc/contract.ts, ui/src/screens/{HomeScreen,HomeScreen.test,PropertiesScreen,PropertiesScreen.test}.tsx, ui/src/styles/index.css, styles/screens/properties.css (new), styles/screens/home.css, App.test.tsx and RecoveryScreen.test.tsx (mocks answer list_properties with []). HomeScreen gets a Sections nav with Properties and renders PropertiesScreen; units' specs are a nested specs object. Compensation known: revert the phase change (git diff <baseRef> on the listed files); command lists, permission files and count return to 8 together.",
+      "unplannedFiles": [
+        "ui/src/styles/screens/home.css",
+        "ui/src/App.test.tsx",
+        "ui/src/screens/RecoveryScreen.test.tsx"
+      ],
+      "completedAt": "2026-12-08T17:42:52Z",
+      "gateRun": [
+        {
+          "name": "cargo-build",
+          "command": "cargo build",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "cargo-test",
+          "command": "cargo test --workspace",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "cargo-clippy",
+          "command": "cargo clippy --workspace --all-targets -- -D warnings",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "cargo-fmt",
+          "command": "cargo fmt --check",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "ui-typecheck",
+          "command": "cd ui && npm run typecheck",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "ui-test",
+          "command": "cd ui && npm test",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "ui-build",
+          "command": "cd ui && npm run build",
+          "exit": 0,
+          "pass": true
+        }
+      ],
+      "gradeResult": {
+        "phaseId": "properties-screen",
+        "dimensionScores": [
+          {
+            "dimensionId": "property-commands-registered-everywhere",
+            "score": 9,
+            "pass": true,
+            "evidence": "All three Rust lists + capabilities + COMMAND_ARG_KEYS match; count 13 passes; contract tests pass. Permission .toml files exist but are untracked until the horizon commit."
+          },
+          {
+            "dimensionId": "thin-handlers-core-ids",
+            "score": 10,
+            "pass": true,
+            "evidence": "Handlers are clone+spawn_blocking; *_in fns are one with_store + one core use case; ids from next_*; DuplicateUnitLabel test also checks the stored label is unchanged; Locked and Recovered tested."
+          },
+          {
+            "dimensionId": "property-dto-shape-pinned",
+            "score": 9,
+            "pass": true,
+            "evidence": "Exact-JSON serde test with and without specs; id-order test; TS types match. Specs are a nested object with null fields rather than specs: null."
+          },
+          {
+            "dimensionId": "screen-inside-home-with-errors",
+            "score": 10,
+            "pass": true,
+            "evidence": "No new App View; Sections nav in HomeScreen with Lock kept; Vitest covers list, add property/unit, edits, DuplicateUnitLabel alert, other refusals, failed load, and asserts the list is re-fetched after save."
+          },
+          {
+            "dimensionId": "error-kinds-redacted-and-mirrored",
+            "score": 9,
+            "pass": true,
+            "evidence": "Domain/DuplicateUnitLabel appended and mirrored; Storage redaction exact-message test; no-Debug-id test across not-found/exists/Properties refusals. Leasing/Billing/Period catch-all untested."
+          }
+        ],
+        "overallPass": true
+      }
+    },
+    {
+      "phaseId": "tenants-screen",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-08T17:44:46Z",
+      "baseRef": "234729cbc96c0f4e48f109c44392d30484f643c1",
+      "baseDirty": true,
+      "notes": "Started with the tree dirty from the earlier horizon-10 phases (uncommitted, 78 paths). Changed: src-tauri/src/commands/tenants.rs (new: list_tenants/add_tenant/edit_tenant, sync *_in fns over Session::with_store, TenantDto), commands/mod.rs, lib.rs (3 handlers), build.rs, capabilities/default.json, permissions/autogenerated/{list_tenants,add_tenant,edit_tenant}.toml (new, untracked until the horizon commit like the other new files), error.rs (ErrorKind::Validation; From<AppError> maps LeasingError::EmptyTenantName to it ahead of the Leasing catch-all), tests/commands.rs (count 16, 8 new tests incl. TenantDto JSON pin), ui/src/ipc/contract.ts (TenantDto, TenantFields type alias, 3 commands, Validation in ERROR_KINDS), ui/src/screens/{HomeScreen,HomeScreen.test,TenantsScreen,TenantsScreen.test}.tsx, ui/src/styles/index.css, styles/screens/tenants.css (new). Modified-file list from recall because those paths were already dirty at start; new files from git. Compensation known: revert the phase change; command lists, permission files and count return to 13 together.",
+      "completedAt": "2026-12-08T17:48:45Z",
+      "gateRun": [
+        {
+          "name": "g4",
+          "command": "cargo build && cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --check",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "g13",
+          "command": "cargo test -p rentbook-app",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "g14",
+          "command": "cd ui && npm run typecheck && npm test && npm run build",
+          "exit": 0,
+          "pass": true
+        }
+      ],
+      "gradeResult": {
+        "phaseId": "tenants-screen",
+        "dimensionScores": [
+          {
+            "dimensionId": "tenant-commands-registration-count-16",
+            "score": 9,
+            "pass": true,
+            "evidence": "All lists match (build.rs, generate_handler!, capabilities, contract.ts); count 16 passes; contract tests pass. Permission .toml files exist but are untracked until the horizon commit."
+          },
+          {
+            "dimensionId": "validation-kind-and-optional-fields",
+            "score": 10,
+            "pass": true,
+            "evidence": "Validation in same enum position; EmptyTenantName arm before catch-all, pinned by a test; blank name on add and edit refused with stored record unchanged; clearing email gives None; id order; exact JSON pin."
+          },
+          {
+            "dimensionId": "tenants-screen-minimal-pii-ui",
+            "score": 10,
+            "pass": true,
+            "evidence": "Exactly 4 labelled inputs asserted, no ID field, no delete; list/add/edit/Validation alert tested; stale-form regression test via key={tenant.id}; inputMode=email so blank email not blocked; Home nav switch tested; tenants.css imported."
+          }
+        ],
+        "overallPass": true
+      }
+    },
+    {
+      "phaseId": "leases-screen",
+      "status": "awaiting-verification",
+      "attempts": 1,
+      "startedAt": "2026-12-08T17:50:41Z",
+      "baseRef": "234729cbc96c0f4e48f109c44392d30484f643c1",
+      "baseDirty": true,
+      "notes": "Already dirty at start (horizon 10 phases 0-5, uncommitted): Cargo.lock crates/rentbook-core/Cargo.toml crates/rentbook-core/src/application/broken_storage.rs crates/rentbook-core/src/application/contract.rs crates/rentbook-core/src/application/error.rs crates/rentbook-core/src/application/unit_of_work.rs crates/rentbook-core/src/billing/application/rent_poster.rs crates/rentbook-core/src/leasing/application/lease_terms_query.rs crates/rentbook-core/src/leasing/application/mod.rs crates/rentbook-core/src/leasing/application/ports.rs crates/rentbook-core/src/leasing/application/use_cases.rs crates/rentbook-core/src/leasing/domain/errors.rs crates/rentbook-core/src/leasing/domain/mod.rs crates/rentbook-core/src/lib.rs crates/rentbook-core/src/shared/ids.rs crates/rentbook-core/src/shared/mod.rs crates/rentbook-core/tests/arrears.rs crates/rentbook-core/tests/leasing_use_cases.rs crates/rentbook-core/tests/rent_poster_properties.rs crates/rentbook-store/src/lease_repository.rs crates/rentbook-store/src/lib.rs crates/rentbook-store/src/mapping/mod.rs crates/rentbook-store/src/migrations/mod.rs crates/rentbook-store/src/unit_of_work.rs crates/rentbook-store/tests/lease_repository.rs crates/rentbook-store/tests/ledger_repository.rs crates/rentbook-store/tests/unit_of_work_contract.rs docs/roadmaps/rentbook/blockers.md docs/roadmaps/rentbook/decisions.md docs/roadmaps/rentbook/discoveries.md docs/roadmaps/rentbook/state.md src-tauri/Cargo.toml src-tauri/build.rs src-tauri/capabilities/default.json src-tauri/src/commands/mod.rs src-tauri/src/commands/recovery.rs src-tauri/src/commands/setup.rs src-tauri/src/commands/unlock.rs src-tauri/src/error.rs src-tauri/src/lib.rs src-tauri/src/session.rs src-tauri/tests/commands.rs ui/src/App.test.tsx ui/src/App.tsx ui/src/ipc/contract.ts ui/src/screens/HomeScreen.test.tsx ui/src/screens/HomeScreen.tsx ui/src/screens/RecoveryScreen.test.tsx ui/src/screens/RecoveryScreen.tsx ui/src/screens/SetupScreen.test.tsx ui/src/screens/SetupScreen.tsx ui/src/screens/UnlockScreen.test.tsx ui/src/screens/UnlockScreen.tsx ui/src/styles/index.css ui/src/styles/screens/home.css crates/rentbook-core/src/leasing/domain/tenant.rs crates/rentbook-core/src/properties/ crates/rentbook-core/tests/properties_use_cases.rs crates/rentbook-store/src/migrations/0004_properties.sql crates/rentbook-store/src/migrations/0005_leasing_tenant.sql crates/rentbook-store/src/property_repository.rs crates/rentbook-store/src/tenant_repository.rs crates/rentbook-store/tests/property_repository.rs crates/rentbook-store/tests/tenant_repository.rs docs/roadmaps/rentbook/horizons/horizon-10-data-screens-roadmap.json docs/roadmaps/rentbook/horizons/horizon-10-data-screens-roadmap.md docs/roadmaps/rentbook/horizons/horizon-10-data-screens-roadmap.status.json docs/roadmaps/rentbook/horizons/horizon-10-data-screens-roadmap.status.last_good.json src-tauri/permissions/autogenerated/add_property.toml src-tauri/permissions/autogenerated/add_tenant.toml src-tauri/permissions/autogenerated/add_unit.toml src-tauri/permissions/autogenerated/edit_property.toml src-tauri/permissions/autogenerated/edit_tenant.toml src-tauri/permissions/autogenerated/edit_unit.toml src-tauri/permissions/autogenerated/list_properties.toml src-tauri/permissions/autogenerated/list_tenants.toml src-tauri/src/clock.rs src-tauri/src/commands/properties.rs src-tauri/src/commands/tenants.rs ui/src/screens/PropertiesScreen.test.tsx ui/src/screens/PropertiesScreen.tsx ui/src/screens/TenantsScreen.test.tsx ui/src/screens/TenantsScreen.tsx ui/src/styles/screens/properties.css ui/src/styles/screens/tenants.css  || Changed: NEW src-tauri/src/commands/leases.rs (list_leases/draft_lease(terms: LeaseTerms)/sign_lease/cancel_lease, LeaseRowDto + LeaseDisplayStatus, ISO date parse/format), NEW src-tauri/permissions/autogenerated/{list_leases,draft_lease,sign_lease,cancel_lease}.toml, NEW ui/src/screens/LeasesScreen.tsx + LeasesScreen.test.tsx, NEW ui/src/styles/screens/leases.css; EDITED src-tauri/src/error.rs (6 lease ErrorKinds + leasing_refusal), src-tauri/src/commands/mod.rs, src-tauri/src/lib.rs, src-tauri/build.rs, src-tauri/capabilities/default.json, src-tauri/tests/commands.rs (14 lease tests, count 20), ui/src/ipc/contract.ts, ui/src/screens/HomeScreen.tsx + HomeScreen.test.tsx, ui/src/styles/index.css, crates/rentbook-store/src/unit_of_work.rs (installation() accessor). draft_lease takes one struct arg `terms` (avoids clippy too_many_arguments). Manual tauri:dev run NOT performed: no GUI driver available in this session.",
+      "unplannedFiles": [
+        "crates/rentbook-store/src/unit_of_work.rs"
+      ]
+    }
+  ]
+}

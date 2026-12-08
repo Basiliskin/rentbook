@@ -4,3 +4,19 @@
   align-items: flex-start;
   gap: 1rem;
 }
+
+.home-bar {
+  display: flex;
+  justify-content: space-between;
+  align-self: stretch;
+  gap: 1rem;
+}
+
+.home-nav {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.home-nav [aria-current="page"] {
+  font-weight: 600;
+}

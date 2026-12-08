@@ -32,3 +32,4 @@
 - 2026-12-06 | horizon 6 | SqliteLeaseLedgerRepository has no insert method. On the first save of a ledger, how should the billing_ledger header row (lease_id, currency) get created, and how should a later save — see horizon-06 roadmap.md
 - 2026-12-06 | horizon 6 | Does a staged remove (a Draft lease deleted together with its tenant and schedule rows) followed by a get inside the same SQLite transaction behave the same as in-memory Stage<Lease> — see horizon-06 roadmap.md
 - 2026-12-06 | horizon 6 | Do the private ledger checks the restore constructor needs (lease_ledger.rs:296-348, allocation.rs:189-221) work as they are on a fully built entry list, or are they written step by — see horizon-06 roadmap.md
+- 2026-12-08 | horizon 10 | Should activation skip a lease whose unit still has an Active lease (and report it) instead of failing the whole batch on one_active_lease_per_unit?

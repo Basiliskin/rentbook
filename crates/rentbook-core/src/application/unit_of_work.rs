@@ -2,9 +2,13 @@ use std::collections::BTreeMap;
 
 use crate::billing::application::{LeaseLedgerRepository, LedgerRepositoryError};
 use crate::billing::domain::LeaseLedger;
-use crate::leasing::application::{LeaseRepository, LeaseRepositoryError};
-use crate::leasing::domain::Lease;
-use crate::shared::{LeaseId, UnitId};
+use crate::leasing::application::{
+    LeaseRepository, LeaseRepositoryError, TenantRepository, TenantRepositoryError,
+};
+use crate::leasing::domain::{Lease, Tenant};
+use crate::properties::application::{PropertyRepository, PropertyRepositoryError};
+use crate::properties::domain::Property;
+use crate::shared::{LeaseId, PropertyId, TenantId, UnitId};
 
 use super::error::AppError;
 
@@ -28,17 +32,34 @@ pub type EventHandler<'h, E> =
 /// assert_eq!(count, 0);
 /// # Ok::<(), AppError>(())
 /// ```
-pub trait UnitOfWorkTransaction: LeaseRepository + LeaseLedgerRepository {
+pub trait UnitOfWorkTransaction:
+    LeaseRepository + LeaseLedgerRepository + PropertyRepository + TenantRepository
+{
     fn parts(&mut self) -> (&mut dyn LeaseRepository, &mut dyn LeaseLedgerRepository);
+
+    fn properties(&mut self) -> &mut dyn PropertyRepository;
+
+    fn tenants(&mut self) -> &mut dyn TenantRepository;
+
+    /// The lease store for writing beside the property and tenant stores for reading, so
+    /// `draft_lease` can check a unit and tenants staged earlier in the same run.
+    fn lease_drafting(
+        &mut self,
+    ) -> (
+        &mut dyn LeaseRepository,
+        &dyn PropertyRepository,
+        &dyn TenantRepository,
+    );
 }
 
-/// Holds the committed Lease and LeaseLedger stores. Each `run` stages changes on clones and
-/// swaps them in only when the command and every handler succeed, so it maps onto one database
-/// transaction later.
+/// Holds the committed stores. Each `run` stages changes on top of them and swaps them in only
+/// when the command and every handler succeed, so it maps onto one database transaction.
 #[derive(Debug, Default)]
 pub struct InMemoryUnitOfWork {
     leases: BTreeMap<LeaseId, Lease>,
     ledgers: BTreeMap<LeaseId, LeaseLedger>,
+    properties: BTreeMap<PropertyId, Property>,
+    tenants: BTreeMap<TenantId, Tenant>,
 }
 
 impl InMemoryUnitOfWork {
@@ -57,6 +78,8 @@ impl InMemoryUnitOfWork {
         let mut transaction = Transaction {
             leases: Stage::over(&self.leases),
             ledgers: Stage::over(&self.ledgers),
+            properties: Stage::over(&self.properties),
+            tenants: Stage::over(&self.tenants),
         };
         let (value, events) = command(&mut transaction)?;
         for event in &events {
@@ -64,10 +87,14 @@ impl InMemoryUnitOfWork {
                 handler(event, &mut transaction)?;
             }
         }
-        let lease_changes = transaction.leases.changes;
-        let ledger_changes = transaction.ledgers.changes;
-        apply(&mut self.leases, lease_changes);
-        apply(&mut self.ledgers, ledger_changes);
+        let leases = transaction.leases.changes;
+        let ledgers = transaction.ledgers.changes;
+        let properties = transaction.properties.changes;
+        let tenants = transaction.tenants.changes;
+        apply(&mut self.leases, leases);
+        apply(&mut self.ledgers, ledgers);
+        apply(&mut self.properties, properties);
+        apply(&mut self.tenants, tenants);
         Ok(value)
     }
 
@@ -80,7 +107,7 @@ impl InMemoryUnitOfWork {
     }
 }
 
-fn apply<V>(committed: &mut BTreeMap<LeaseId, V>, changes: BTreeMap<LeaseId, Option<V>>) {
+fn apply<K: Ord, V>(committed: &mut BTreeMap<K, V>, changes: BTreeMap<K, Option<V>>) {
     for (id, change) in changes {
         match change {
             Some(value) => committed.insert(id, value),
@@ -92,8 +119,10 @@ fn apply<V>(committed: &mut BTreeMap<LeaseId, V>, changes: BTreeMap<LeaseId, Opt
 /// The staged view one command works on: reads fall through to the committed stores, writes and
 /// removals stay here until commit.
 pub struct Transaction<'a> {
-    leases: Stage<'a, Lease>,
-    ledgers: Stage<'a, LeaseLedger>,
+    leases: Stage<'a, LeaseId, Lease>,
+    ledgers: Stage<'a, LeaseId, LeaseLedger>,
+    properties: Stage<'a, PropertyId, Property>,
+    tenants: Stage<'a, TenantId, Tenant>,
 }
 
 impl Transaction<'_> {
@@ -106,6 +135,24 @@ impl UnitOfWorkTransaction for Transaction<'_> {
     fn parts(&mut self) -> (&mut dyn LeaseRepository, &mut dyn LeaseLedgerRepository) {
         Transaction::parts(self)
     }
+
+    fn properties(&mut self) -> &mut dyn PropertyRepository {
+        &mut self.properties
+    }
+
+    fn tenants(&mut self) -> &mut dyn TenantRepository {
+        &mut self.tenants
+    }
+
+    fn lease_drafting(
+        &mut self,
+    ) -> (
+        &mut dyn LeaseRepository,
+        &dyn PropertyRepository,
+        &dyn TenantRepository,
+    ) {
+        (&mut self.leases, &self.properties, &self.tenants)
+    }
 }
 
 impl LeaseRepository for Transaction<'_> {
@@ -114,7 +161,7 @@ impl LeaseRepository for Transaction<'_> {
     }
 
     fn insert(&mut self, lease: Lease) -> Result<(), LeaseRepositoryError> {
-        self.leases.insert(lease)
+        LeaseRepository::insert(&mut self.leases, lease)
     }
 
     fn save(&mut self, lease: Lease) -> Result<(), LeaseRepositoryError> {
@@ -132,6 +179,10 @@ impl LeaseRepository for Transaction<'_> {
     fn all(&self) -> Result<Vec<Lease>, LeaseRepositoryError> {
         LeaseRepository::all(&self.leases)
     }
+
+    fn next_id(&self) -> Result<LeaseId, LeaseRepositoryError> {
+        LeaseRepository::next_id(&self.leases)
+    }
 }
 
 impl LeaseLedgerRepository for Transaction<'_> {
@@ -148,34 +199,95 @@ impl LeaseLedgerRepository for Transaction<'_> {
     }
 }
 
-/// `None` in `changes` is a staged removal.
-struct Stage<'a, V> {
-    committed: &'a BTreeMap<LeaseId, V>,
-    changes: BTreeMap<LeaseId, Option<V>>,
+impl PropertyRepository for Transaction<'_> {
+    fn get(&self, id: PropertyId) -> Result<Option<Property>, PropertyRepositoryError> {
+        PropertyRepository::get(&self.properties, id)
+    }
+
+    fn insert(&mut self, property: Property) -> Result<(), PropertyRepositoryError> {
+        PropertyRepository::insert(&mut self.properties, property)
+    }
+
+    fn save(&mut self, property: Property) -> Result<(), PropertyRepositoryError> {
+        PropertyRepository::save(&mut self.properties, property)
+    }
+
+    fn all(&self) -> Result<Vec<Property>, PropertyRepositoryError> {
+        PropertyRepository::all(&self.properties)
+    }
+
+    fn property_with_unit(
+        &self,
+        unit_id: UnitId,
+    ) -> Result<Option<Property>, PropertyRepositoryError> {
+        self.properties.property_with_unit(unit_id)
+    }
+
+    fn next_property_id(&self) -> Result<PropertyId, PropertyRepositoryError> {
+        self.properties.next_property_id()
+    }
+
+    fn next_unit_id(&self) -> Result<UnitId, PropertyRepositoryError> {
+        self.properties.next_unit_id()
+    }
 }
 
-impl<'a, V: Clone> Stage<'a, V> {
-    fn over(committed: &'a BTreeMap<LeaseId, V>) -> Self {
+impl TenantRepository for Transaction<'_> {
+    fn get(&self, id: TenantId) -> Result<Option<Tenant>, TenantRepositoryError> {
+        TenantRepository::get(&self.tenants, id)
+    }
+
+    fn insert(&mut self, tenant: Tenant) -> Result<(), TenantRepositoryError> {
+        TenantRepository::insert(&mut self.tenants, tenant)
+    }
+
+    fn save(&mut self, tenant: Tenant) -> Result<(), TenantRepositoryError> {
+        TenantRepository::save(&mut self.tenants, tenant)
+    }
+
+    fn all(&self) -> Result<Vec<Tenant>, TenantRepositoryError> {
+        TenantRepository::all(&self.tenants)
+    }
+
+    fn next_id(&self) -> Result<TenantId, TenantRepositoryError> {
+        TenantRepository::next_id(&self.tenants)
+    }
+}
+
+/// `None` in `changes` is a staged removal.
+struct Stage<'a, K, V> {
+    committed: &'a BTreeMap<K, V>,
+    changes: BTreeMap<K, Option<V>>,
+}
+
+impl<'a, K: Ord + Copy, V: Clone> Stage<'a, K, V> {
+    fn over(committed: &'a BTreeMap<K, V>) -> Self {
         Self {
             committed,
             changes: BTreeMap::new(),
         }
     }
 
-    fn get(&self, id: LeaseId) -> Option<V> {
+    fn get(&self, id: K) -> Option<V> {
         match self.changes.get(&id) {
             Some(change) => change.clone(),
             None => self.committed.get(&id).cloned(),
         }
     }
 
-    fn put(&mut self, id: LeaseId, value: V) {
+    fn contains(&self, id: K) -> bool {
+        match self.changes.get(&id) {
+            Some(change) => change.is_some(),
+            None => self.committed.contains_key(&id),
+        }
+    }
+
+    fn put(&mut self, id: K, value: V) {
         self.changes.insert(id, Some(value));
     }
 
     fn values(&self) -> Vec<V> {
-        let mut merged: BTreeMap<LeaseId, &V> =
-            self.committed.iter().map(|(id, v)| (*id, v)).collect();
+        let mut merged: BTreeMap<K, &V> = self.committed.iter().map(|(id, v)| (*id, v)).collect();
         for (id, change) in &self.changes {
             match change {
                 Some(value) => merged.insert(*id, value),
@@ -184,15 +296,26 @@ impl<'a, V: Clone> Stage<'a, V> {
         }
         merged.into_values().cloned().collect()
     }
+
+    /// Counts staged removals too, so an id removed in this run is not handed out again.
+    fn highest_key(&self) -> Option<K> {
+        let committed = self.committed.keys().next_back().copied();
+        let staged = self.changes.keys().next_back().copied();
+        committed.max(staged)
+    }
 }
 
-impl LeaseRepository for Stage<'_, Lease> {
+fn after(highest: Option<u64>) -> u64 {
+    highest.map_or(1, |raw| raw + 1)
+}
+
+impl LeaseRepository for Stage<'_, LeaseId, Lease> {
     fn get(&self, id: LeaseId) -> Result<Option<Lease>, LeaseRepositoryError> {
         Ok(Stage::get(self, id))
     }
 
     fn insert(&mut self, lease: Lease) -> Result<(), LeaseRepositoryError> {
-        if Stage::get(self, lease.id()).is_some() {
+        if self.contains(lease.id()) {
             return Err(LeaseRepositoryError::AlreadyExists(lease.id()));
         }
         self.put(lease.id(), lease);
@@ -220,9 +343,15 @@ impl LeaseRepository for Stage<'_, Lease> {
     fn all(&self) -> Result<Vec<Lease>, LeaseRepositoryError> {
         Ok(self.values())
     }
+
+    fn next_id(&self) -> Result<LeaseId, LeaseRepositoryError> {
+        Ok(LeaseId::from_raw(after(
+            self.highest_key().map(|id| id.raw()),
+        )))
+    }
 }
 
-impl LeaseLedgerRepository for Stage<'_, LeaseLedger> {
+impl LeaseLedgerRepository for Stage<'_, LeaseId, LeaseLedger> {
     fn get(&self, lease_id: LeaseId) -> Result<Option<LeaseLedger>, LedgerRepositoryError> {
         Ok(Stage::get(self, lease_id))
     }
@@ -234,6 +363,90 @@ impl LeaseLedgerRepository for Stage<'_, LeaseLedger> {
 
     fn all(&self) -> Result<Vec<LeaseLedger>, LedgerRepositoryError> {
         Ok(self.values())
+    }
+}
+
+impl PropertyRepository for Stage<'_, PropertyId, Property> {
+    fn get(&self, id: PropertyId) -> Result<Option<Property>, PropertyRepositoryError> {
+        Ok(Stage::get(self, id))
+    }
+
+    fn insert(&mut self, property: Property) -> Result<(), PropertyRepositoryError> {
+        if self.contains(property.id()) {
+            return Err(PropertyRepositoryError::AlreadyExists(property.id()));
+        }
+        self.put(property.id(), property);
+        Ok(())
+    }
+
+    fn save(&mut self, property: Property) -> Result<(), PropertyRepositoryError> {
+        if !self.contains(property.id()) {
+            return Err(PropertyRepositoryError::NotFound(property.id()));
+        }
+        self.put(property.id(), property);
+        Ok(())
+    }
+
+    fn all(&self) -> Result<Vec<Property>, PropertyRepositoryError> {
+        Ok(self.values())
+    }
+
+    fn property_with_unit(
+        &self,
+        unit_id: UnitId,
+    ) -> Result<Option<Property>, PropertyRepositoryError> {
+        Ok(self
+            .values()
+            .into_iter()
+            .find(|property| property.unit(unit_id).is_some()))
+    }
+
+    fn next_property_id(&self) -> Result<PropertyId, PropertyRepositoryError> {
+        Ok(PropertyId::from_raw(after(
+            self.highest_key().map(|id| id.raw()),
+        )))
+    }
+
+    fn next_unit_id(&self) -> Result<UnitId, PropertyRepositoryError> {
+        let highest = self
+            .values()
+            .iter()
+            .flat_map(Property::units)
+            .map(|unit| unit.id().raw())
+            .max();
+        Ok(UnitId::from_raw(after(highest)))
+    }
+}
+
+impl TenantRepository for Stage<'_, TenantId, Tenant> {
+    fn get(&self, id: TenantId) -> Result<Option<Tenant>, TenantRepositoryError> {
+        Ok(Stage::get(self, id))
+    }
+
+    fn insert(&mut self, tenant: Tenant) -> Result<(), TenantRepositoryError> {
+        if self.contains(tenant.id()) {
+            return Err(TenantRepositoryError::AlreadyExists(tenant.id()));
+        }
+        self.put(tenant.id(), tenant);
+        Ok(())
+    }
+
+    fn save(&mut self, tenant: Tenant) -> Result<(), TenantRepositoryError> {
+        if !self.contains(tenant.id()) {
+            return Err(TenantRepositoryError::NotFound(tenant.id()));
+        }
+        self.put(tenant.id(), tenant);
+        Ok(())
+    }
+
+    fn all(&self) -> Result<Vec<Tenant>, TenantRepositoryError> {
+        Ok(self.values())
+    }
+
+    fn next_id(&self) -> Result<TenantId, TenantRepositoryError> {
+        Ok(TenantId::from_raw(after(
+            self.highest_key().map(|id| id.raw()),
+        )))
     }
 }
 
@@ -264,6 +477,14 @@ mod tests {
 
         fn committed_ledgers(&self) -> Vec<LeaseLedger> {
             self.ledgers.values().cloned().collect()
+        }
+
+        fn committed_properties(&self) -> Vec<Property> {
+            self.properties.values().cloned().collect()
+        }
+
+        fn committed_tenants(&self) -> Vec<Tenant> {
+            self.tenants.values().cloned().collect()
         }
     }
 

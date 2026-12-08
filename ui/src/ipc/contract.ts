@@ -27,6 +27,15 @@ export const ERROR_KINDS = [
   "WrongState",
   "InvalidCurrency",
   "Internal",
+  "Domain",
+  "DuplicateUnitLabel",
+  "Validation",
+  "LeaseOverlap",
+  "UnknownUnit",
+  "UnknownTenant",
+  "InvalidDueDay",
+  "InvalidTerm",
+  "InvalidTransition",
 ] as const;
 export type ErrorKind = (typeof ERROR_KINDS)[number];
 
@@ -37,16 +46,93 @@ export interface CommandError {
 
 type NoArgs = Record<never, never>;
 
+export interface Opened {
+  activationWarning: string | null;
+}
+
+export interface UnitSpecs {
+  beds: number | null;
+  baths: number | null;
+  areaSqm: number | null;
+  notes: string | null;
+}
+
+export interface UnitDto {
+  id: number;
+  label: string;
+  specs: UnitSpecs;
+}
+
+export interface PropertyDto {
+  id: number;
+  addressLines: string[];
+  units: UnitDto[];
+}
+
+export interface TenantDto {
+  id: number;
+  displayName: string;
+  phone: string | null;
+  email: string | null;
+  notes: string | null;
+}
+
+export type TenantFields = {
+  displayName: string;
+  phone: string | null;
+  email: string | null;
+  notes: string | null;
+};
+
+export type LeaseDisplayStatus = "Draft" | "Signed" | "Active" | "Ended" | "Cancelled";
+
+// Amounts are integer minor units in `currency`; dates are ISO `YYYY-MM-DD`.
+export interface LeaseRowDto {
+  id: number;
+  unitId: number;
+  tenantIds: number[];
+  start: string;
+  end: string;
+  currentRent: number;
+  currency: string;
+  dueDay: number;
+  deposit: number;
+  displayStatus: LeaseDisplayStatus;
+  isHoldover: boolean;
+}
+
+export interface LeaseTerms {
+  unitId: number;
+  tenantIds: number[];
+  start: string;
+  end: string;
+  rent: number;
+  dueDay: number;
+  deposit: number;
+}
+
 // Argument keys are camelCase: Tauri 2 renames snake_case Rust parameters by default.
 export interface Commands {
   session_state: { args: NoArgs; result: SessionStatus };
   begin_setup: { args: { currency: Currency; password: string }; result: string[] };
-  confirm_setup: { args: { typedWords: string }; result: void };
-  unlock_with_password: { args: { password: string }; result: void };
+  confirm_setup: { args: { typedWords: string }; result: Opened };
+  unlock_with_password: { args: { password: string }; result: Opened };
   recover_with_words: { args: { words: string }; result: void };
-  set_new_password: { args: { newPassword: string }; result: void };
+  set_new_password: { args: { newPassword: string }; result: Opened };
   lock: { args: NoArgs; result: void };
   record_activity: { args: NoArgs; result: void };
+  list_properties: { args: NoArgs; result: PropertyDto[] };
+  add_property: { args: { addressLines: string[] }; result: number };
+  edit_property: { args: { propertyId: number; addressLines: string[] }; result: void };
+  add_unit: { args: { propertyId: number; label: string; specs: UnitSpecs }; result: number };
+  edit_unit: { args: { unitId: number; label: string; specs: UnitSpecs }; result: void };
+  list_tenants: { args: NoArgs; result: TenantDto[] };
+  add_tenant: { args: TenantFields; result: number };
+  edit_tenant: { args: { tenantId: number } & TenantFields; result: void };
+  list_leases: { args: NoArgs; result: LeaseRowDto[] };
+  draft_lease: { args: { terms: LeaseTerms }; result: number };
+  sign_lease: { args: { leaseId: number }; result: void };
+  cancel_lease: { args: { leaseId: number }; result: void };
 }
 
 export type CommandName = keyof Commands;
@@ -64,6 +150,18 @@ export const COMMAND_ARG_KEYS: {
   set_new_password: ["newPassword"],
   lock: [],
   record_activity: [],
+  list_properties: [],
+  add_property: ["addressLines"],
+  edit_property: ["propertyId", "addressLines"],
+  add_unit: ["propertyId", "label", "specs"],
+  edit_unit: ["unitId", "label", "specs"],
+  list_tenants: [],
+  add_tenant: ["displayName", "phone", "email", "notes"],
+  edit_tenant: ["tenantId", "displayName", "phone", "email", "notes"],
+  list_leases: [],
+  draft_lease: ["terms"],
+  sign_lease: ["leaseId"],
+  cancel_lease: ["leaseId"],
 };
 
 export function isCommandError(value: unknown): value is CommandError {

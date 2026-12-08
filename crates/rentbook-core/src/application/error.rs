@@ -2,9 +2,11 @@ use thiserror::Error;
 
 use crate::billing::application::LedgerRepositoryError;
 use crate::billing::domain::BillingError;
-use crate::leasing::application::LeaseRepositoryError;
+use crate::leasing::application::{LeaseRepositoryError, TenantRepositoryError};
 use crate::leasing::domain::LeasingError;
-use crate::shared::{LeaseId, RentPeriodError};
+use crate::properties::application::{PropertyRepositoryError, UnitLookupError};
+use crate::properties::domain::PropertiesError;
+use crate::shared::{LeaseId, PropertyId, RentPeriodError, TenantId, UnitId};
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum AppError {
@@ -13,11 +15,23 @@ pub enum AppError {
     #[error(transparent)]
     Billing(#[from] BillingError),
     #[error(transparent)]
+    Properties(#[from] PropertiesError),
+    #[error(transparent)]
     Period(#[from] RentPeriodError),
     #[error("lease {0:?} was not found")]
     LeaseNotFound(LeaseId),
     #[error("lease {0:?} already exists")]
     LeaseAlreadyExists(LeaseId),
+    #[error("property {0:?} was not found")]
+    PropertyNotFound(PropertyId),
+    #[error("property {0:?} already exists")]
+    PropertyAlreadyExists(PropertyId),
+    #[error("unit {0:?} was not found")]
+    UnitNotFound(UnitId),
+    #[error("tenant {0:?} was not found")]
+    TenantNotFound(TenantId),
+    #[error("tenant {0:?} already exists")]
+    TenantAlreadyExists(TenantId),
     #[error("event handler failed: {0}")]
     HandlerFailed(String),
     #[error("storage failed: {0}")]
@@ -33,10 +47,38 @@ impl From<LeaseRepositoryError> for AppError {
     }
 }
 
+impl From<TenantRepositoryError> for AppError {
+    fn from(error: TenantRepositoryError) -> Self {
+        match error {
+            TenantRepositoryError::NotFound(id) => AppError::TenantNotFound(id),
+            TenantRepositoryError::AlreadyExists(id) => AppError::TenantAlreadyExists(id),
+            TenantRepositoryError::Storage(message) => AppError::Storage(message),
+        }
+    }
+}
+
 impl From<LedgerRepositoryError> for AppError {
     fn from(error: LedgerRepositoryError) -> Self {
         match error {
             LedgerRepositoryError::Storage(message) => AppError::Storage(message),
+        }
+    }
+}
+
+impl From<PropertyRepositoryError> for AppError {
+    fn from(error: PropertyRepositoryError) -> Self {
+        match error {
+            PropertyRepositoryError::NotFound(id) => AppError::PropertyNotFound(id),
+            PropertyRepositoryError::AlreadyExists(id) => AppError::PropertyAlreadyExists(id),
+            PropertyRepositoryError::Storage(message) => AppError::Storage(message),
+        }
+    }
+}
+
+impl From<UnitLookupError> for AppError {
+    fn from(error: UnitLookupError) -> Self {
+        match error {
+            UnitLookupError::Storage(message) => AppError::Storage(message),
         }
     }
 }
@@ -63,6 +105,56 @@ mod tests {
         assert_eq!(
             AppError::from(LeaseRepositoryError::AlreadyExists(id)),
             AppError::LeaseAlreadyExists(id)
+        );
+    }
+
+    #[test]
+    fn every_property_repository_error_maps_to_its_app_error() {
+        let id = PropertyId::from_raw(3);
+        assert_eq!(
+            AppError::from(PropertyRepositoryError::NotFound(id)),
+            AppError::PropertyNotFound(id)
+        );
+        assert_eq!(
+            AppError::from(PropertyRepositoryError::AlreadyExists(id)),
+            AppError::PropertyAlreadyExists(id)
+        );
+        assert_eq!(
+            AppError::from(PropertyRepositoryError::Storage("locked".into())),
+            AppError::Storage("locked".into())
+        );
+    }
+
+    #[test]
+    fn every_tenant_repository_error_maps_to_its_app_error() {
+        let id = TenantId::from_raw(4);
+        assert_eq!(
+            AppError::from(TenantRepositoryError::NotFound(id)),
+            AppError::TenantNotFound(id)
+        );
+        assert_eq!(
+            AppError::from(TenantRepositoryError::AlreadyExists(id)),
+            AppError::TenantAlreadyExists(id)
+        );
+        assert_eq!(
+            AppError::from(TenantRepositoryError::Storage("locked".into())),
+            AppError::Storage("locked".into())
+        );
+    }
+
+    #[test]
+    fn unit_lookup_storage_fault_keeps_its_message() {
+        assert_eq!(
+            AppError::from(UnitLookupError::Storage("corrupt page".into())),
+            AppError::Storage("corrupt page".into())
+        );
+    }
+
+    #[test]
+    fn unit_lookup_keeps_the_repository_storage_message() {
+        assert_eq!(
+            UnitLookupError::from(PropertyRepositoryError::Storage("locked".into())),
+            UnitLookupError::Storage("locked".into())
         );
     }
 }

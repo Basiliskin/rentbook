@@ -1,3 +1,6 @@
+use rentbook_core::application::AppError;
+use rentbook_core::leasing::domain::LeasingError;
+use rentbook_core::properties::domain::PropertiesError;
 use rentbook_vault::VaultError;
 use serde::Serialize;
 
@@ -21,6 +24,15 @@ pub enum ErrorKind {
     WrongState,
     InvalidCurrency,
     Internal,
+    Domain,
+    DuplicateUnitLabel,
+    Validation,
+    LeaseOverlap,
+    UnknownUnit,
+    UnknownTenant,
+    InvalidDueDay,
+    InvalidTerm,
+    InvalidTransition,
 }
 
 /// What the webview sees of a failure: a stable kind to branch on and text to show.
@@ -56,6 +68,21 @@ impl CommandError {
     pub fn internal() -> Self {
         Self::new(ErrorKind::Internal, "the request could not be completed")
     }
+
+    fn storage() -> Self {
+        Self::new(
+            ErrorKind::Storage,
+            "the vault files could not be read or written",
+        )
+    }
+
+    fn domain(message: impl Into<String>) -> Self {
+        Self::new(ErrorKind::Domain, message)
+    }
+
+    pub fn validation(message: &str) -> Self {
+        Self::new(ErrorKind::Validation, message)
+    }
 }
 
 impl From<VaultError> for CommandError {
@@ -87,10 +114,94 @@ impl From<VaultError> for CommandError {
             VaultError::Io(_) | VaultError::Sqlite(_) => ErrorKind::Storage,
         };
         // I/O and SQLite errors can name file paths, which stay out of the webview.
-        let message = match kind {
-            ErrorKind::Storage => "the vault files could not be read or written".to_owned(),
-            _ => error.to_string(),
-        };
-        Self::new(kind, message)
+        match kind {
+            ErrorKind::Storage => Self::storage(),
+            _ => Self::new(kind, error.to_string()),
+        }
+    }
+}
+
+// Core error texts carry Debug-formatted ids and storage details, so every message here is
+// written for the user instead of passed through.
+impl From<AppError> for CommandError {
+    fn from(error: AppError) -> Self {
+        match error {
+            AppError::Properties(error) => properties_refusal(error),
+            AppError::PropertyNotFound(_) => Self::domain("that property is not on record"),
+            AppError::UnitNotFound(_) => Self::domain("that unit is not on record"),
+            AppError::TenantNotFound(_) => Self::domain("that tenant is not on record"),
+            AppError::LeaseNotFound(_) => Self::domain("that lease is not on record"),
+            AppError::PropertyAlreadyExists(_)
+            | AppError::TenantAlreadyExists(_)
+            | AppError::LeaseAlreadyExists(_) => {
+                Self::domain("a record with that number already exists")
+            }
+            AppError::Leasing(error) => leasing_refusal(error),
+            AppError::Billing(_) | AppError::Period(_) => {
+                Self::domain("the change breaks one of the rules for these records")
+            }
+            AppError::HandlerFailed(_) => Self::internal(),
+            AppError::Storage(_) => Self::storage(),
+        }
+    }
+}
+
+fn leasing_refusal(error: LeasingError) -> CommandError {
+    match error {
+        LeasingError::EmptyTenantName => CommandError::validation("a tenant needs a name"),
+        LeasingError::NonPositiveRent(_) => CommandError::validation("rent must be more than zero"),
+        LeasingError::NegativeDeposit(_) => {
+            CommandError::validation("a deposit cannot be negative")
+        }
+        LeasingError::LeaseOverlap { .. } => CommandError::new(
+            ErrorKind::LeaseOverlap,
+            "another signed or active lease already covers some of these dates on this unit",
+        ),
+        LeasingError::UnknownUnit(_) => {
+            CommandError::new(ErrorKind::UnknownUnit, "that unit is not on record")
+        }
+        LeasingError::UnknownTenant(_) => CommandError::new(
+            ErrorKind::UnknownTenant,
+            "one of the chosen tenants is not on record",
+        ),
+        LeasingError::InvalidDueDay(_) => CommandError::new(
+            ErrorKind::InvalidDueDay,
+            "the due day must be between 1 and 28",
+        ),
+        LeasingError::TermStartNotBeforeEnd { .. } => CommandError::new(
+            ErrorKind::InvalidTerm,
+            "the lease must start before it ends",
+        ),
+        LeasingError::InvalidTransition { operation, .. } => {
+            CommandError::new(ErrorKind::InvalidTransition, transition_refusal(operation))
+        }
+        _ => CommandError::domain("the change breaks one of the rules for these records"),
+    }
+}
+
+fn transition_refusal(operation: &str) -> &'static str {
+    match operation {
+        "sign" => "only a draft lease can be signed",
+        "cancel" => "only a signed lease that has not started yet can be cancelled",
+        _ => "the lease is not in a state that allows this",
+    }
+}
+
+fn properties_refusal(error: PropertiesError) -> CommandError {
+    match error {
+        PropertiesError::DuplicateUnitLabel(label) => CommandError::new(
+            ErrorKind::DuplicateUnitLabel,
+            format!("this property already has a unit labelled \"{label}\""),
+        ),
+        PropertiesError::EmptyAddress => {
+            CommandError::domain("an address needs at least one non-blank line")
+        }
+        PropertiesError::EmptyUnitLabel => CommandError::domain("a unit needs a label"),
+        PropertiesError::DuplicateUnitId(_) => {
+            CommandError::domain("a unit appears twice in this property")
+        }
+        PropertiesError::UnknownUnit(_) => {
+            CommandError::domain("that unit is not in this property")
+        }
     }
 }

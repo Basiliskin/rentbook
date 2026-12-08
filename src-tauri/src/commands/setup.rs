@@ -6,7 +6,7 @@ use zeroize::Zeroizing;
 
 use super::join_failed;
 use crate::error::CommandError;
-use crate::session::Session;
+use crate::session::{Opened, Session};
 
 #[tauri::command]
 pub async fn begin_setup(
@@ -25,7 +25,7 @@ pub async fn begin_setup(
 pub async fn confirm_setup(
     session: State<'_, Arc<Session>>,
     typed_words: String,
-) -> Result<(), CommandError> {
+) -> Result<Opened, CommandError> {
     let typed_words = Zeroizing::new(typed_words);
     let session = Arc::clone(&session);
     spawn_blocking(move || session.confirm_setup(&typed_words))

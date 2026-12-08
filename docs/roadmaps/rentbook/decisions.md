@@ -63,3 +63,10 @@
 - 2026-12-08 | horizon 9 | App quality bar: Rust command tests (plain fns over TempDir) + React screen tests (Vitest, invoke mocked) + one manual run; no WebDriver — user-confirmed
 - 2026-12-08 | horizon 9 | Import from an export file is not offered at setup this horizon; it comes with the backup screen later — user-confirmed
 - 2026-12-08 | horizon 9 | INV-S16: only a vault opened with all 24 recovery words (RecoveredVault) can set a new password without the old one; re-wraps the password part only; recovery wrap and DB unchanged; keyfile untouched on failure
+- 2026-12-08 | horizon 10 | Horizon 10 scope: properties/units/tenants add+edit (no delete); leases list/draft/sign/cancel; end, rent change, renewal UI next horizon — user-confirmed
+- 2026-12-08 | horizon 10 | Every entry into the Unlocked session state runs activate_due_leases for today; a failed activation keeps the vault unlocked and returns an optional activationWarning, never an error — user-confirmed
+- 2026-12-08 | horizon 10 | draft_lease refuses an unknown unit (Properties-owned UnitLookup port, module-local error) or unknown tenant (TenantRepository); draft_renewal unchanged for now — user-confirmed
+- 2026-12-08 | horizon 10 | New ids come from next_id() on each repository port: highest committed or staged id + 1 inside the unit of work; UnitId is unique across all properties — user-confirmed
+- 2026-12-08 | horizon 10 | The app's local date comes from chrono (=0.4.45, clock feature) in src-tauri, converted to time::Date; time's local-offset is not used (fails in multi-threaded processes); UTC fallback is logged
+- 2026-12-08 | horizon 10 | UnitOfWorkTransaction grows through separate accessors (properties(), tenants()), not by widening parts(); Stage becomes generic over the key type — user-confirmed
+- 2026-12-08 | horizon 10 | Tauri ErrorKinds are added per screen as first used; From<AppError> maps the rest to a Domain catch-all with redacted, id-free messages

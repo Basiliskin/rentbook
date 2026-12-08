@@ -40,6 +40,7 @@ mod tests {
 
     use super::*;
     use crate::application::broken_storage::{storage_fault, BrokenLeases, BrokenLedgers};
+    use crate::application::contract::{InMemoryTenants, KnownUnits};
     use crate::application::{InMemoryUnitOfWork, UnitOfWorkTransaction};
     use crate::billing::application::LedgerLastPostedRentPeriod;
     use crate::billing::domain::EntryKind;
@@ -98,12 +99,16 @@ mod tests {
             uow.run(
                 |tx| {
                     let (leases, _) = tx.parts();
+                    let unit_id = UnitId::from_raw(10);
+                    let tenant_id = TenantId::from_raw(100);
                     draft_lease(
                         leases,
+                        &KnownUnits::new([unit_id]),
+                        &InMemoryTenants::with_ids([tenant_id]),
                         NewLease {
                             id: lease_id(),
-                            unit_id: UnitId::from_raw(10),
-                            tenant_ids: vec![TenantId::from_raw(100)],
+                            unit_id,
+                            tenant_ids: vec![tenant_id],
                             term: DateRange::new(self.start, self.end).unwrap(),
                             rent: self.rent,
                             due_day: self.due_day,

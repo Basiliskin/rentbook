@@ -42,7 +42,7 @@ function vaultIsOpen(view: View): boolean {
 }
 
 interface Navigation {
-  showHome: () => void;
+  showHome: (activationWarning: string | null) => void;
   showUnlock: () => void;
   showRecoveryWords: () => void;
   showNewPassword: () => void;
@@ -52,6 +52,7 @@ function ignore() {}
 
 export function App() {
   const [view, setView] = useState<View>({ name: "loading" });
+  const [activationWarning, setActivationWarning] = useState<string | null>(null);
 
   const guardedCall = useCallback<Call>(async (command, ...args) => {
     try {
@@ -103,7 +104,10 @@ export function App() {
 
   const navigation = useMemo<Navigation>(
     () => ({
-      showHome: () => setView({ name: "home" }),
+      showHome: (warning) => {
+        setActivationWarning(warning);
+        setView({ name: "home" });
+      },
       showUnlock: () => setView({ name: "unlock" }),
       showRecoveryWords: () => setView({ name: "recovery", step: "words" }),
       showNewPassword: () => setView({ name: "recovery", step: "newPassword" }),
@@ -111,10 +115,17 @@ export function App() {
     [],
   );
 
-  return <main className="app">{renderView(view, guardedCall, navigation)}</main>;
+  return (
+    <main className="app">{renderView(view, activationWarning, guardedCall, navigation)}</main>
+  );
 }
 
-function renderView(view: View, guardedCall: Call, navigation: Navigation) {
+function renderView(
+  view: View,
+  activationWarning: string | null,
+  guardedCall: Call,
+  navigation: Navigation,
+) {
   const { showHome, showUnlock, showRecoveryWords, showNewPassword } = navigation;
   switch (view.name) {
     case "loading":
@@ -136,7 +147,13 @@ function renderView(view: View, guardedCall: Call, navigation: Navigation) {
         />
       );
     case "home":
-      return <HomeScreen call={guardedCall} onLocked={showUnlock} />;
+      return (
+        <HomeScreen
+          call={guardedCall}
+          activationWarning={activationWarning}
+          onLocked={showUnlock}
+        />
+      );
     case "leftoverDatabase":
       return (
         <section className="notice" role="alert">

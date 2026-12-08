@@ -3,15 +3,45 @@ use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
+use std::cell::Cell;
+use std::fmt::Debug;
+
+use rentbook_app_lib::commands::leases::{
+    cancel_lease_in, draft_lease_in, list_leases_in, sign_lease_in, LeaseDisplayStatus,
+    LeaseRowDto, LeaseTerms,
+};
+use rentbook_app_lib::commands::properties::{
+    add_property_in, add_unit_in, edit_property_in, edit_unit_in, list_properties_in, PropertyDto,
+    UnitDto, UnitSpecsDto,
+};
+use rentbook_app_lib::commands::tenants::{
+    add_tenant_in, edit_tenant_in, list_tenants_in, TenantDto,
+};
 use rentbook_app_lib::error::{CommandError, ErrorKind};
-use rentbook_app_lib::session::{Session, SessionStatus};
+use rentbook_app_lib::session::{Opened, Session, SessionStatus};
+use rentbook_core::application::AppError;
+use rentbook_core::leasing::application::{add_tenant, draft_lease, sign_lease, LeaseRepository};
+use rentbook_core::leasing::domain::{Lease, LeaseStatus, LeasingError, NewLease, TenantDetails};
+use rentbook_core::properties::application::{add_property, add_unit, RepositoryUnitLookup};
+use rentbook_core::properties::domain::PropertiesError;
+use rentbook_core::properties::domain::{Address, UnitSpecs};
+use rentbook_core::shared::{Currency, DateRange, FixedClock, LeaseId, Money, PropertyId, UnitId};
 use rentbook_vault::{Argon2Params, FakeActivityClock, DEFAULT_INACTIVITY_TIMEOUT};
 use tempfile::TempDir;
+use time::{Date, Month};
 
 const PASSWORD: &str = "invented-correct-horse";
 const WRONG_PASSWORD: &str = "invented-wrong-guess";
 const NEW_PASSWORD: &str = "invented-new-battery";
 const TIMEOUT: Duration = Duration::from_secs(60);
+
+fn day(year: i32, month: Month, day: u8) -> Date {
+    Date::from_calendar_date(year, month, day).unwrap()
+}
+
+fn today() -> Date {
+    day(2026, Month::May, 10)
+}
 
 fn session(dir: &Path) -> Session {
     Session::new(
@@ -19,6 +49,7 @@ fn session(dir: &Path) -> Session {
         Argon2Params::insecure_for_tests(),
         TIMEOUT,
     )
+    .with_date_clock(FixedClock::new(today()))
 }
 
 fn session_with_clock(dir: &Path) -> (Session, FakeActivityClock) {
@@ -51,8 +82,88 @@ fn snapshot(dir: &Path) -> BTreeMap<String, Vec<u8>> {
         .collect()
 }
 
-fn kind(result: Result<(), CommandError>) -> ErrorKind {
+fn kind<T: Debug>(result: Result<T, CommandError>) -> ErrorKind {
     result.unwrap_err().kind
+}
+
+fn opened_cleanly() -> Opened {
+    Opened {
+        activation_warning: None,
+    }
+}
+
+fn shekels(minor: i64) -> Money {
+    let ils = Currency::new("ILS").unwrap();
+    Money::new(minor, ils, ils).unwrap()
+}
+
+/// Seeds one property with one unit and one tenant, then signs a lease per term on that unit.
+fn sign_leases_on_one_unit(session: &Session, terms: &[(Date, Date)]) -> Vec<LeaseId> {
+    session
+        .with_store(|store, today| {
+            store
+                .run(
+                    |tx| {
+                        let address = Address::new(vec!["1 Invented St".into()])?;
+                        let property_id = add_property(tx.properties(), address)?;
+                        let unit_id: UnitId =
+                            add_unit(tx.properties(), property_id, "A", UnitSpecs::default())?;
+                        let details = TenantDetails {
+                            display_name: "Invented Tenant".into(),
+                            ..TenantDetails::default()
+                        };
+                        let tenant_id = add_tenant(tx.tenants(), details)?;
+                        let mut ids = Vec::new();
+                        let mut events = Vec::new();
+                        for &(start, end) in terms {
+                            let lease_id = LeaseRepository::next_id(tx)?;
+                            let (leases, properties, tenants) = tx.lease_drafting();
+                            events.extend(draft_lease(
+                                leases,
+                                &RepositoryUnitLookup(properties),
+                                tenants,
+                                NewLease {
+                                    id: lease_id,
+                                    unit_id,
+                                    tenant_ids: vec![tenant_id],
+                                    term: DateRange::new(start, end).unwrap(),
+                                    rent: shekels(450_000),
+                                    due_day: 1,
+                                    deposit: shekels(900_000),
+                                },
+                            )?);
+                            events.extend(sign_lease(leases, lease_id, today)?);
+                            ids.push(lease_id);
+                        }
+                        Ok::<_, AppError>((ids, events))
+                    },
+                    &[],
+                )
+                .map_err(|_| CommandError::internal())
+        })
+        .unwrap()
+}
+
+fn leases(session: &Session) -> Vec<Lease> {
+    session
+        .with_store(|store, _| {
+            store
+                .run(|tx| Ok((LeaseRepository::all(tx)?, Vec::<()>::new())), &[])
+                .map_err(|_| CommandError::internal())
+        })
+        .unwrap()
+}
+
+fn status_of(session: &Session, id: LeaseId) -> LeaseStatus {
+    leases(session)
+        .into_iter()
+        .find(|lease| lease.id() == id)
+        .unwrap()
+        .status()
+}
+
+fn a_lease_starting_today() -> (Date, Date) {
+    (today(), day(2027, Month::May, 9))
 }
 
 fn state(session: &Session) -> SessionStatus {
@@ -322,6 +433,174 @@ fn inv_s10_auto_lock_does_nothing_while_closed() {
 }
 
 #[test]
+fn unlocking_with_the_password_activates_a_signed_lease_that_has_started() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    set_up(&session);
+    let ids = sign_leases_on_one_unit(&session, &[a_lease_starting_today()]);
+    assert_eq!(status_of(&session, ids[0]), LeaseStatus::Signed);
+    session.lock().unwrap();
+
+    assert_eq!(
+        session.unlock_with_password(PASSWORD).unwrap(),
+        opened_cleanly()
+    );
+
+    assert_eq!(status_of(&session, ids[0]), LeaseStatus::Active);
+}
+
+#[test]
+fn a_lease_starting_later_stays_signed_on_unlock() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    set_up(&session);
+    let tomorrow = today().next_day().unwrap();
+    let ids = sign_leases_on_one_unit(&session, &[(tomorrow, day(2027, Month::May, 10))]);
+    session.lock().unwrap();
+
+    session.unlock_with_password(PASSWORD).unwrap();
+
+    assert_eq!(status_of(&session, ids[0]), LeaseStatus::Signed);
+}
+
+#[test]
+fn unlocking_again_on_the_same_day_changes_nothing() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    set_up(&session);
+    sign_leases_on_one_unit(&session, &[a_lease_starting_today()]);
+    session.lock().unwrap();
+    session.unlock_with_password(PASSWORD).unwrap();
+    let after_first = leases(&session);
+    session.lock().unwrap();
+
+    assert_eq!(
+        session.unlock_with_password(PASSWORD).unwrap(),
+        opened_cleanly()
+    );
+
+    assert_eq!(leases(&session), after_first);
+}
+
+#[test]
+fn recovery_then_a_new_password_activates_a_signed_lease_that_has_started() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    let words = set_up(&session);
+    let ids = sign_leases_on_one_unit(&session, &[a_lease_starting_today()]);
+    session.lock().unwrap();
+    session.recover_with_words(&words).unwrap();
+
+    assert_eq!(
+        session.set_new_password(NEW_PASSWORD).unwrap(),
+        opened_cleanly()
+    );
+
+    assert_eq!(status_of(&session, ids[0]), LeaseStatus::Active);
+}
+
+#[test]
+fn confirming_setup_opens_with_no_activation_warning() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    let words = session.begin_setup("ILS", PASSWORD).unwrap().join(" ");
+
+    assert_eq!(session.confirm_setup(&words).unwrap(), opened_cleanly());
+    assert_eq!(state(&session), SessionStatus::Unlocked);
+}
+
+#[test]
+fn a_failed_activation_keeps_the_vault_unlocked_and_returns_a_warning() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    set_up(&session);
+    let ids = sign_leases_on_one_unit(
+        &session,
+        &[
+            (day(2026, Month::January, 1), day(2026, Month::January, 31)),
+            (
+                day(2026, Month::February, 1),
+                day(2026, Month::February, 28),
+            ),
+        ],
+    );
+    session.lock().unwrap();
+
+    let opened = session.unlock_with_password(PASSWORD).unwrap();
+
+    let warning = opened.activation_warning.unwrap();
+    assert!(!warning.is_empty());
+    assert!(!warning.contains(&ids[1].raw().to_string()));
+    assert_eq!(state(&session), SessionStatus::Unlocked);
+    assert!(leases(&session)
+        .iter()
+        .all(|lease| lease.status() == LeaseStatus::Signed));
+}
+
+#[test]
+fn opened_serializes_with_a_camel_case_activation_warning() {
+    assert_eq!(
+        serde_json::to_string(&opened_cleanly()).unwrap(),
+        r#"{"activationWarning":null}"#
+    );
+}
+
+#[test]
+fn with_store_reports_locked_with_no_profile_and_after_lock() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    let not_set_up = session.with_store(|_, _| Ok(())).unwrap_err();
+    assert_eq!(not_set_up, CommandError::locked());
+    assert_eq!(not_set_up.message, "the vault is locked");
+
+    set_up_and_lock(&session);
+
+    assert_eq!(
+        session.with_store(|_, _| Ok(())).unwrap_err(),
+        CommandError::locked()
+    );
+}
+
+#[test]
+fn with_store_refuses_a_recovered_session_without_running_the_work() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    let words = set_up_and_lock(&session);
+    session.recover_with_words(&words).unwrap();
+    let ran = Cell::new(false);
+
+    let refused = session.with_store(|_, _| {
+        ran.set(true);
+        Ok(())
+    });
+
+    assert_eq!(kind(refused), ErrorKind::WrongState);
+    assert!(!ran.get());
+}
+
+#[test]
+fn with_store_lends_the_pinned_date_while_unlocked() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    set_up(&session);
+
+    assert_eq!(session.with_store(|_, today| Ok(today)).unwrap(), today());
+}
+
+#[test]
+fn inv_s10_with_store_reports_locked_after_auto_lock() {
+    let dir = TempDir::new().unwrap();
+    let (session, clock) = session_with_clock(dir.path());
+    set_up(&session);
+    session.with_store(|_, _| Ok(())).unwrap();
+
+    clock.advance(TIMEOUT);
+    assert!(session.check_auto_lock());
+
+    assert_eq!(kind(session.with_store(|_, _| Ok(()))), ErrorKind::Locked);
+}
+
+#[test]
 fn app_timeout_is_the_vault_default() {
     assert_eq!(DEFAULT_INACTIVITY_TIMEOUT, Duration::from_secs(15 * 60));
 }
@@ -377,7 +656,837 @@ fn registered_declared_and_permitted_commands_are_the_same_list() {
     expected.sort_unstable();
     permitted.sort_unstable();
 
-    assert_eq!(declared.len(), 8);
+    assert_eq!(declared.len(), 20);
     assert_eq!(registered, declared);
     assert_eq!(permitted, expected);
+}
+
+fn lines(text: &[&str]) -> Vec<String> {
+    text.iter().map(|line| (*line).to_owned()).collect()
+}
+
+fn two_bedroom() -> UnitSpecsDto {
+    UnitSpecsDto {
+        beds: Some(2),
+        baths: Some(1),
+        area_sqm: Some(70),
+        notes: Some("north facing".into()),
+    }
+}
+
+#[test]
+fn a_property_with_two_units_lists_with_its_units() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    set_up(&session);
+
+    let property = add_property_in(&session, lines(&["  12 Invented St ", "", "Haifa"])).unwrap();
+    let flat_a = add_unit_in(&session, property, "Flat A", two_bedroom()).unwrap();
+    let flat_b = add_unit_in(&session, property, "Flat B", UnitSpecsDto::default()).unwrap();
+
+    assert_eq!(
+        list_properties_in(&session).unwrap(),
+        vec![PropertyDto {
+            id: property,
+            address_lines: lines(&["12 Invented St", "Haifa"]),
+            units: vec![
+                UnitDto {
+                    id: flat_a,
+                    label: "Flat A".into(),
+                    specs: two_bedroom(),
+                },
+                UnitDto {
+                    id: flat_b,
+                    label: "Flat B".into(),
+                    specs: UnitSpecsDto::default(),
+                },
+            ],
+        }]
+    );
+}
+
+#[test]
+fn editing_an_address_and_a_unit_shows_in_the_list() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    set_up(&session);
+    let property = add_property_in(&session, lines(&["1 Old Rd"])).unwrap();
+    let unit = add_unit_in(&session, property, "Flat A", UnitSpecsDto::default()).unwrap();
+
+    edit_property_in(&session, property, lines(&["2 New Rd"])).unwrap();
+    edit_unit_in(&session, unit, "Flat 1", two_bedroom()).unwrap();
+
+    let listed = list_properties_in(&session).unwrap();
+    assert_eq!(listed[0].address_lines, lines(&["2 New Rd"]));
+    assert_eq!(listed[0].units[0].label, "Flat 1");
+    assert_eq!(listed[0].units[0].specs, two_bedroom());
+}
+
+#[test]
+fn properties_list_in_id_order_and_unit_ids_span_properties() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    set_up(&session);
+    let first = add_property_in(&session, lines(&["1 First St"])).unwrap();
+    let second = add_property_in(&session, lines(&["2 Second St"])).unwrap();
+    let third = add_property_in(&session, lines(&["3 Third St"])).unwrap();
+    let on_third = add_unit_in(&session, third, "A", UnitSpecsDto::default()).unwrap();
+    let on_first = add_unit_in(&session, first, "A", UnitSpecsDto::default()).unwrap();
+
+    let ids: Vec<u64> = list_properties_in(&session)
+        .unwrap()
+        .iter()
+        .map(|property| property.id)
+        .collect();
+
+    assert_eq!(ids, vec![first, second, third]);
+    assert_ne!(on_third, on_first);
+}
+
+#[test]
+fn renaming_a_unit_to_another_units_label_is_refused_by_core() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    set_up(&session);
+    let property = add_property_in(&session, lines(&["12 Invented St"])).unwrap();
+    add_unit_in(&session, property, "Flat A", UnitSpecsDto::default()).unwrap();
+    let flat_b = add_unit_in(&session, property, "Flat B", UnitSpecsDto::default()).unwrap();
+
+    let refused = edit_unit_in(&session, flat_b, "Flat A", UnitSpecsDto::default()).unwrap_err();
+
+    assert_eq!(refused.kind, ErrorKind::DuplicateUnitLabel);
+    assert!(refused.message.contains("Flat A"));
+    assert_eq!(
+        list_properties_in(&session).unwrap()[0].units[1].label,
+        "Flat B"
+    );
+}
+
+#[test]
+fn a_blank_address_is_a_domain_refusal() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    set_up(&session);
+
+    assert_eq!(
+        kind(add_property_in(&session, lines(&["  ", ""]))),
+        ErrorKind::Domain
+    );
+    assert!(list_properties_in(&session).unwrap().is_empty());
+}
+
+#[test]
+fn inv_s10_property_commands_report_locked_after_lock() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    set_up_and_lock(&session);
+
+    assert_eq!(kind(list_properties_in(&session)), ErrorKind::Locked);
+    assert_eq!(
+        kind(add_property_in(&session, lines(&["1 First St"]))),
+        ErrorKind::Locked
+    );
+    assert_eq!(
+        kind(add_unit_in(&session, 1, "A", UnitSpecsDto::default())),
+        ErrorKind::Locked
+    );
+}
+
+#[test]
+fn property_commands_are_refused_in_a_recovered_session() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    let words = set_up_and_lock(&session);
+    session.recover_with_words(&words).unwrap();
+
+    assert_eq!(kind(list_properties_in(&session)), ErrorKind::WrongState);
+    assert_eq!(
+        kind(edit_unit_in(&session, 1, "A", UnitSpecsDto::default())),
+        ErrorKind::WrongState
+    );
+}
+
+#[test]
+fn property_dto_serializes_camel_case_with_null_specs() {
+    let property = PropertyDto {
+        id: 1,
+        address_lines: lines(&["12 Invented St", "Haifa"]),
+        units: vec![
+            UnitDto {
+                id: 3,
+                label: "Flat A".into(),
+                specs: two_bedroom(),
+            },
+            UnitDto {
+                id: 4,
+                label: "Flat B".into(),
+                specs: UnitSpecsDto::default(),
+            },
+        ],
+    };
+
+    assert_eq!(
+        serde_json::to_string(&property).unwrap(),
+        concat!(
+            r#"{"id":1,"addressLines":["12 Invented St","Haifa"],"units":["#,
+            r#"{"id":3,"label":"Flat A","specs":{"beds":2,"baths":1,"areaSqm":70,"notes":"north facing"}},"#,
+            r#"{"id":4,"label":"Flat B","specs":{"beds":null,"baths":null,"areaSqm":null,"notes":null}}]}"#
+        )
+    );
+}
+
+#[test]
+fn unit_specs_arrive_from_camel_case_json_with_missing_fields_as_none() {
+    let specs: UnitSpecsDto = serde_json::from_str(r#"{"beds":2,"areaSqm":70}"#).unwrap();
+
+    assert_eq!(
+        specs,
+        UnitSpecsDto {
+            beds: Some(2),
+            area_sqm: Some(70),
+            ..UnitSpecsDto::default()
+        }
+    );
+}
+
+#[test]
+fn storage_faults_keep_file_paths_out_of_the_message() {
+    let error = CommandError::from(AppError::Storage("/Users/x/vault.db locked".into()));
+
+    assert_eq!(error.kind, ErrorKind::Storage);
+    assert_eq!(
+        error.message,
+        "the vault files could not be read or written"
+    );
+}
+
+#[test]
+fn app_error_messages_name_no_debug_ids() {
+    let refusals = [
+        AppError::LeaseNotFound(LeaseId::from_raw(3)),
+        AppError::LeaseAlreadyExists(LeaseId::from_raw(3)),
+        AppError::PropertyNotFound(PropertyId::from_raw(3)),
+        AppError::PropertyAlreadyExists(PropertyId::from_raw(3)),
+        AppError::UnitNotFound(UnitId::from_raw(3)),
+        AppError::Properties(PropertiesError::DuplicateUnitId(UnitId::from_raw(3))),
+        AppError::Properties(PropertiesError::UnknownUnit(UnitId::from_raw(3))),
+        AppError::Properties(PropertiesError::EmptyUnitLabel),
+    ];
+
+    for refusal in refusals {
+        let error = CommandError::from(refusal.clone());
+        assert_eq!(error.kind, ErrorKind::Domain, "{refusal:?}");
+        assert!(!error.message.contains("Id("), "{}", error.message);
+        assert!(!error.message.contains('3'), "{}", error.message);
+    }
+}
+
+#[test]
+fn a_handler_failure_is_internal_and_hides_its_text() {
+    let error = CommandError::from(AppError::HandlerFailed("ledger 7 missing".into()));
+
+    assert_eq!(error, CommandError::internal());
+}
+
+fn contact(display_name: &str, phone: Option<&str>, email: Option<&str>) -> TenantDetails {
+    TenantDetails {
+        display_name: display_name.into(),
+        phone: phone.map(str::to_owned),
+        email: email.map(str::to_owned),
+        notes: None,
+    }
+}
+
+#[test]
+fn added_tenants_list_in_id_order_with_blank_contact_fields_as_none() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    set_up(&session);
+
+    let dana = add_tenant_in(
+        &session,
+        TenantDetails {
+            display_name: "  Dana Levi ".into(),
+            phone: Some("050-0000000".into()),
+            email: Some("  ".into()),
+            notes: Some("pays by transfer".into()),
+        },
+    )
+    .unwrap();
+    let omer = add_tenant_in(&session, contact("Omer Cohen", None, None)).unwrap();
+
+    assert!(dana < omer);
+    assert_eq!(
+        list_tenants_in(&session).unwrap(),
+        vec![
+            TenantDto {
+                id: dana,
+                display_name: "Dana Levi".into(),
+                phone: Some("050-0000000".into()),
+                email: None,
+                notes: Some("pays by transfer".into()),
+            },
+            TenantDto {
+                id: omer,
+                display_name: "Omer Cohen".into(),
+                phone: None,
+                email: None,
+                notes: None,
+            },
+        ]
+    );
+}
+
+#[test]
+fn editing_a_tenant_can_clear_a_contact_field() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    set_up(&session);
+    let id = add_tenant_in(
+        &session,
+        contact("Dana Levi", Some("050-0000000"), Some("dana@example.test")),
+    )
+    .unwrap();
+
+    edit_tenant_in(
+        &session,
+        id,
+        contact("Dana Levi-Cohen", Some("050-0000000"), Some("")),
+    )
+    .unwrap();
+
+    assert_eq!(
+        list_tenants_in(&session).unwrap(),
+        vec![TenantDto {
+            id,
+            display_name: "Dana Levi-Cohen".into(),
+            phone: Some("050-0000000".into()),
+            email: None,
+            notes: None,
+        }]
+    );
+}
+
+#[test]
+fn a_blank_tenant_name_is_a_validation_refusal_on_add_and_edit() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    set_up(&session);
+    let id = add_tenant_in(&session, contact("Dana Levi", None, None)).unwrap();
+
+    assert_eq!(
+        kind(add_tenant_in(&session, contact("  ", None, None))),
+        ErrorKind::Validation
+    );
+    assert_eq!(
+        kind(edit_tenant_in(&session, id, contact("", None, None))),
+        ErrorKind::Validation
+    );
+    assert_eq!(
+        list_tenants_in(&session).unwrap(),
+        vec![TenantDto {
+            id,
+            display_name: "Dana Levi".into(),
+            phone: None,
+            email: None,
+            notes: None,
+        }]
+    );
+}
+
+#[test]
+fn editing_an_unknown_tenant_is_a_domain_refusal() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    set_up(&session);
+
+    assert_eq!(
+        kind(edit_tenant_in(
+            &session,
+            99,
+            contact("Dana Levi", None, None)
+        )),
+        ErrorKind::Domain
+    );
+}
+
+#[test]
+fn inv_s10_tenant_commands_report_locked_after_lock() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    set_up_and_lock(&session);
+
+    assert_eq!(kind(list_tenants_in(&session)), ErrorKind::Locked);
+    assert_eq!(
+        kind(add_tenant_in(&session, contact("Dana Levi", None, None))),
+        ErrorKind::Locked
+    );
+    assert_eq!(
+        kind(edit_tenant_in(
+            &session,
+            1,
+            contact("Dana Levi", None, None)
+        )),
+        ErrorKind::Locked
+    );
+}
+
+#[test]
+fn tenant_commands_are_refused_in_a_recovered_session() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    let words = set_up_and_lock(&session);
+    session.recover_with_words(&words).unwrap();
+
+    assert_eq!(kind(list_tenants_in(&session)), ErrorKind::WrongState);
+    assert_eq!(
+        kind(add_tenant_in(&session, contact("Dana Levi", None, None))),
+        ErrorKind::WrongState
+    );
+}
+
+#[test]
+fn tenant_dto_serializes_camel_case_with_null_contact_fields() {
+    let tenant = TenantDto {
+        id: 3,
+        display_name: "Dana Levi".into(),
+        phone: Some("050-0000000".into()),
+        email: None,
+        notes: None,
+    };
+
+    assert_eq!(
+        serde_json::to_string(&tenant).unwrap(),
+        r#"{"id":3,"displayName":"Dana Levi","phone":"050-0000000","email":null,"notes":null}"#
+    );
+}
+
+#[test]
+fn an_empty_tenant_name_maps_to_validation_not_the_domain_catch_all() {
+    let error = CommandError::from(AppError::Leasing(LeasingError::EmptyTenantName));
+
+    assert_eq!(error.kind, ErrorKind::Validation);
+}
+
+fn session_on(dir: &Path, date: Date) -> Session {
+    Session::new(
+        dir.to_path_buf(),
+        Argon2Params::insecure_for_tests(),
+        TIMEOUT,
+    )
+    .with_date_clock(FixedClock::new(date))
+}
+
+/// Records one property with one unit and one tenant through the commands; returns their ids.
+fn a_unit_and_a_tenant(session: &Session) -> (u64, u64) {
+    let property_id = add_property_in(session, vec!["1 Invented St".into()]).unwrap();
+    let unit_id = add_unit_in(session, property_id, "A", UnitSpecsDto::default()).unwrap();
+    let tenant_id = add_tenant_in(
+        session,
+        TenantDetails {
+            display_name: "Invented Tenant".into(),
+            ..TenantDetails::default()
+        },
+    )
+    .unwrap();
+    (unit_id, tenant_id)
+}
+
+fn terms(unit_id: u64, tenant_id: u64, start: &str, end: &str) -> LeaseTerms {
+    LeaseTerms {
+        unit_id,
+        tenant_ids: vec![tenant_id],
+        start: start.into(),
+        end: end.into(),
+        rent: 450_050,
+        due_day: 1,
+        deposit: 900_000,
+    }
+}
+
+fn row(session: &Session, lease_id: u64) -> LeaseRowDto {
+    list_leases_in(session)
+        .unwrap()
+        .into_iter()
+        .find(|row| row.id == lease_id)
+        .unwrap()
+}
+
+#[test]
+fn a_drafted_lease_signed_today_shows_active_after_lock_and_unlock() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    set_up(&session);
+    let (unit_id, tenant_id) = a_unit_and_a_tenant(&session);
+
+    let id = draft_lease_in(
+        &session,
+        terms(unit_id, tenant_id, "2026-05-10", "2027-05-09"),
+    )
+    .unwrap();
+    assert_eq!(row(&session, id).display_status, LeaseDisplayStatus::Draft);
+    sign_lease_in(&session, id).unwrap();
+    assert_eq!(row(&session, id).display_status, LeaseDisplayStatus::Signed);
+    session.lock().unwrap();
+    session.unlock_with_password(PASSWORD).unwrap();
+
+    assert_eq!(
+        row(&session, id),
+        LeaseRowDto {
+            id,
+            unit_id,
+            tenant_ids: vec![tenant_id],
+            start: "2026-05-10".into(),
+            end: "2027-05-09".into(),
+            current_rent: 450_050,
+            currency: "ILS".into(),
+            due_day: 1,
+            deposit: 900_000,
+            display_status: LeaseDisplayStatus::Active,
+            is_holdover: false,
+        }
+    );
+}
+
+#[test]
+fn leases_list_in_id_order() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    set_up(&session);
+    let (unit_id, tenant_id) = a_unit_and_a_tenant(&session);
+    let first = draft_lease_in(
+        &session,
+        terms(unit_id, tenant_id, "2026-06-01", "2027-05-31"),
+    )
+    .unwrap();
+    let second = draft_lease_in(
+        &session,
+        terms(unit_id, tenant_id, "2027-06-01", "2028-05-31"),
+    )
+    .unwrap();
+
+    let ids: Vec<u64> = list_leases_in(&session)
+        .unwrap()
+        .iter()
+        .map(|row| row.id)
+        .collect();
+
+    assert_eq!(ids, vec![first, second]);
+    assert!(first < second);
+}
+
+#[test]
+fn a_lease_not_started_yet_lists_its_first_rent() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    set_up(&session);
+    let (unit_id, tenant_id) = a_unit_and_a_tenant(&session);
+
+    let id = draft_lease_in(
+        &session,
+        terms(unit_id, tenant_id, "2026-06-01", "2027-05-31"),
+    )
+    .unwrap();
+    sign_lease_in(&session, id).unwrap();
+
+    let listed = row(&session, id);
+    assert_eq!(listed.display_status, LeaseDisplayStatus::Signed);
+    assert_eq!(listed.current_rent, 450_050);
+    assert!(!listed.is_holdover);
+}
+
+#[test]
+fn an_active_lease_past_its_term_end_is_listed_as_holdover_and_stays_active() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    set_up(&session);
+    let (unit_id, tenant_id) = a_unit_and_a_tenant(&session);
+    let id = draft_lease_in(
+        &session,
+        terms(unit_id, tenant_id, "2025-05-01", "2026-04-30"),
+    )
+    .unwrap();
+    sign_lease_in(&session, id).unwrap();
+    session.lock().unwrap();
+    session.unlock_with_password(PASSWORD).unwrap();
+
+    let listed = row(&session, id);
+
+    assert_eq!(listed.display_status, LeaseDisplayStatus::Active);
+    assert!(listed.is_holdover);
+}
+
+#[test]
+fn the_same_lease_is_not_a_holdover_on_its_last_day() {
+    let dir = TempDir::new().unwrap();
+    let session = session_on(dir.path(), day(2026, Month::April, 30));
+    set_up(&session);
+    let (unit_id, tenant_id) = a_unit_and_a_tenant(&session);
+    let id = draft_lease_in(
+        &session,
+        terms(unit_id, tenant_id, "2025-05-01", "2026-04-30"),
+    )
+    .unwrap();
+    sign_lease_in(&session, id).unwrap();
+    session.lock().unwrap();
+    session.unlock_with_password(PASSWORD).unwrap();
+
+    let listed = row(&session, id);
+
+    assert_eq!(listed.display_status, LeaseDisplayStatus::Active);
+    assert!(!listed.is_holdover);
+}
+
+#[test]
+fn cancelling_a_signed_lease_before_its_start_lists_it_as_cancelled() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    set_up(&session);
+    let (unit_id, tenant_id) = a_unit_and_a_tenant(&session);
+    let id = draft_lease_in(
+        &session,
+        terms(unit_id, tenant_id, "2026-06-01", "2027-05-31"),
+    )
+    .unwrap();
+    sign_lease_in(&session, id).unwrap();
+
+    cancel_lease_in(&session, id).unwrap();
+
+    let listed = row(&session, id);
+    assert_eq!(listed.display_status, LeaseDisplayStatus::Cancelled);
+    assert!(!listed.is_holdover);
+}
+
+#[test]
+fn cancelling_a_draft_or_a_started_lease_is_an_invalid_transition() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    set_up(&session);
+    let (unit_id, tenant_id) = a_unit_and_a_tenant(&session);
+    let draft = draft_lease_in(
+        &session,
+        terms(unit_id, tenant_id, "2026-06-01", "2027-05-31"),
+    )
+    .unwrap();
+    let started = draft_lease_in(
+        &session,
+        terms(unit_id, tenant_id, "2025-01-01", "2025-12-31"),
+    )
+    .unwrap();
+    sign_lease_in(&session, started).unwrap();
+
+    assert_eq!(
+        kind(cancel_lease_in(&session, draft)),
+        ErrorKind::InvalidTransition
+    );
+    assert_eq!(
+        kind(cancel_lease_in(&session, started)),
+        ErrorKind::InvalidTransition
+    );
+    assert_eq!(
+        kind(sign_lease_in(&session, started)),
+        ErrorKind::InvalidTransition
+    );
+    assert_eq!(
+        row(&session, draft).display_status,
+        LeaseDisplayStatus::Draft
+    );
+}
+
+#[test]
+fn signing_an_overlapping_lease_on_the_same_unit_is_refused() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    set_up(&session);
+    let (unit_id, tenant_id) = a_unit_and_a_tenant(&session);
+    let first = draft_lease_in(
+        &session,
+        terms(unit_id, tenant_id, "2026-06-01", "2027-05-31"),
+    )
+    .unwrap();
+    let second = draft_lease_in(
+        &session,
+        terms(unit_id, tenant_id, "2027-01-01", "2027-12-31"),
+    )
+    .unwrap();
+    sign_lease_in(&session, first).unwrap();
+
+    let refusal = sign_lease_in(&session, second).unwrap_err();
+
+    assert_eq!(refusal.kind, ErrorKind::LeaseOverlap);
+    assert!(!refusal.message.contains("LeaseId("), "{}", refusal.message);
+    assert_eq!(
+        row(&session, second).display_status,
+        LeaseDisplayStatus::Draft
+    );
+}
+
+#[test]
+fn drafting_with_an_unknown_unit_or_tenant_writes_nothing() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    set_up(&session);
+    let (unit_id, tenant_id) = a_unit_and_a_tenant(&session);
+
+    assert_eq!(
+        kind(draft_lease_in(
+            &session,
+            terms(unit_id + 99, tenant_id, "2026-06-01", "2027-05-31")
+        )),
+        ErrorKind::UnknownUnit
+    );
+    assert_eq!(
+        kind(draft_lease_in(
+            &session,
+            terms(unit_id, tenant_id + 99, "2026-06-01", "2027-05-31")
+        )),
+        ErrorKind::UnknownTenant
+    );
+    assert!(list_leases_in(&session).unwrap().is_empty());
+}
+
+#[test]
+fn drafting_with_a_bad_due_day_term_or_date_is_refused() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    set_up(&session);
+    let (unit_id, tenant_id) = a_unit_and_a_tenant(&session);
+    let due_on = |due_day| LeaseTerms {
+        due_day,
+        ..terms(unit_id, tenant_id, "2026-06-01", "2027-05-31")
+    };
+
+    assert_eq!(
+        kind(draft_lease_in(&session, due_on(29))),
+        ErrorKind::InvalidDueDay
+    );
+    assert_eq!(
+        kind(draft_lease_in(&session, due_on(0))),
+        ErrorKind::InvalidDueDay
+    );
+    assert_eq!(
+        kind(draft_lease_in(
+            &session,
+            terms(unit_id, tenant_id, "2027-05-31", "2026-06-01")
+        )),
+        ErrorKind::InvalidTerm
+    );
+    assert_eq!(
+        kind(draft_lease_in(
+            &session,
+            terms(unit_id, tenant_id, "2026-06-01", "2026-06-01")
+        )),
+        ErrorKind::InvalidTerm
+    );
+    assert_eq!(
+        kind(draft_lease_in(
+            &session,
+            terms(unit_id, tenant_id, "01/06/2026", "2027-05-31")
+        )),
+        ErrorKind::Validation
+    );
+    assert!(list_leases_in(&session).unwrap().is_empty());
+}
+
+#[test]
+fn inv_s10_lease_commands_report_locked_after_lock() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    set_up_and_lock(&session);
+
+    assert_eq!(kind(list_leases_in(&session)), ErrorKind::Locked);
+    assert_eq!(
+        kind(draft_lease_in(
+            &session,
+            terms(1, 1, "2026-06-01", "2027-05-31")
+        )),
+        ErrorKind::Locked
+    );
+    assert_eq!(kind(sign_lease_in(&session, 1)), ErrorKind::Locked);
+    assert_eq!(kind(cancel_lease_in(&session, 1)), ErrorKind::Locked);
+}
+
+#[test]
+fn lease_commands_are_refused_in_a_recovered_session() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    let words = set_up_and_lock(&session);
+    session.recover_with_words(&words).unwrap();
+
+    assert_eq!(kind(list_leases_in(&session)), ErrorKind::WrongState);
+    assert_eq!(
+        kind(draft_lease_in(
+            &session,
+            terms(1, 1, "2026-06-01", "2027-05-31")
+        )),
+        ErrorKind::WrongState
+    );
+    assert_eq!(kind(sign_lease_in(&session, 1)), ErrorKind::WrongState);
+    assert_eq!(kind(cancel_lease_in(&session, 1)), ErrorKind::WrongState);
+}
+
+#[test]
+fn lease_row_dto_serializes_iso_dates_and_minor_units() {
+    let lease = LeaseRowDto {
+        id: 4,
+        unit_id: 2,
+        tenant_ids: vec![1, 3],
+        start: "2026-01-01".into(),
+        end: "2026-12-31".into(),
+        current_rent: 450_050,
+        currency: "ILS".into(),
+        due_day: 1,
+        deposit: 900_000,
+        display_status: LeaseDisplayStatus::Cancelled,
+        is_holdover: false,
+    };
+
+    assert_eq!(
+        serde_json::to_string(&lease).unwrap(),
+        r#"{"id":4,"unitId":2,"tenantIds":[1,3],"start":"2026-01-01","end":"2026-12-31","currentRent":450050,"currency":"ILS","dueDay":1,"deposit":900000,"displayStatus":"Cancelled","isHoldover":false}"#
+    );
+}
+
+#[test]
+fn lease_refusals_map_to_their_own_kinds_without_debug_ids() {
+    let cases = [
+        (
+            LeasingError::LeaseOverlap {
+                lease_id: LeaseId::from_raw(4),
+                conflicting_lease_id: LeaseId::from_raw(2),
+            },
+            ErrorKind::LeaseOverlap,
+        ),
+        (
+            LeasingError::UnknownUnit(UnitId::from_raw(7)),
+            ErrorKind::UnknownUnit,
+        ),
+        (
+            LeasingError::UnknownTenant(rentbook_core::shared::TenantId::from_raw(9)),
+            ErrorKind::UnknownTenant,
+        ),
+        (LeasingError::InvalidDueDay(29), ErrorKind::InvalidDueDay),
+        (
+            LeasingError::TermStartNotBeforeEnd {
+                start: day(2027, Month::May, 31),
+                end: day(2026, Month::June, 1),
+            },
+            ErrorKind::InvalidTerm,
+        ),
+        (
+            LeasingError::InvalidTransition {
+                status: LeaseStatus::Draft,
+                operation: "cancel",
+            },
+            ErrorKind::InvalidTransition,
+        ),
+    ];
+
+    for (refusal, expected) in cases {
+        let error = CommandError::from(AppError::Leasing(refusal));
+        assert_eq!(error.kind, expected);
+        for debug_id in ["LeaseId(", "UnitId(", "TenantId("] {
+            assert!(!error.message.contains(debug_id), "{}", error.message);
+        }
+    }
 }

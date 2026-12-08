@@ -7,7 +7,8 @@ mod use_cases;
 
 pub use lease_activator::activate_due_leases;
 pub use lease_terms_query::{LeaseStanding, LeaseTermsQuery, LeaseToPost, RepositoryLeaseTerms};
-pub use ports::{LeaseRepository, LeaseRepositoryError};
+pub use ports::{LeaseRepository, LeaseRepositoryError, TenantRepository, TenantRepositoryError};
 pub use use_cases::{
-    cancel_lease, change_rent, discard_lease, draft_lease, draft_renewal, end_lease, sign_lease,
+    add_tenant, cancel_lease, change_rent, discard_lease, draft_lease, draft_renewal, edit_tenant,
+    end_lease, sign_lease,
 };

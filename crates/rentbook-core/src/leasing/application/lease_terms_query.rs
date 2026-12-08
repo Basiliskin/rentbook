@@ -120,6 +120,10 @@ mod tests {
         fn all(&self) -> Result<Vec<Lease>, LeaseRepositoryError> {
             Ok(self.0.clone())
         }
+        fn next_id(&self) -> Result<LeaseId, LeaseRepositoryError> {
+            let highest = self.0.iter().map(|lease| lease.id().raw()).max();
+            Ok(LeaseId::from_raw(highest.unwrap_or(0) + 1))
+        }
     }
 
     fn ils() -> Currency {

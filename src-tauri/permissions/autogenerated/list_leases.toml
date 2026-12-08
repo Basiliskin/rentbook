@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-list-leases"
+description = "Enables the list_leases command without any pre-configured scope."
+commands.allow = ["list_leases"]
+
+[[permission]]
+identifier = "deny-list-leases"
+description = "Denies the list_leases command without any pre-configured scope."
+commands.deny = ["list_leases"]

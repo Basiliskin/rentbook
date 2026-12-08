@@ -2,4 +2,7 @@
 @import "./screens/setup.css";
 @import "./screens/unlock.css";
 @import "./screens/home.css";
+@import "./screens/properties.css";
+@import "./screens/tenants.css";
+@import "./screens/leases.css";
 @import "./screens/recovery.css";

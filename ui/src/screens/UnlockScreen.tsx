@@ -4,7 +4,7 @@ import type { Call } from "../ipc/invoke";
 
 interface UnlockScreenProps {
   call: Call;
-  onUnlocked: () => void;
+  onUnlocked: (activationWarning: string | null) => void;
   onRecover: () => void;
 }
 
@@ -20,8 +20,8 @@ export function UnlockScreen({ call, onUnlocked, onRecover }: UnlockScreenProps)
     setBusy(true);
     setError(null);
     try {
-      await call("unlock_with_password", { password: typed });
-      onUnlocked();
+      const { activationWarning } = await call("unlock_with_password", { password: typed });
+      onUnlocked(activationWarning);
     } catch (failure) {
       setError(
         errorKind(failure) === "WrongPassword"

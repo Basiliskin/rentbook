@@ -2,19 +2,35 @@ use time::Date;
 
 use crate::application::AppError;
 use crate::billing::application::LastPostedRentPeriodQuery;
-use crate::leasing::domain::{Lease, LeaseOverlapPolicy, LeasingError, LeasingEvent, NewLease};
-use crate::shared::{LeaseId, Money, RentPeriod, RentPeriodError};
+use crate::leasing::domain::{
+    Lease, LeaseOverlapPolicy, LeasingError, LeasingEvent, NewLease, Tenant, TenantDetails,
+};
+use crate::properties::application::UnitLookup;
+use crate::shared::{LeaseId, Money, RentPeriod, RentPeriodError, TenantId};
 
-use super::ports::LeaseRepository;
+use super::ports::{LeaseRepository, TenantRepository};
 
+/// Refuses a unit or tenant that is not on record before anything is written.
 pub fn draft_lease(
     leases: &mut dyn LeaseRepository,
+    units: &dyn UnitLookup,
+    tenants: &dyn TenantRepository,
     new: NewLease,
 ) -> Result<Vec<LeasingEvent>, AppError> {
+    if !units.unit_exists(new.unit_id)? {
+        return Err(LeasingError::UnknownUnit(new.unit_id).into());
+    }
+    for &tenant_id in &new.tenant_ids {
+        if tenants.get(tenant_id)?.is_none() {
+            return Err(LeasingError::UnknownTenant(tenant_id).into());
+        }
+    }
     leases.insert(Lease::draft(new)?)?;
     Ok(Vec::new())
 }
 
+/// Unlike [`draft_lease`], does not check that the unit and tenants are on record: no app command
+/// drafts renewals yet. Add the same checks when one does.
 pub fn draft_renewal(
     leases: &mut dyn LeaseRepository,
     prior_id: LeaseId,
@@ -99,6 +115,28 @@ pub fn change_rent(
     Ok(vec![LeasingEvent::RentChanged(changed)])
 }
 
+pub fn add_tenant(
+    tenants: &mut dyn TenantRepository,
+    details: TenantDetails,
+) -> Result<TenantId, AppError> {
+    let id = tenants.next_id()?;
+    tenants.insert(Tenant::new(id, details)?)?;
+    Ok(id)
+}
+
+pub fn edit_tenant(
+    tenants: &mut dyn TenantRepository,
+    tenant_id: TenantId,
+    details: TenantDetails,
+) -> Result<(), AppError> {
+    let mut tenant = tenants
+        .get(tenant_id)?
+        .ok_or(AppError::TenantNotFound(tenant_id))?;
+    tenant.edit(details)?;
+    tenants.save(tenant)?;
+    Ok(())
+}
+
 fn load(leases: &dyn LeaseRepository, lease_id: LeaseId) -> Result<Lease, AppError> {
     leases
         .get(lease_id)?
@@ -108,14 +146,18 @@ fn load(leases: &dyn LeaseRepository, lease_id: LeaseId) -> Result<Lease, AppErr
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::application::broken_storage::{storage_fault, BrokenLeases};
+    use crate::application::broken_storage::{
+        storage_fault, BrokenLeases, BrokenTenants, BrokenUnitLookup,
+    };
+    use crate::application::contract::{InMemoryTenants, KnownUnits};
     use crate::application::{InMemoryUnitOfWork, UnitOfWorkTransaction};
     use crate::leasing::domain::{EndReason, LeaseStatus};
-    use crate::shared::{Currency, DateRange, TenantId, UnitId};
+    use crate::shared::{Currency, DateRange, UnitId};
     use time::macros::date;
 
     const UNIT: u64 = 10;
     const OTHER_UNIT: u64 = 20;
+    const TENANT: u64 = 100;
     const TODAY: Date = date!(2026 - 03 - 01);
 
     struct LastPosted(Option<RentPeriod>);
@@ -146,12 +188,20 @@ mod tests {
         NewLease {
             id: id(raw),
             unit_id: UnitId::from_raw(unit),
-            tenant_ids: vec![TenantId::from_raw(100)],
+            tenant_ids: vec![TenantId::from_raw(TENANT)],
             term: DateRange::new(start, end).unwrap(),
             rent: shekels(450_000),
             due_day: 1,
             deposit: shekels(900_000),
         }
+    }
+
+    fn units() -> KnownUnits {
+        KnownUnits::new([UnitId::from_raw(UNIT), UnitId::from_raw(OTHER_UNIT)])
+    }
+
+    fn tenants() -> InMemoryTenants {
+        InMemoryTenants::with_ids([TenantId::from_raw(TENANT)])
     }
 
     fn first_year(raw: u64, unit: u64) -> NewLease {
@@ -204,13 +254,15 @@ mod tests {
     fn slice1_signing_a_lease_that_overlaps_a_signed_lease_is_rejected_and_changes_nothing() {
         let mut uow = InMemoryUnitOfWork::new();
         run(&mut uow, |tx| {
-            draft_lease(tx, first_year(1, UNIT))?;
+            draft_lease(tx, &units(), &tenants(), first_year(1, UNIT))?;
             sign_lease(tx, id(1), TODAY)
         })
         .unwrap();
         run(&mut uow, |tx| {
             draft_lease(
                 tx,
+                &units(),
+                &tenants(),
                 terms(2, UNIT, date!(2026 - 09 - 01), date!(2027 - 08 - 31)),
             )
         })
@@ -230,10 +282,12 @@ mod tests {
         let before = snapshot(&uow);
 
         let result = run(&mut uow, |tx| {
-            draft_lease(tx, first_year(1, UNIT))?;
+            draft_lease(tx, &units(), &tenants(), first_year(1, UNIT))?;
             sign_lease(tx, id(1), TODAY)?;
             draft_lease(
                 tx,
+                &units(),
+                &tenants(),
                 terms(2, UNIT, date!(2026 - 09 - 01), date!(2027 - 08 - 31)),
             )?;
             sign_lease(tx, id(2), TODAY)
@@ -249,6 +303,8 @@ mod tests {
         run(&mut uow, |tx| {
             draft_lease(
                 tx,
+                &units(),
+                &tenants(),
                 terms(2, UNIT, date!(2026 - 06 - 01), date!(2027 - 05 - 31)),
             )
         })
@@ -293,7 +349,7 @@ mod tests {
         )]);
 
         let result = run(&mut uow, |tx| {
-            draft_lease(tx, first_year(2, UNIT))?;
+            draft_lease(tx, &units(), &tenants(), first_year(2, UNIT))?;
             sign_lease(tx, id(2), TODAY)
         });
 
@@ -304,10 +360,15 @@ mod tests {
     #[test]
     fn drafting_the_same_lease_id_twice_keeps_the_first_draft() {
         let mut uow = InMemoryUnitOfWork::new();
-        run(&mut uow, |tx| draft_lease(tx, first_year(1, UNIT))).unwrap();
+        run(&mut uow, |tx| {
+            draft_lease(tx, &units(), &tenants(), first_year(1, UNIT))
+        })
+        .unwrap();
         let before = snapshot(&uow);
 
-        let result = run(&mut uow, |tx| draft_lease(tx, first_year(1, OTHER_UNIT)));
+        let result = run(&mut uow, |tx| {
+            draft_lease(tx, &units(), &tenants(), first_year(1, OTHER_UNIT))
+        });
 
         assert_eq!(result, Err(AppError::LeaseAlreadyExists(id(1))));
         assert_eq!(snapshot(&uow), before);
@@ -333,7 +394,7 @@ mod tests {
     fn signing_a_lease_twice_fails_without_a_second_event() {
         let mut uow = InMemoryUnitOfWork::new();
         let first = run(&mut uow, |tx| {
-            draft_lease(tx, first_year(1, UNIT))?;
+            draft_lease(tx, &units(), &tenants(), first_year(1, UNIT))?;
             sign_lease(tx, id(1), TODAY)
         });
         let before = snapshot(&uow);
@@ -375,7 +436,10 @@ mod tests {
     #[test]
     fn discard_removes_a_draft() {
         let mut uow = InMemoryUnitOfWork::new();
-        run(&mut uow, |tx| draft_lease(tx, first_year(1, UNIT))).unwrap();
+        run(&mut uow, |tx| {
+            draft_lease(tx, &units(), &tenants(), first_year(1, UNIT))
+        })
+        .unwrap();
 
         let result = run(&mut uow, |tx| discard_lease(tx, id(1)));
 
@@ -387,7 +451,7 @@ mod tests {
     fn discard_keeps_a_signed_lease() {
         let mut uow = InMemoryUnitOfWork::new();
         run(&mut uow, |tx| {
-            draft_lease(tx, first_year(1, UNIT))?;
+            draft_lease(tx, &units(), &tenants(), first_year(1, UNIT))?;
             sign_lease(tx, id(1), TODAY)
         })
         .unwrap();
@@ -409,7 +473,7 @@ mod tests {
     fn cancel_ends_a_signed_lease_before_it_starts() {
         let mut uow = InMemoryUnitOfWork::new();
         run(&mut uow, |tx| {
-            draft_lease(tx, first_year(1, UNIT))?;
+            draft_lease(tx, &units(), &tenants(), first_year(1, UNIT))?;
             sign_lease(tx, id(1), TODAY)
         })
         .unwrap();
@@ -551,7 +615,10 @@ mod tests {
         let leases = &mut BrokenLeases;
         let fault = Err(storage_fault());
 
-        assert_eq!(draft_lease(leases, first_year(1, UNIT)), fault);
+        assert_eq!(
+            draft_lease(leases, &units(), &tenants(), first_year(1, UNIT)),
+            fault
+        );
         assert_eq!(draft_renewal(leases, id(1), first_year(2, UNIT)), fault);
         assert_eq!(sign_lease(leases, id(1), TODAY), fault);
         assert_eq!(cancel_lease(leases, id(1), TODAY), fault);
@@ -594,5 +661,175 @@ mod tests {
 
         assert_eq!(result, Err(storage_fault()));
         assert_eq!(snapshot(&uow), before);
+    }
+
+    /// Drafts in a fresh unit of work and returns the outcome with the leases staged afterwards.
+    fn draft_in_fresh_store(
+        units: &dyn UnitLookup,
+        tenants: &dyn TenantRepository,
+        new: NewLease,
+    ) -> (Result<Vec<LeasingEvent>, AppError>, Vec<Lease>) {
+        InMemoryUnitOfWork::new()
+            .run(
+                |tx| {
+                    let drafted = draft_lease(tx, units, tenants, new);
+                    let staged = LeaseRepository::all(tx)?;
+                    Ok(((drafted, staged), Vec::<LeasingEvent>::new()))
+                },
+                &[],
+            )
+            .unwrap()
+    }
+
+    fn with_tenants(raw: &[u64]) -> NewLease {
+        NewLease {
+            tenant_ids: raw.iter().copied().map(TenantId::from_raw).collect(),
+            ..first_year(1, UNIT)
+        }
+    }
+
+    #[test]
+    fn draft_lease_refuses_a_unit_that_is_not_on_record_and_writes_nothing() {
+        let (result, staged) = draft_in_fresh_store(&units(), &tenants(), first_year(1, 99));
+
+        assert_eq!(
+            result,
+            Err(AppError::Leasing(LeasingError::UnknownUnit(
+                UnitId::from_raw(99)
+            )))
+        );
+        assert!(staged.is_empty());
+    }
+
+    #[test]
+    fn draft_lease_refuses_an_unknown_first_tenant_and_writes_nothing() {
+        let (result, staged) =
+            draft_in_fresh_store(&units(), &tenants(), with_tenants(&[999, TENANT]));
+
+        assert_eq!(
+            result,
+            Err(AppError::Leasing(LeasingError::UnknownTenant(
+                TenantId::from_raw(999)
+            )))
+        );
+        assert!(staged.is_empty());
+    }
+
+    #[test]
+    fn draft_lease_refuses_an_unknown_second_of_two_tenants_and_writes_nothing() {
+        let (result, staged) =
+            draft_in_fresh_store(&units(), &tenants(), with_tenants(&[TENANT, 101]));
+
+        assert_eq!(
+            result,
+            Err(AppError::Leasing(LeasingError::UnknownTenant(
+                TenantId::from_raw(101)
+            )))
+        );
+        assert!(staged.is_empty());
+    }
+
+    #[test]
+    fn draft_lease_reports_a_lookup_storage_fault_instead_of_an_unknown_unit_or_tenant() {
+        let (unit_fault, unit_staged) =
+            draft_in_fresh_store(&BrokenUnitLookup, &tenants(), first_year(1, UNIT));
+        let (tenant_fault, tenant_staged) =
+            draft_in_fresh_store(&units(), &BrokenTenants, first_year(1, UNIT));
+
+        assert_eq!(unit_fault, Err(storage_fault()));
+        assert_eq!(tenant_fault, Err(storage_fault()));
+        assert!(unit_staged.is_empty() && tenant_staged.is_empty());
+    }
+
+    #[test]
+    fn draft_lease_with_two_known_tenants_is_stored() {
+        let mut tenants = tenants();
+        add_tenant(&mut tenants, details("Second tenant")).unwrap();
+        let (result, staged) =
+            draft_in_fresh_store(&units(), &tenants, with_tenants(&[TENANT, 101]));
+
+        assert_eq!(result, Ok(Vec::new()));
+        assert_eq!(staged.len(), 1);
+    }
+
+    fn details(display_name: &str) -> TenantDetails {
+        TenantDetails {
+            display_name: display_name.into(),
+            phone: Some("050-0000000".into()),
+            ..TenantDetails::default()
+        }
+    }
+
+    #[test]
+    fn add_tenant_assigns_the_next_id_and_stores_the_details() {
+        let mut tenants = InMemoryTenants::default();
+
+        let first = add_tenant(&mut tenants, details("Dana Levi")).unwrap();
+        let second = add_tenant(&mut tenants, details("Yossi Cohen")).unwrap();
+
+        assert_eq!((first.raw(), second.raw()), (1, 2));
+        let stored = tenants.get(first).unwrap().unwrap();
+        assert_eq!(stored.display_name(), "Dana Levi");
+        assert_eq!(stored.phone(), Some("050-0000000"));
+    }
+
+    #[test]
+    fn add_and_edit_tenant_refuse_a_blank_or_whitespace_name() {
+        let mut tenants = tenants();
+        let existing = TenantId::from_raw(TENANT);
+        let empty_name = AppError::Leasing(LeasingError::EmptyTenantName);
+
+        for blank in ["", "   "] {
+            assert_eq!(
+                add_tenant(&mut tenants, details(blank)),
+                Err(empty_name.clone())
+            );
+            assert_eq!(
+                edit_tenant(&mut tenants, existing, details(blank)),
+                Err(empty_name.clone())
+            );
+        }
+        assert_eq!(tenants.all().unwrap().len(), 1);
+        assert_eq!(
+            tenants.get(existing).unwrap().unwrap().display_name(),
+            "Tenant 100"
+        );
+    }
+
+    #[test]
+    fn edit_tenant_replaces_the_details() {
+        let mut tenants = tenants();
+        let existing = TenantId::from_raw(TENANT);
+
+        edit_tenant(&mut tenants, existing, details("Dana Levi")).unwrap();
+
+        let stored = tenants.get(existing).unwrap().unwrap();
+        assert_eq!(stored.display_name(), "Dana Levi");
+        assert_eq!(stored.phone(), Some("050-0000000"));
+    }
+
+    #[test]
+    fn edit_tenant_on_an_unknown_id_is_not_found() {
+        let mut tenants = tenants();
+        let missing = TenantId::from_raw(999);
+
+        assert_eq!(
+            edit_tenant(&mut tenants, missing, details("Dana Levi")),
+            Err(AppError::TenantNotFound(missing))
+        );
+    }
+
+    #[test]
+    fn tenant_commands_report_a_storage_fault() {
+        let tenants = &mut BrokenTenants;
+
+        assert_eq!(
+            add_tenant(tenants, details("Dana Levi")),
+            Err(storage_fault())
+        );
+        assert_eq!(
+            edit_tenant(tenants, TenantId::from_raw(TENANT), details("Dana Levi")),
+            Err(storage_fault())
+        );
     }
 }

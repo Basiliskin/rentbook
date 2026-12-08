@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-add-property"
+description = "Enables the add_property command without any pre-configured scope."
+commands.allow = ["add_property"]
+
+[[permission]]
+identifier = "deny-add-property"
+description = "Denies the add_property command without any pre-configured scope."
+commands.deny = ["add_property"]

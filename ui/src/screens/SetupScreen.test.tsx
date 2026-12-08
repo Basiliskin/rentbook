@@ -7,7 +7,9 @@ afterEach(cleanup);
 
 const WORDS = Array.from({ length: 24 }, (_, index) => `word${index + 1}`);
 
-function renderSetup(confirm: () => Promise<void> = () => Promise.resolve()) {
+const OPENED = { activationWarning: null };
+
+function renderSetup(confirm: () => Promise<unknown> = () => Promise.resolve(OPENED)) {
   const call = vi.fn((command: string) =>
     command === "begin_setup" ? Promise.resolve([...WORDS]) : confirm(),
   );
@@ -70,15 +72,15 @@ test("happy path shows the words once, removes them, and confirms the typed word
   fireEvent.change(wordsField(), { target: { value: WORDS.join(" ") } });
   fireEvent.click(screen.getByRole("button", { name: "Finish setup" }));
   expect(wordsField().value).toBe("");
-  await vi.waitFor(() => expect(onUnlocked).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(onUnlocked).toHaveBeenCalledWith(null));
   expect(call).toHaveBeenCalledWith("confirm_setup", { typedWords: WORDS.join(" ") });
 });
 
 test("a word mismatch keeps the type-back step and retries confirm only", async () => {
   const confirm = vi
-    .fn<() => Promise<void>>()
+    .fn<() => Promise<unknown>>()
     .mockRejectedValueOnce({ kind: "NotConfirmed", message: "the recovery words do not match" })
-    .mockResolvedValueOnce(undefined);
+    .mockResolvedValueOnce(OPENED);
   const { call, onUnlocked } = renderSetup(confirm);
   await reachTypeBack();
 
@@ -99,4 +101,12 @@ test("the words field resists autofill and spellcheck", async () => {
   await reachTypeBack();
   expect(wordsField().getAttribute("autocomplete")).toBe("off");
   expect(wordsField().getAttribute("spellcheck")).toBe("false");
+});
+
+test("an activation warning from confirming setup is handed on", async () => {
+  const { onUnlocked } = renderSetup(() => Promise.resolve({ activationWarning: "leases not activated" }));
+  await reachTypeBack();
+  fireEvent.change(wordsField(), { target: { value: WORDS.join(" ") } });
+  fireEvent.click(screen.getByRole("button", { name: "Finish setup" }));
+  await vi.waitFor(() => expect(onUnlocked).toHaveBeenCalledWith("leases not activated"));
 });

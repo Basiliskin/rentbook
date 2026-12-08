@@ -2,7 +2,7 @@ use thiserror::Error;
 
 use time::Date;
 
-use crate::shared::{Currency, LeaseId, Money, RentPeriod, RentPeriodError};
+use crate::shared::{Currency, LeaseId, Money, RentPeriod, RentPeriodError, TenantId, UnitId};
 
 use super::lease_status::{EndReason, LeaseStatus};
 
@@ -45,6 +45,12 @@ pub enum LeasingError {
         lease_id: LeaseId,
         renewal_id: LeaseId,
     },
+    #[error("a tenant needs a display name")]
+    EmptyTenantName,
+    #[error("unit {0:?} is not on record")]
+    UnknownUnit(UnitId),
+    #[error("tenant {0:?} is not on record")]
+    UnknownTenant(TenantId),
     #[error("stored lease parts are inconsistent: {0}")]
     InconsistentParts(InconsistentParts),
     #[error(transparent)]

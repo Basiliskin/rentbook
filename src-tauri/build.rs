@@ -7,6 +7,18 @@ const COMMANDS: &[&str] = &[
     "set_new_password",
     "lock",
     "record_activity",
+    "list_properties",
+    "add_property",
+    "edit_property",
+    "add_unit",
+    "edit_unit",
+    "list_tenants",
+    "add_tenant",
+    "edit_tenant",
+    "list_leases",
+    "draft_lease",
+    "sign_lease",
+    "cancel_lease",
 ];
 
 fn main() {

@@ -1,7 +1,10 @@
+pub mod leases;
 pub mod lock;
 pub mod profile;
+pub mod properties;
 pub mod recovery;
 pub mod setup;
+pub mod tenants;
 pub mod unlock;
 
 use crate::error::CommandError;

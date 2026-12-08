@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use proptest::prelude::*;
+use rentbook_core::application::contract::{InMemoryTenants, KnownUnits};
 use rentbook_core::application::{AppError, InMemoryUnitOfWork};
 use rentbook_core::billing::application::{post_due_rent, LedgerLastPostedRentPeriod};
 use rentbook_core::billing::domain::{EntryKind, LeaseLedger};
@@ -46,12 +47,16 @@ fn sign_lease_in(uow: &mut InMemoryUnitOfWork, id: u64, unit: u64, start: Date, 
     uow.run(
         |tx| {
             let (leases, _) = tx.parts();
+            let unit_id = UnitId::from_raw(unit);
+            let tenant_id = TenantId::from_raw(100 + id);
             draft_lease(
                 leases,
+                &KnownUnits::new([unit_id]),
+                &InMemoryTenants::with_ids([tenant_id]),
                 NewLease {
                     id: LeaseId::from_raw(id),
-                    unit_id: UnitId::from_raw(unit),
-                    tenant_ids: vec![TenantId::from_raw(100 + id)],
+                    unit_id,
+                    tenant_ids: vec![tenant_id],
                     term: DateRange::new(start, end).unwrap(),
                     rent: shekels(450_000),
                     due_day: 1,

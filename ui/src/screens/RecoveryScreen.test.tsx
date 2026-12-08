@@ -12,6 +12,8 @@ type Handlers = Partial<Record<CommandName, () => Promise<unknown>>>;
 let status: SessionStatus;
 let handlers: Handlers;
 
+const OPENING_COMMANDS: CommandName[] = ["confirm_setup", "unlock_with_password", "set_new_password"];
+
 beforeEach(() => {
   vi.useFakeTimers();
   status = "locked";
@@ -21,6 +23,8 @@ beforeEach(() => {
     const handler = handlers[command];
     if (handler) return handler();
     if (command === "session_state") return Promise.resolve(status);
+    if (command === "list_properties") return Promise.resolve([]);
+    if (OPENING_COMMANDS.includes(command)) return Promise.resolve({ activationWarning: null });
     return Promise.resolve(undefined);
   }) as typeof call);
 });
@@ -231,4 +235,13 @@ test.each(WORD_ERRORS)("$kind shows its own message and stays on the words step"
   expect(heading("Open with recovery words")).not.toBeNull();
   expect(wordsField().value).toBe("");
   expect(calls("set_new_password")).toBe(0);
+});
+
+test("an activation warning from saving the new password is shown on Home", async () => {
+  handlers.set_new_password = () => Promise.resolve({ activationWarning: "leases not activated" });
+  await openRecovery();
+  await submitWords();
+  await submitNewPassword("new secret");
+  expect(heading("Vault unlocked")).not.toBeNull();
+  expect(screen.getByRole("alert").textContent).toBe("leases not activated");
 });
