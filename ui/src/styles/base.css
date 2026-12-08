@@ -1,0 +1,27 @@
+:root {
+  font-family: system-ui, -apple-system, sans-serif;
+  color: #1f2328;
+  background-color: #f6f8fa;
+}
+
+body {
+  margin: 0;
+}
+
+.app {
+  padding: 2rem;
+}
+
+.app label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.app [role="alert"] {
+  color: #cf222e;
+}
+
+.notice[role="alert"] {
+  color: inherit;
+}

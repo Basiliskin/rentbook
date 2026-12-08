@@ -1,0 +1,16 @@
+.setup {
+  max-width: 32rem;
+}
+
+.setup-form {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.setup-word-list {
+  columns: 3;
+  font-family: ui-monospace, monospace;
+  user-select: none;
+  -webkit-user-select: none;
+}

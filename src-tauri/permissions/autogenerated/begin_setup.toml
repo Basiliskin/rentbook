@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-begin-setup"
+description = "Enables the begin_setup command without any pre-configured scope."
+commands.allow = ["begin_setup"]
+
+[[permission]]
+identifier = "deny-begin-setup"
+description = "Denies the begin_setup command without any pre-configured scope."
+commands.deny = ["begin_setup"]

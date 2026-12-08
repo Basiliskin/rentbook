@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-confirm-setup"
+description = "Enables the confirm_setup command without any pre-configured scope."
+commands.allow = ["confirm_setup"]
+
+[[permission]]
+identifier = "deny-confirm-setup"
+description = "Denies the confirm_setup command without any pre-configured scope."
+commands.deny = ["confirm_setup"]

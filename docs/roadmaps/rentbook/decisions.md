@@ -57,3 +57,9 @@
 - 2026-12-08 | horizon 8 | INV-S14: an export opens with its export-time password or the recovery key; a later password change on the source does not affect it — because import restores the header's wraps as the keyfile unchanged
 - 2026-12-08 | horizon 8 | INV-S15: import writes only into an empty profile and writes nothing unless every check passes (secret, AEAD, digest, schema) — DB renamed in first, keyfile last, a missing folder created only then
 - 2026-12-08 | horizon 8 | After an import two installations may share one installationId (it travels in the DB copy); Slice 2's foreign-newer backup warning must tolerate that, not treat it as corruption
+- 2026-12-08 | horizon 9 | After a recovery-word unlock the app requires a new password, via a recovery-only vault op (RecoveredVault); a password-opened vault cannot call it — user-confirmed
+- 2026-12-08 | horizon 9 | Spec §9 'No password reset' still holds: the recovery-only new password needs all 24 recovery words; losing both still makes data unrecoverable
+- 2026-12-08 | horizon 9 | Desktop app = src-tauri workspace crate (rentbook-app) + ui/ Vite React TS app, npm with local @tauri-apps/cli; no Tauri plugins; currency list lives in src-tauri
+- 2026-12-08 | horizon 9 | App quality bar: Rust command tests (plain fns over TempDir) + React screen tests (Vitest, invoke mocked) + one manual run; no WebDriver — user-confirmed
+- 2026-12-08 | horizon 9 | Import from an export file is not offered at setup this horizon; it comes with the backup screen later — user-confirmed
+- 2026-12-08 | horizon 9 | INV-S16: only a vault opened with all 24 recovery words (RecoveredVault) can set a new password without the old one; re-wraps the password part only; recovery wrap and DB unchanged; keyfile untouched on failure

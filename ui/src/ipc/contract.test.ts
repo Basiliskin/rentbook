@@ -1,0 +1,62 @@
+import { expect, test } from "vitest";
+import libRs from "../../../src-tauri/src/lib.rs?raw";
+import errorRs from "../../../src-tauri/src/error.rs?raw";
+import sessionRs from "../../../src-tauri/src/session.rs?raw";
+import {
+  COMMAND_ARG_KEYS,
+  ERROR_KINDS,
+  SUPPORTED_CURRENCIES,
+} from "./contract";
+
+const commandSources = Object.values(
+  import.meta.glob<string>("../../../src-tauri/src/commands/*.rs", {
+    query: "?raw",
+    import: "default",
+    eager: true,
+  }),
+);
+
+const snakeToCamel = (name: string) =>
+  name.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
+
+function registeredCommands(): string[] {
+  const handler = libRs.match(/generate_handler!\[([\s\S]*?)\]/);
+  if (!handler) throw new Error("generate_handler! not found in lib.rs");
+  return [...handler[1].matchAll(/commands::\w+::(\w+)/g)].map((m) => m[1]);
+}
+
+function rustArgKeys(command: string): string[] {
+  const source = commandSources.find((text) =>
+    new RegExp(`pub (async )?fn ${command}\\(`).test(text),
+  );
+  if (!source) throw new Error(`no #[tauri::command] fn ${command}`);
+  const params = source.match(new RegExp(`fn ${command}\\(([\\s\\S]*?)\\)\\s*->`));
+  if (!params) throw new Error(`cannot read parameters of ${command}`);
+  return [...params[1].matchAll(/(\w+):\s*([^,]+)/g)]
+    .filter(([, , type]) => !type.trim().startsWith("State<"))
+    .map(([, name]) => snakeToCamel(name));
+}
+
+test("every command in contract.ts is registered in lib.rs, and only those", () => {
+  expect(Object.keys(COMMAND_ARG_KEYS).sort()).toEqual(registeredCommands().sort());
+});
+
+test("argument keys match the Rust parameter names as Tauri 2 camelCases them", () => {
+  for (const [command, keys] of Object.entries(COMMAND_ARG_KEYS)) {
+    expect([...keys].sort(), command).toEqual(rustArgKeys(command).sort());
+  }
+});
+
+test("error kinds match the ErrorKind enum in error.rs", () => {
+  const body = errorRs.match(/pub enum ErrorKind \{([\s\S]*?)\}/);
+  if (!body) throw new Error("ErrorKind not found in error.rs");
+  const variants = [...body[1].matchAll(/(\w+),/g)].map((m) => m[1]);
+  expect([...ERROR_KINDS]).toEqual(variants);
+});
+
+test("currencies match SUPPORTED_CURRENCIES in session.rs", () => {
+  const list = sessionRs.match(/SUPPORTED_CURRENCIES: \[&str; \d+\] = \[([^\]]*)\]/);
+  if (!list) throw new Error("SUPPORTED_CURRENCIES not found in session.rs");
+  const codes = [...list[1].matchAll(/"(\w+)"/g)].map((m) => m[1]);
+  expect([...SUPPORTED_CURRENCIES]).toEqual(codes);
+});

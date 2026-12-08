@@ -1,0 +1,230 @@
+{
+  "roadmapFile": "docs/roadmaps/rentbook/horizons/horizon-09-desktop-shell-roadmap.json",
+  "roadmapTask": "Start the Slice 1 desktop app: a Tauri + React shell with setup, unlock, recovery and lock screens wired to rentbook-vault",
+  "createdAt": "2026-12-08T09:48:02Z",
+  "updatedAt": "2026-12-08T11:38:02Z",
+  "roadmapRevision": 0,
+  "phases": [
+    {
+      "phaseId": "vault-profile-state",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-08T09:48:02Z",
+      "baseRef": "12edf6efa22e979eb0f8518259d48e872690cfcf",
+      "baseDirty": true,
+      "notes": "Dirty at start: docs/roadmaps/rentbook/{decisions,discoveries,state}.md, horizons/horizon-09-desktop-shell-roadmap.{json,md} (planning output). Changed: crates/rentbook-vault/src/vault.rs, crates/rentbook-vault/src/lib.rs, crates/rentbook-vault/tests/profile_state.rs (new), GLOSSARY.md. Adds pub ProfileState{Empty,SetUp} + profile_state(dir) (presence-only; db-only -> LeftoverDatabase); ensure_empty_profile now matches on profile_state; both re-exported; glossary entry added.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-08T09:49:48Z",
+      "gateRun": "g4-cargo-gates: pass",
+      "gradeResult": {
+        "phaseId": "vault-profile-state",
+        "dimensionScores": [
+          {
+            "dimensionId": "profile-state-matches-setup-check",
+            "score": 10,
+            "pass": true,
+            "evidence": "ensure_empty_profile is a match on profile_state; the only presence checks are inside profile_state; tests/profile_state.rs covers every listed folder shape plus a 4-shape begin_setup agreement test; setup_and_unlock.rs and import.rs unedited and passing."
+          },
+          {
+            "dimensionId": "profile-state-read-only",
+            "score": 10,
+            "pass": true,
+            "evidence": "Signature exact; body is two try_exists calls only; missing-folder test asserts no creation; byte-snapshot test on a set-up TempDir proves no change."
+          },
+          {
+            "dimensionId": "profile-state-public-surface",
+            "score": 9,
+            "pass": true,
+            "evidence": "Re-exports present; private-name grep empty; derives Debug/Clone/Copy/PartialEq/Eq; doc comment names all three outcomes; gates green. Enum and variants lack their own doc comments, so 9."
+          }
+        ],
+        "overallPass": true
+      }
+    },
+    {
+      "phaseId": "vault-recovery-new-password",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-08T09:55:49Z",
+      "baseRef": "12edf6efa22e979eb0f8518259d48e872690cfcf",
+      "baseDirty": true,
+      "notes": "Dirty at start: phase vault-profile-state changes (crates/rentbook-vault/src/{vault,lib}.rs, tests/profile_state.rs, GLOSSARY.md) plus docs/roadmaps/rentbook/{decisions,discoveries,state}.md and horizon-09 roadmap files, all uncommitted. Changed: crates/rentbook-vault/src/vault.rs, crates/rentbook-vault/src/lib.rs, crates/rentbook-vault/tests/recovery_new_password.rs (new), docs/roadmaps/rentbook/decisions.md, GLOSSARY.md. Adds RecoveredVault (private Box<UnlockedVault>) from recover_with_words_with; set_new_password(self) -> Result<UnlockedVault,(RecoveredVault,VaultError)> re-wraps via a shared private write_password_wrap also used by change_password; with_clock/record_activity/lock/lock_if_inactive -> RecoveredLockOutcome{Recovered,Locked}; two compile_fail E0599 doctests; 9 inv_s16 tests; INV-S16 in decisions.md; glossary entry. Inner vault boxed because clippy result_large_err rejected a 272-byte Err.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-08T09:59:11Z",
+      "gateRun": "g4-cargo-gates: pass",
+      "gradeResult": {
+        "phaseId": "vault-recovery-new-password",
+        "dimensionScores": [
+          {
+            "dimensionId": "recovery-reset-type-gate",
+            "score": 10,
+            "pass": true,
+            "evidence": "compile_fail E0599 doctest on password-opened vault (vault.rs:254); private Box field, only recover_with_words_with constructs; no From/Deref; pub methods only set_new_password/with_clock/record_activity/lock_if_inactive/lock; re-exports and clippy clean. 10: a second compile_fail doctest (vault.rs:263) proves connection() absent."
+          },
+          {
+            "dimensionId": "inv-s16-rewrap-safety",
+            "score": 10,
+            "pass": true,
+            "evidence": "All 5 required inv_s16 tests plus auto-lock, extra-migrations, no-temp-file and wrong-words tests pass; recovery wrap and DB byte-compared; empty password returns (RecoveredVault, EmptyPassword) with keyfile unchanged; shared write_password_wrap keeps change_password's order. 10: both 10-level extras present."
+          },
+          {
+            "dimensionId": "recovered-vault-can-lock",
+            "score": 10,
+            "pass": true,
+            "evidence": "Delegating with_clock/record_activity/lock_if_inactive/lock; RecoveredLockOutcome never yields UnlockedVault; FakeActivityClock test covers timeout-1s open, timeout locked, record_activity reset, keyfile bytes and old-password unlock. 10: exact boundary and reset tested."
+          }
+        ],
+        "overallPass": true
+      }
+    },
+    {
+      "phaseId": "desktop-shell-scaffold",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-08T10:00:41+00:00",
+      "baseRef": "12edf6efa22e979eb0f8518259d48e872690cfcf",
+      "baseDirty": true,
+      "notes": "Already dirty at start (phases 1-2 of this horizon, uncommitted): GLOSSARY.md, crates/rentbook-vault/src/lib.rs, crates/rentbook-vault/src/vault.rs, crates/rentbook-vault/tests/profile_state.rs, crates/rentbook-vault/tests/recovery_new_password.rs, docs/roadmaps/rentbook/{decisions,discoveries,state}.md, horizon-09 roadmap files. | Changed: Cargo.toml, Cargo.lock, .gitignore, package.json, package-lock.json, README.md (new), src-tauri/{Cargo.toml,build.rs,tauri.conf.json,capabilities/default.json,icons/*,src/lib.rs,src/main.rs}, ui/{package.json,package-lock.json,index.html,vite.config.ts,tsconfig.json,src/main.tsx,src/App.tsx,src/App.test.tsx,src/styles/index.css,src/styles/base.css}, discoveries.md (+4 lines). Empty Tauri 2.13 app crate rentbook-app + Vite/React UI; strict csp, empty capabilities, no plugins; forbid(unsafe_code) compiled, no ui/dist workaround needed. Live run: port 5173 was held by another local Vite project, so the window check ran via `npx tauri dev --config` overriding the port to 5199 (no file changed); window opened and rendered. Built app (tauri build --debug --no-bundle) enforced csp: eval, inline script and remote fetch blocked. devCsp is not enforced by Tauri on macOS devUrl pages (see discoveries). | Compensation known: drop src-tauri from workspace members, delete src-tauri/, ui/, root package.json/package-lock.json, README.md and the 3 .gitignore lines.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-08T10:21:06+00:00",
+      "gradeResult": {
+        "phaseId": "desktop-shell-scaffold",
+        "dimensionScores": [
+          {
+            "dimensionId": "webview-lockdown",
+            "score": 9,
+            "pass": true,
+            "evidence": "csp exact; devCsp adds only localhost:5173 http/ws; capabilities [] for main; no plugins; no remote URLs. Not 10: dev-mode CSP not enforced by Tauri on macOS devUrl; built-app enforcement from notes."
+          },
+          {
+            "dimensionId": "rust-gates-without-ui-build",
+            "score": 10,
+            "pass": true,
+            "evidence": "All 4 cargo gates exit 0 with ui/dist removed; no allow(); forbid(unsafe_code) in lib.rs and main.rs; members has src-tauri; publish=false. 10 over 9: no workaround at all, plain tauri_build::build()."
+          },
+          {
+            "dimensionId": "pinned-and-local-toolchain",
+            "score": 9,
+            "pass": true,
+            "evidence": "tauri =2.13.0, tauri-build =2.8.0; local @tauri-apps/cli + tauri:dev script; lockfiles present, not ignored (untracked until commit); ui scripts pass; strictPort 5173 matches devUrl; README and .gitignore correct. Not 10: fresh-clone README-only run not shown (port override used)."
+          }
+        ],
+        "overallPass": true
+      },
+      "gateRun": "cargo-build: pass; cargo-test: pass; cargo-clippy: pass; cargo-fmt: pass; ui-typecheck: pass; ui-test: pass; ui-build: pass"
+    },
+    {
+      "phaseId": "vault-session-commands",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-08T10:33:12+00:00",
+      "baseRef": "12edf6efa22e979eb0f8518259d48e872690cfcf",
+      "baseDirty": true,
+      "notes": "Already dirty at start: phases 1-3 of this horizon, uncommitted (vault profile_state/recovery files, src-tauri scaffold, ui/, root package files, memory files, horizon-09 roadmap files). | Changed: src-tauri/src/{session.rs,error.rs,lib.rs}, src-tauri/src/commands/{mod,profile,setup,unlock,recovery,lock}.rs, src-tauri/build.rs, src-tauri/capabilities/default.json, src-tauri/Cargo.toml, Cargo.lock, src-tauri/tests/commands.rs (22 tests), discoveries.md (+1 line). Session holds NoProfile/PendingSetup(boxed)/Locked/Recovered/Unlocked behind a std Mutex; 8 thin commands (5 async via spawn_blocking), CommandError{kind,message}, currency list ILS/USD/EUR in src-tauri, auto-lock thread every 30 s with DEFAULT_INACTIVITY_TIMEOUT, profile dir from app_data_dir. Added rentbook-core path dep (Currency) and serde_json =1.0.157 dev-dep (real serialization test) beyond the planned deps. Cargo gates pass locally.",
+      "unplannedFiles": [
+        "src-tauri/permissions/autogenerated/*.toml (8 files, generated by tauri-build from the AppManifest)"
+      ],
+      "completedAt": "2026-12-08T10:39:05+00:00",
+      "gateRun": "cargo-build: pass; cargo-test: pass; cargo-clippy: pass; cargo-fmt: pass",
+      "gradeResult": {
+        "phaseId": "vault-session-commands",
+        "dimensionScores": [
+          {
+            "dimensionId": "state-preserved-on-error",
+            "score": 9,
+            "pass": true,
+            "evidence": "mem::replace with restore in every Err/closed arm; tests per listed error path assert state, wrong password/words also byte snapshots. Not 10: EmptyPassword and GBP paths assert state but not folder bytes."
+          },
+          {
+            "dimensionId": "command-registry-consistent",
+            "score": 10,
+            "pass": true,
+            "evidence": "Same 8 names in generate_handler!, build.rs AppManifest and capabilities (only those 8). Beyond a 9: registered_declared_and_permitted_commands_are_the_same_list parses all three and compares them with _→- mapping."
+          },
+          {
+            "dimensionId": "secrets-stay-in-rust",
+            "score": 9,
+            "pass": true,
+            "evidence": "Zeroizing on first line of each wrapper, moved (not cloned) into spawn_blocking; returns only status, () and the 24 words; Storage errors get a generic message; serialization and no-password-in-message tested. Not 10: only WrongPassword message tested."
+          },
+          {
+            "dimensionId": "argon2-off-main-thread",
+            "score": 9,
+            "pass": true,
+            "evidence": "Five wrappers async with spawn_blocking on Arc<Session>; Mutex locked only inside Session methods; auto-lock thread sleeps outside the lock. Not 10: no comment or test showing why."
+          },
+          {
+            "dimensionId": "auto-lock-and-store-migrations",
+            "score": 10,
+            "pass": true,
+            "evidence": "All open paths use *_with + rentbook_store::migrations(); DEFAULT_INACTIVITY_TIMEOUT, 30 s check, app_data_dir in setup hook. Beyond a 9: boundary tests at TIMEOUT-1s and TIMEOUT on FakeActivityClock, plus Recovered-state auto-lock then old-password unlock."
+          }
+        ],
+        "overallPass": true
+      }
+    },
+    {
+      "phaseId": "setup-unlock-lock-screens",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-08T10:41:07+00:00",
+      "baseRef": "12edf6efa22e979eb0f8518259d48e872690cfcf",
+      "baseDirty": true,
+      "notes": "Already dirty at start (whole horizon 09 uncommitted): gitignore, Cargo.lock, Cargo.toml, GLOSSARY.md, crates/rentbook-vault/src/lib.rs, crates/rentbook-vault/src/vault.rs, docs/roadmaps/rentbook/decisions.md, docs/roadmaps/rentbook/discoveries.md, docs/roadmaps/rentbook/state.md, README.md, crates/rentbook-vault/tests/profile_state.rs, crates/rentbook-vault/tests/recovery_new_password.rs, docs/roadmaps/rentbook/horizons/horizon-09-desktop-shell-roadmap.json, docs/roadmaps/rentbook/horizons/horizon-09-desktop-shell-roadmap.md, docs/roadmaps/rentbook/horizons/horizon-09-desktop-shell-roadmap.status.json, docs/roadmaps/rentbook/horizons/horizon-09-desktop-shell-roadmap.status.last_good.json, package-lock.json, package.json, src-tauri/, ui/ || Changed (ui/ is untracked, so list is from the session, not git diff): ui/src/ipc/contract.ts, ui/src/ipc/invoke.ts, ui/src/ipc/contract.test.ts, ui/src/App.tsx, ui/src/App.test.tsx, ui/src/activity.ts, ui/src/screens/SetupScreen.tsx, ui/src/screens/SetupScreen.test.tsx, ui/src/screens/UnlockScreen.tsx, ui/src/screens/UnlockScreen.test.tsx, ui/src/screens/HomeScreen.tsx, ui/src/screens/HomeScreen.test.tsx, ui/src/styles/index.css, ui/src/styles/base.css, ui/src/styles/screens/setup.css, ui/src/styles/screens/unlock.css, ui/src/styles/screens/home.css. Change: contract.ts types all 8 commands, camelCase arg keys, ErrorKind list and currencies; invoke.ts is the only @tauri-apps/api importer and normalizes rejections to CommandError; App routes by session_state (setup/unlock/home/leftover-db notice), wraps calls so any Locked error shows Unlock, and while Home runs activity.ts (input-only record_activity throttled 30 s, 30 s session_state poll). Screens take the guarded call as a prop (tests pass a vi.fn) instead of importing invoke.ts. contract.test.ts reads the Rust sources (?raw) and checks names, arg keys, error kinds and currencies. Recovered status routes to Home for now (Lock works); the recovery screen phase reroutes it. Vitest serves CSS ?raw as empty, so user-select:none in setup.css is checked by grep, not by a test.",
+      "unplannedFiles": [
+        "ui/src/ipc/contract.test.ts",
+        "ui/src/styles/base.css"
+      ],
+      "completedAt": "2026-12-08T10:44:58+00:00",
+      "gradeResult": {
+        "phaseId": "setup-unlock-lock-screens",
+        "dimensionScores": [
+          {
+            "dimensionId": "ipc-contract-matches-rust",
+            "score": 9,
+            "pass": true,
+            "evidence": "8 commands, camelCase keys, 18 error kinds and currencies match Rust; contract.test.ts checks them against the Rust source; SessionStatus strings match by inspection only."
+          },
+          {
+            "dimensionId": "setup-words-shown-once",
+            "score": 9,
+            "pass": true,
+            "evidence": "Tests cover mismatch, words removed from DOM on type-back, NotConfirmed retry calls confirm_setup only, ILS/USD/EUR; user-select:none checked by grep, not a test."
+          },
+          {
+            "dimensionId": "lock-routing",
+            "score": 9,
+            "pass": true,
+            "evidence": "Launch routing, leftover-db notice, Lock, Locked from background call, 30 s poll with interval cleanup all tested; unlock-to-Home only checked at screen level."
+          },
+          {
+            "dimensionId": "activity-and-secret-hygiene",
+            "score": 9,
+            "pass": true,
+            "evidence": "Input-only throttled activity, no-input 20 min, listeners removed after lock, fields cleared and typed; no-global-secret shown by inspection and grep."
+          }
+        ],
+        "overallPass": true
+      },
+      "gateRun": "ui-typecheck: pass; ui-test: pass; ui-build: pass; g4 cargo build/test/clippy/fmt: pass; grep @tauri-apps/api only invoke.ts: pass; grep no network/crypto: pass; grep no web storage: pass; grep user-select in setup.css: pass"
+    },
+    {
+      "phaseId": "recovery-screen",
+      "status": "awaiting-verification",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-08T11:07:49Z",
+      "baseRef": "12edf6efa22e979eb0f8518259d48e872690cfcf",
+      "baseDirty": true,
+      "notes": "Base already dirty with all uncommitted horizon-09 work (ui/, src-tauri/, vault tests, memory files, package.json); this phase's files told apart by a checksum snapshot of ui/src, src-tauri/src and memory files. Changed: ui/src/App.tsx, ui/src/screens/RecoveryScreen.tsx, ui/src/screens/RecoveryScreen.test.tsx, ui/src/screens/UnlockScreen.tsx, ui/src/screens/UnlockScreen.test.tsx (passes the new onRecover prop), ui/src/styles/index.css, ui/src/styles/screens/recovery.css. Adds a two-step RecoveryScreen (words -> new password); App routes the recovered session state to the new-password step and keeps activity reporting and the 30 s auto-lock check running there; Back on step two calls lock first; Unlock gets a Use recovery words link. UnknownRecoveryWord / WrongWordCount numbers are read from the Rust message text (CommandError has no position field). Manual walkthrough 2026-12-08 by the user: all 7 steps passed (incl. 15-min idle auto-lock; old password refused, new opens Home); ls of ~/Library/Application Support/app.rentbook.desktop shows rentbook.db + rentbook.keyfile only. Recorded in state.md (1 line) and discoveries.md (3 lines).",
+      "unplannedFiles": [
+        "ui/src/screens/UnlockScreen.test.tsx"
+      ]
+    }
+  ]
+}

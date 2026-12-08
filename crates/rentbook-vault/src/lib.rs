@@ -27,7 +27,8 @@ pub use migrations::{run_migrations, run_migrations_with, Migration, LATEST_SCHE
 pub use vault::{
     begin_setup, confirm_setup, confirm_setup_with, import_with_password,
     import_with_password_with, import_with_recovery_words, import_with_recovery_words_with,
-    unlock_with_password, unlock_with_password_with, unlock_with_recovery_words,
-    unlock_with_recovery_words_with, LockOutcome, LockedVault, PendingSetup, UnlockedVault,
+    profile_state, recover_with_words_with, unlock_with_password, unlock_with_password_with,
+    unlock_with_recovery_words, unlock_with_recovery_words_with, LockOutcome, LockedVault,
+    PendingSetup, ProfileState, RecoveredLockOutcome, RecoveredVault, UnlockedVault,
     DEFAULT_INACTIVITY_TIMEOUT,
 };

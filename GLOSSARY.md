@@ -158,6 +158,14 @@ _Avoid_: Key store, wallet, password file
 The encrypted database plus its keyfile in one profile folder. It exists once setup is confirmed; it is Unlocked while the master key is in memory and the database is open, and Locked otherwise.
 _Avoid_: Account, login, session
 
+**Profile state (Empty / Set up)**:
+What the profile folder says the app should offer at launch: Empty (no keyfile and no database, so Setup) or Set up (a keyfile exists, so Unlock). A database with no keyfile is neither; it is a leftover from an interrupted setup or import and is reported as an error.
+_Avoid_: First run, installed, initialized
+
+**Recovered vault**:
+A vault opened with the 24 recovery words by someone who forgot the password. It can only be given a new password, locked, or auto-locked; the app cannot read the database through it until the new password is set. A vault opened with the password can never become one.
+_Avoid_: Password reset, reset mode
+
 **Lock / inactivity timeout**:
 Locking closes the database and wipes the master key from memory, leaving the vault Locked until the password or recovery words are entered again. The vault locks itself once the inactivity timeout (15 minutes by default) has passed with no recorded activity.
 _Avoid_: Log out, sign out, sleep

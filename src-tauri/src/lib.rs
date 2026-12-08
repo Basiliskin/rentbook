@@ -1,0 +1,51 @@
+#![forbid(unsafe_code)]
+
+mod commands;
+pub mod error;
+pub mod session;
+
+use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
+
+use rentbook_vault::{Argon2Params, DEFAULT_INACTIVITY_TIMEOUT};
+use tauri::Manager;
+
+use session::Session;
+
+const AUTO_LOCK_CHECK_INTERVAL: Duration = Duration::from_secs(30);
+
+pub fn run() {
+    tauri::Builder::default()
+        .setup(|app| {
+            let dir = app.path().app_data_dir()?;
+            std::fs::create_dir_all(&dir)?;
+            let session = Arc::new(Session::new(
+                dir,
+                Argon2Params::default(),
+                DEFAULT_INACTIVITY_TIMEOUT,
+            ));
+            spawn_auto_lock(Arc::clone(&session));
+            app.manage(session);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::profile::session_state,
+            commands::setup::begin_setup,
+            commands::setup::confirm_setup,
+            commands::unlock::unlock_with_password,
+            commands::recovery::recover_with_words,
+            commands::recovery::set_new_password,
+            commands::lock::lock,
+            commands::lock::record_activity,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running the Rentbook app");
+}
+
+fn spawn_auto_lock(session: Arc<Session>) {
+    thread::spawn(move || loop {
+        thread::sleep(AUTO_LOCK_CHECK_INTERVAL);
+        session.check_auto_lock();
+    });
+}

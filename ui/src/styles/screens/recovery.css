@@ -1,0 +1,29 @@
+.recovery {
+  max-width: 28rem;
+}
+
+.recovery-form {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.recovery-form textarea {
+  font-family: ui-monospace, monospace;
+}
+
+.link-button {
+  margin-top: 1rem;
+  padding: 0;
+  border: none;
+  background: none;
+  color: #0969da;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.link-button:disabled {
+  color: #8c959f;
+  cursor: default;
+}

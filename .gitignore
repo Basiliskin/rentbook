@@ -1,3 +1,6 @@
 target/
 .DS_Store
 docs/roadmaps/.tmp/
+node_modules/
+ui/dist/
+src-tauri/gen/

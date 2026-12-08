@@ -163,7 +163,17 @@ impl UnlockedVault {
         }
         let current = read_keyfile(&self.dir)?;
         let master = current.open_with_password(current_password)?;
-        let replacement = current.with_new_password(&master, new_password, params)?;
+        self.write_password_wrap(&current, &master, new_password, params)
+    }
+
+    fn write_password_wrap(
+        &self,
+        current: &Keyfile,
+        master: &MasterKey,
+        new_password: &str,
+        params: Argon2Params,
+    ) -> Result<(), VaultError> {
+        let replacement = current.with_new_password(master, new_password, params)?;
         replacement.open_with_password(new_password)?;
         replacement.write_atomic(&self.dir.join(KEYFILE_NAME))
     }
@@ -234,6 +244,92 @@ impl LockedVault {
 #[derive(Debug)]
 pub enum LockOutcome {
     Unlocked(UnlockedVault),
+    Locked(LockedVault),
+}
+
+/// A vault opened with the recovery words, waiting for a new password. Only
+/// [`recover_with_words_with`] makes one, so a vault opened with the password cannot set a new
+/// password without the current one:
+///
+/// ```compile_fail,E0599
+/// fn reset_after_password_unlock(dir: &std::path::Path) {
+///     let vault = rentbook_vault::unlock_with_password_with(dir, "invented", &[]).unwrap();
+///     let _ = vault.set_new_password("invented-new", rentbook_vault::Argon2Params::default());
+/// }
+/// ```
+///
+/// The database stays out of reach until a new password is set:
+///
+/// ```compile_fail,E0599
+/// fn query_before_reset(vault: &rentbook_vault::RecoveredVault) {
+///     let _ = vault.connection();
+/// }
+/// ```
+#[derive(Debug)]
+pub struct RecoveredVault {
+    vault: Box<UnlockedVault>,
+}
+
+impl RecoveredVault {
+    /// Re-wraps the master key under `new_password` and hands back the open vault. The recovery
+    /// words and the database are untouched.
+    ///
+    /// On failure the keyfile is unchanged and the recovered vault comes back with the error, so
+    /// the words need not be typed again.
+    pub fn set_new_password(
+        self,
+        new_password: &str,
+        params: Argon2Params,
+    ) -> Result<UnlockedVault, (Self, VaultError)> {
+        match self.replace_password_wrap(new_password, params) {
+            Ok(()) => Ok(*self.vault),
+            Err(error) => Err((self, error)),
+        }
+    }
+
+    fn replace_password_wrap(
+        &self,
+        new_password: &str,
+        params: Argon2Params,
+    ) -> Result<(), VaultError> {
+        if new_password.is_empty() {
+            return Err(VaultError::EmptyPassword);
+        }
+        let current = read_keyfile(&self.vault.dir)?;
+        self.vault
+            .write_password_wrap(&current, &self.vault.master, new_password, params)
+    }
+
+    /// Replaces the clock the inactivity check reads; the idle timer restarts from its current time.
+    pub fn with_clock(self, clock: impl ActivityClock + 'static) -> Self {
+        Self {
+            vault: Box::new(self.vault.with_clock(clock)),
+        }
+    }
+
+    pub fn record_activity(&mut self) {
+        self.vault.record_activity();
+    }
+
+    /// Locks once `timeout` or more has passed since the last recorded activity.
+    pub fn lock_if_inactive(self, timeout: Duration) -> RecoveredLockOutcome {
+        match self.vault.lock_if_inactive(timeout) {
+            LockOutcome::Unlocked(vault) => RecoveredLockOutcome::Recovered(Self {
+                vault: Box::new(vault),
+            }),
+            LockOutcome::Locked(locked) => RecoveredLockOutcome::Locked(locked),
+        }
+    }
+
+    /// Closes the database and wipes the master key without changing the password.
+    pub fn lock(self) -> LockedVault {
+        self.vault.lock()
+    }
+}
+
+#[derive(Debug)]
+pub enum RecoveredLockOutcome {
+    Recovered(RecoveredVault),
     Locked(LockedVault),
 }
 
@@ -348,6 +444,18 @@ pub fn unlock_with_recovery_words_with(
     open_unlocked(dir, master, extra)
 }
 
+/// [`unlock_with_recovery_words_with`] for someone who forgot the password: the vault it opens
+/// only allows setting a new password, locking, or waiting to be auto-locked.
+pub fn recover_with_words_with(
+    dir: &Path,
+    words: &str,
+    extra: &[Migration],
+) -> Result<RecoveredVault, VaultError> {
+    unlock_with_recovery_words_with(dir, words, extra).map(|vault| RecoveredVault {
+        vault: Box::new(vault),
+    })
+}
+
 /// Restores an export into an empty profile folder, opening it with the password it was exported
 /// under. A later password change on the source vault does not affect the export.
 ///
@@ -432,14 +540,36 @@ fn write_restored_profile(dir: &Path, keyfile: &Keyfile, db: &[u8]) -> Result<()
     Ok(())
 }
 
-fn ensure_empty_profile(dir: &Path) -> Result<(), VaultError> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProfileState {
+    Empty,
+    SetUp,
+}
+
+/// Whether a profile folder needs setup or unlock, judged by which files are present.
+///
+/// - [`ProfileState::SetUp`] once the keyfile exists, even if the database is missing.
+/// - [`ProfileState::Empty`] when neither file exists, or the folder itself does not; leftover
+///   dot-prefixed temporary files are ignored.
+/// - [`VaultError::LeftoverDatabase`] when only the database exists, left by an interrupted setup
+///   or import.
+///
+/// Reads no file contents and creates nothing.
+pub fn profile_state(dir: &Path) -> Result<ProfileState, VaultError> {
     if dir.join(KEYFILE_NAME).try_exists()? {
-        return Err(VaultError::AlreadySetUp);
+        return Ok(ProfileState::SetUp);
     }
     if dir.join(DATABASE_NAME).try_exists()? {
         return Err(VaultError::LeftoverDatabase);
     }
-    Ok(())
+    Ok(ProfileState::Empty)
+}
+
+fn ensure_empty_profile(dir: &Path) -> Result<(), VaultError> {
+    match profile_state(dir)? {
+        ProfileState::Empty => Ok(()),
+        ProfileState::SetUp => Err(VaultError::AlreadySetUp),
+    }
 }
 
 fn words_match(expected: &[String; WORD_COUNT], typed: &str) -> bool {
