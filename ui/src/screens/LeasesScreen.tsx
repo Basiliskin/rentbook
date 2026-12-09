@@ -10,6 +10,7 @@ import {
 } from "../ipc/contract";
 import type { Call } from "../ipc/invoke";
 import { formatAddress } from "./address";
+import { formatMinor } from "./money";
 
 interface LeasesScreenProps {
   call: Call;
@@ -45,12 +46,6 @@ export function toMinorUnits(text: string): number | null {
   }
   const minor = Number(match[1] + (match[2] ?? "").padEnd(2, "0"));
   return Number.isSafeInteger(minor) ? minor : null;
-}
-
-function formatMinor(minor: number, currency: string): string {
-  const digits = String(minor < 0 ? -minor : minor).padStart(3, "0");
-  const sign = minor < 0 ? "-" : "";
-  return `${sign}${digits.slice(0, -2)}.${digits.slice(-2)} ${currency}`;
 }
 
 function unitName(properties: PropertyDto[], unitId: number): string {

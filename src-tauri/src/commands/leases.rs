@@ -6,7 +6,7 @@ use rentbook_core::leasing::domain::{
     EndReason, Lease, LeaseStatus, LeasingError, LeasingEvent, NewLease,
 };
 use rentbook_core::properties::application::RepositoryUnitLookup;
-use rentbook_core::shared::{DateRange, LeaseId, Money, RentPeriod, TenantId, UnitId};
+use rentbook_core::shared::{DateRange, LeaseId, Money, TenantId, UnitId};
 use rentbook_store::SqliteUnitOfWork;
 use serde::{Deserialize, Serialize};
 use tauri::async_runtime::spawn_blocking;
@@ -168,7 +168,7 @@ fn on_leases<T>(
 
 fn lease_row(lease: &Lease, today: Date) -> LeaseRowDto {
     let term = lease.term();
-    let rent = current_rent(lease, today);
+    let rent = lease.rent_on(today);
     LeaseRowDto {
         id: lease.id().raw(),
         unit_id: lease.unit_id().raw(),
@@ -192,15 +192,6 @@ fn display_status(lease: &Lease) -> LeaseDisplayStatus {
         (LeaseStatus::Ended, Some(EndReason::Cancelled)) => LeaseDisplayStatus::Cancelled,
         (LeaseStatus::Ended, _) => LeaseDisplayStatus::Ended,
     }
-}
-
-/// A lease that has not started yet has no rent for today's period, so it shows its first rent.
-fn current_rent(lease: &Lease, today: Date) -> Money {
-    let schedule = lease.rent_schedule();
-    RentPeriod::of(today)
-        .ok()
-        .and_then(|period| schedule.rent_for(period))
-        .unwrap_or_else(|| schedule.entries()[0].amount())
 }
 
 fn iso_date(date: Date) -> String {

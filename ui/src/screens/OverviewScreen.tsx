@@ -1,0 +1,157 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { errorMessage, type AttentionItemDto, type OverviewSummaryDto } from "../ipc/contract";
+import type { Call } from "../ipc/invoke";
+import { formatMinor } from "./money";
+import type { Page } from "./Sidebar";
+
+interface OverviewScreenProps {
+  call: Call;
+  onNavigate: (page: Page) => void;
+}
+
+type Tone = "warn" | "danger" | "info";
+
+interface AttentionView {
+  key: string;
+  tone: Tone;
+  title: string;
+  detail: string;
+  opens: Page;
+}
+
+function plural(count: number, one: string, many: string): string {
+  return `${count} ${count === 1 ? one : many}`;
+}
+
+function endingTitle(daysLeft: number): string {
+  return daysLeft === 0 ? "Ends today" : `Ends in ${plural(daysLeft, "day", "days")}`;
+}
+
+function attentionView(item: AttentionItemDto): AttentionView {
+  const tenants = item.tenantNames.join(", ");
+  if (item.kind === "addressNeedsReview") {
+    return {
+      key: `property-${item.propertyId}`,
+      tone: "warn",
+      title: "Address needs review",
+      detail: [item.addressLabel, tenants].filter(Boolean).join(" · "),
+      opens: "Properties",
+    };
+  }
+  const where = `${item.addressLabel} — ${item.unitLabel}`;
+  const detail = [where, tenants].filter(Boolean).join(" · ");
+  const key = `${item.kind}-${item.leaseId}`;
+  switch (item.kind) {
+    case "holdover":
+      return { key, tone: "danger", title: "Holdover — lease has ended", detail, opens: "Leases" };
+    case "draftToSign":
+      return { key, tone: "info", title: "Draft waiting to be signed", detail, opens: "Leases" };
+    case "endingSoon":
+      return { key, tone: "warn", title: endingTitle(item.daysLeft), detail, opens: "Leases" };
+  }
+}
+
+interface KpiProps {
+  label: string;
+  value: string;
+  hint: string;
+  children?: ReactNode;
+}
+
+function Kpi({ label, value, hint, children }: KpiProps) {
+  return (
+    <div className="overview-card overview-kpi">
+      <span className="overview-muted">{label}</span>
+      <strong>{value}</strong>
+      {children}
+      <small className="overview-muted">{hint}</small>
+    </div>
+  );
+}
+
+function OccupancyBar({ occupied, total }: { occupied: number; total: number }) {
+  const ratio = total === 0 ? 0 : occupied / total;
+  return (
+    <span
+      className="overview-bar"
+      role="progressbar"
+      aria-label="Units let"
+      aria-valuemin={0}
+      aria-valuemax={total}
+      aria-valuenow={occupied}
+    >
+      <span style={{ width: `${ratio * 100}%` }} />
+    </span>
+  );
+}
+
+export function OverviewScreen({ call, onNavigate }: OverviewScreenProps) {
+  const [summary, setSummary] = useState<OverviewSummaryDto | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    call("get_overview_summary").then(
+      (loaded) => active && setSummary(loaded),
+      (failure) => active && setError(errorMessage(failure)),
+    );
+    return () => {
+      active = false;
+    };
+  }, [call]);
+
+  if (error) {
+    return (
+      <p className="overview-error" role="alert">
+        {error}
+      </p>
+    );
+  }
+  if (summary === null) {
+    return <p>Loading…</p>;
+  }
+
+  const items = summary.attention.map(attentionView);
+  return (
+    <>
+      <section className="overview-kpis" aria-label="Key figures">
+        <Kpi
+          label="Monthly rent"
+          value={formatMinor(summary.monthlyRent, summary.currency)}
+          hint="from active leases"
+        />
+        <Kpi
+          label="Occupancy"
+          value={`${summary.occupiedUnits} / ${summary.totalUnits}`}
+          hint="units let"
+        >
+          <OccupancyBar occupied={summary.occupiedUnits} total={summary.totalUnits} />
+        </Kpi>
+        <Kpi
+          label="Properties"
+          value={String(summary.propertyCount)}
+          hint={plural(summary.totalUnits, "unit", "units")}
+        />
+        <Kpi label="Tenants" value={String(summary.tenantCount)} hint="on record" />
+      </section>
+      <section className="overview-card" aria-labelledby="attention-title">
+        <h2 id="attention-title">Needs your attention</h2>
+        {items.length === 0 ? (
+          <p className="overview-empty">Nothing needs your attention right now.</p>
+        ) : (
+          <ul className="overview-attention">
+            {items.map((item) => (
+              <li key={item.key} className={`overview-tone-${item.tone}`}>
+                <strong>{item.title}</strong>
+                <span>{item.detail}</span>
+                <button type="button" onClick={() => onNavigate(item.opens)}>
+                  Open →
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+    </>
+  );
+}

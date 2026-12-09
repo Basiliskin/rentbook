@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { CommandName, SessionStatus } from "./ipc/contract";
+import type { CommandName, OverviewSummaryDto, SessionStatus } from "./ipc/contract";
 import { App } from "./App";
 
 vi.mock("./ipc/invoke", () => ({ call: vi.fn() }));
@@ -14,6 +14,25 @@ let handlers: Handlers;
 
 const OPENING_COMMANDS: CommandName[] = ["confirm_setup", "unlock_with_password", "set_new_password"];
 
+const SUMMARY: OverviewSummaryDto = {
+  monthlyRent: 98765,
+  currency: "EUR",
+  occupiedUnits: 2,
+  totalUnits: 3,
+  propertyCount: 2,
+  tenantCount: 2,
+  attention: [
+    {
+      kind: "endingSoon",
+      leaseId: 1,
+      addressLabel: "Main St 1, Springfield",
+      unitLabel: "Flat 1",
+      tenantNames: ["Ada Lovelace"],
+      daysLeft: 9,
+    },
+  ],
+};
+
 beforeEach(() => {
   vi.useFakeTimers();
   status = "unlocked";
@@ -24,6 +43,7 @@ beforeEach(() => {
     if (handler) return handler();
     if (command === "session_state") return Promise.resolve(status);
     if (command === "list_properties") return Promise.resolve([]);
+    if (command === "get_overview_summary") return Promise.resolve(SUMMARY);
     if (OPENING_COMMANDS.includes(command)) return Promise.resolve({ activationWarning: null });
     return Promise.resolve(undefined);
   }) as typeof call);
@@ -73,7 +93,7 @@ test("a leftover database shows an explanation and offers no delete", async () =
 
 test("pressing Lock locks the vault and shows Unlock", async () => {
   await launch();
-  fireEvent.click(screen.getByRole("button", { name: "Lock" }));
+  fireEvent.click(screen.getByRole("button", { name: "Lock now" }));
   await act(async () => {});
   expect(calls("lock")).toBe(1);
   expect(heading("Unlock Rentbook")).not.toBeNull();
@@ -118,7 +138,7 @@ test("input reports activity at most once every 30 s", async () => {
 
 test("no activity is reported after locking", async () => {
   await launch();
-  fireEvent.click(screen.getByRole("button", { name: "Lock" }));
+  fireEvent.click(screen.getByRole("button", { name: "Lock now" }));
   await act(async () => {});
   await advance(60_000);
   fireEvent.keyDown(window, { key: "a" });
@@ -137,13 +157,37 @@ test("an activation warning from unlocking is shown on Home and cleared by the n
   handlers.unlock_with_password = () => Promise.resolve({ activationWarning: "leases not activated" });
   await launch();
   await unlockWithPassword();
-  expect(heading("Vault unlocked")).not.toBeNull();
+  expect(screen.getByText("Vault unlocked")).not.toBeNull();
   expect(screen.getByRole("alert").textContent).toBe("leases not activated");
 
-  fireEvent.click(screen.getByRole("button", { name: "Lock" }));
+  fireEvent.click(screen.getByRole("button", { name: "Lock now" }));
   await act(async () => {});
   handlers.unlock_with_password = () => Promise.resolve({ activationWarning: null });
   await unlockWithPassword();
-  expect(heading("Vault unlocked")).not.toBeNull();
+  expect(screen.getByText("Vault unlocked")).not.toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("unlocking opens the shell on the Overview with the summary's figures", async () => {
+  status = "locked";
+  await launch();
+  await unlockWithPassword();
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Overview");
+  expect(screen.getByText("987.65 EUR")).not.toBeNull();
+  expect(screen.getByText("Ends in 9 days")).not.toBeNull();
+});
+
+test("locking and unlocking again opens a fresh shell on Overview", async () => {
+  status = "locked";
+  handlers.list_tenants = () => Promise.resolve([]);
+  await launch();
+  await unlockWithPassword();
+  fireEvent.click(screen.getByRole("button", { name: "Tenants" }));
+  await act(async () => {});
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Tenants");
+
+  fireEvent.click(screen.getByRole("button", { name: "Lock now" }));
+  await act(async () => {});
+  await unlockWithPassword();
+  expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Overview");
 });

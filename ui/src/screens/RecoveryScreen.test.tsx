@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { CommandName, SessionStatus } from "../ipc/contract";
+import type { CommandName, OverviewSummaryDto, SessionStatus } from "../ipc/contract";
 import { App } from "../App";
 
 vi.mock("../ipc/invoke", () => ({ call: vi.fn() }));
@@ -14,6 +14,16 @@ let handlers: Handlers;
 
 const OPENING_COMMANDS: CommandName[] = ["confirm_setup", "unlock_with_password", "set_new_password"];
 
+const EMPTY_SUMMARY: OverviewSummaryDto = {
+  monthlyRent: 0,
+  currency: "EUR",
+  occupiedUnits: 0,
+  totalUnits: 0,
+  propertyCount: 0,
+  tenantCount: 0,
+  attention: [],
+};
+
 beforeEach(() => {
   vi.useFakeTimers();
   status = "locked";
@@ -24,6 +34,7 @@ beforeEach(() => {
     if (handler) return handler();
     if (command === "session_state") return Promise.resolve(status);
     if (command === "list_properties") return Promise.resolve([]);
+    if (command === "get_overview_summary") return Promise.resolve(EMPTY_SUMMARY);
     if (OPENING_COMMANDS.includes(command)) return Promise.resolve({ activationWarning: null });
     return Promise.resolve(undefined);
   }) as typeof call);
@@ -85,11 +96,11 @@ test("recovery words then a matching new password reach Home", async () => {
   await openRecovery();
   await submitWords();
   expect(heading("Choose a new password")).not.toBeNull();
-  expect(heading("Vault unlocked")).toBeNull();
+  expect(screen.queryByText("Vault unlocked")).toBeNull();
 
   await submitNewPassword("new secret");
 
-  expect(heading("Vault unlocked")).not.toBeNull();
+  expect(screen.queryByText("Vault unlocked")).not.toBeNull();
   expect(callMock).toHaveBeenCalledWith("recover_with_words", { words: WORDS });
   expect(callMock).toHaveBeenCalledWith("set_new_password", { newPassword: "new secret" });
   const order = commandsCalled();
@@ -122,7 +133,7 @@ test("launching while the vault is in the Recovered state shows the new-password
   status = "recovered";
   await launch();
   expect(heading("Choose a new password")).not.toBeNull();
-  expect(heading("Vault unlocked")).toBeNull();
+  expect(screen.queryByText("Vault unlocked")).toBeNull();
   expect(heading("Unlock Rentbook")).toBeNull();
 });
 
@@ -135,7 +146,7 @@ test("the 30 s check during the new-password step stays there and never skips to
   });
   expect(calls("session_state")).toBe(2);
   expect(heading("Choose a new password")).not.toBeNull();
-  expect(heading("Vault unlocked")).toBeNull();
+  expect(screen.queryByText("Vault unlocked")).toBeNull();
 });
 
 test("an auto-lock during the new-password step is noticed and shows Unlock", async () => {
@@ -163,7 +174,7 @@ test("a rejected new password shows its error and stays on the new-password step
   await submitNewPassword("new secret");
   expect(screen.getByRole("alert").textContent).toMatch(/could not be read or written/);
   expect(heading("Choose a new password")).not.toBeNull();
-  expect(heading("Vault unlocked")).toBeNull();
+  expect(screen.queryByText("Vault unlocked")).toBeNull();
 });
 
 test("a Locked error while saving the new password shows Unlock", async () => {
@@ -242,6 +253,6 @@ test("an activation warning from saving the new password is shown on Home", asyn
   await openRecovery();
   await submitWords();
   await submitNewPassword("new secret");
-  expect(heading("Vault unlocked")).not.toBeNull();
+  expect(screen.queryByText("Vault unlocked")).not.toBeNull();
   expect(screen.getByRole("alert").textContent).toBe("leases not activated");
 });

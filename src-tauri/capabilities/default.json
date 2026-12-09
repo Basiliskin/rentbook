@@ -23,6 +23,7 @@
     "allow-list-leases",
     "allow-draft-lease",
     "allow-sign-lease",
-    "allow-cancel-lease"
+    "allow-cancel-lease",
+    "allow-get-overview-summary"
   ]
 }

@@ -41,3 +41,4 @@
 - 2026-12-09 | horizon 12 | Does the h10 DraftForm, with its unit select and several tenant checkboxes, fit and stay usable inside a narrow right-hand panel, or does it need a layout change? The h12 analysis fla… — see next-horizon-brief.md
 - 2026-12-09 | horizon 12 | Which existing ErrorKinds can come back from the forms the panel hosts (add_property, edit_property, add_unit, edit_unit, add_tenant, edit_tenant, draft_lease), and does each screen t… — see next-horizon-brief.md
 - 2026-12-09 | horizon 12 | Is the open h10 activation blocker (the whole batch fails on one_active_lease_per_unit) still open by horizon 13? If it is, the unit pill and the Leases chips will show Signed leases… — see next-horizon-brief.md
+- 2026-12-09 | horizon 12 | Manual tauri:dev check owed: does the Overview dashboard show the right figures and attention items against a real vault, and do Open buttons switch pages?

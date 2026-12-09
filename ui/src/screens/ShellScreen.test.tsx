@@ -1,0 +1,156 @@
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, expect, test, vi } from "vitest";
+import type { OverviewSummaryDto } from "../ipc/contract";
+import type { Call } from "../ipc/invoke";
+import { ShellScreen } from "./ShellScreen";
+
+afterEach(cleanup);
+
+const PAGES = ["Overview", "Properties", "Tenants", "Leases"];
+
+const SUMMARY: OverviewSummaryDto = {
+  monthlyRent: 250000,
+  currency: "EUR",
+  occupiedUnits: 1,
+  totalUnits: 2,
+  propertyCount: 1,
+  tenantCount: 1,
+  attention: [
+    {
+      kind: "draftToSign",
+      leaseId: 3,
+      addressLabel: "Main St 1, Springfield",
+      unitLabel: "Flat 1",
+      tenantNames: ["Ada Lovelace"],
+    },
+  ],
+};
+
+function callAnswering(lock: () => Promise<void>) {
+  return vi.fn((command: string) => {
+    if (command === "lock") return lock();
+    if (command === "get_overview_summary") return Promise.resolve(SUMMARY);
+    return Promise.resolve([]);
+  });
+}
+
+function renderShell(lock: () => Promise<void>, activationWarning: string | null = null) {
+  const call = callAnswering(lock);
+  const onLocked = vi.fn();
+  render(
+    <ShellScreen
+      call={call as unknown as Call}
+      activationWarning={activationWarning}
+      onLocked={onLocked}
+    />,
+  );
+  return { call, onLocked };
+}
+
+const pageTitle = () => screen.getByRole("heading", { level: 1 }).textContent;
+const screenHeading = (name: string) => screen.findByRole("heading", { level: 2, name });
+const navButton = (name: string) =>
+  within(screen.getByRole("navigation", { name: "Pages" })).getByRole("button", { name });
+
+function expectActivePage(name: string) {
+  for (const page of PAGES) {
+    expect(navButton(page).getAttribute("aria-current")).toBe(page === name ? "page" : null);
+  }
+  expect(pageTitle()).toBe(name);
+  expect(screen.getByText(`Rentbook / ${name}`)).not.toBeNull();
+}
+
+test("Lock now locks the vault and leaves the shell", async () => {
+  const { call, onLocked } = renderShell(() => Promise.resolve());
+  fireEvent.click(screen.getByRole("button", { name: "Lock now" }));
+  await vi.waitFor(() => expect(onLocked).toHaveBeenCalledOnce());
+  expect(call).toHaveBeenCalledWith("lock");
+});
+
+test("Lock now on an already locked vault still leaves the shell", async () => {
+  const { onLocked } = renderShell(() =>
+    Promise.reject({ kind: "Locked", message: "the vault is locked" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Lock now" }));
+  await vi.waitFor(() => expect(onLocked).toHaveBeenCalledOnce());
+});
+
+test("a failed lock stays on the shell and says so", async () => {
+  const { onLocked } = renderShell(() =>
+    Promise.reject({ kind: "Internal", message: "could not lock" }),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Lock now" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("could not lock");
+  expect(onLocked).not.toHaveBeenCalled();
+  expect(pageTitle()).toBe("Overview");
+});
+
+test("an activation warning is shown as an alert above the page", () => {
+  renderShell(() => Promise.resolve(), "leases not activated");
+  expect(screen.getByRole("alert").textContent).toBe("leases not activated");
+});
+
+test("no activation warning means no alert", async () => {
+  renderShell(() => Promise.resolve());
+  await screen.findByText("Needs your attention");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("the shell shows the vault badge, its idle note and a plain Lock now button", () => {
+  renderShell(() => new Promise(() => {}));
+  expect(screen.getByText("Vault unlocked")).not.toBeNull();
+  expect(screen.getByText("Auto-locks after 15 min idle")).not.toBeNull();
+  expect(screen.getByRole("button", { name: "Lock now" }).getAttribute("type")).toBe("button");
+});
+
+test("the shell opens on Overview", async () => {
+  const { call } = renderShell(() => new Promise(() => {}));
+  expectActivePage("Overview");
+  expect(await screen.findByText("2500.00 EUR")).not.toBeNull();
+  expect(call).toHaveBeenCalledWith("get_overview_summary");
+});
+
+test("the Properties nav item switches to the Properties page", async () => {
+  const { call } = renderShell(() => new Promise(() => {}));
+  fireEvent.click(navButton("Properties"));
+
+  expectActivePage("Properties");
+  expect(await screenHeading("Properties")).not.toBeNull();
+  expect(call).toHaveBeenCalledWith("list_properties");
+});
+
+test("Open on an attention item switches to its page", async () => {
+  renderShell(() => new Promise(() => {}));
+  fireEvent.click(await screen.findByRole("button", { name: /Open/ }));
+
+  expectActivePage("Leases");
+  expect(await screenHeading("Leases")).not.toBeNull();
+});
+
+test("the Tenants nav item switches to the Tenants page", async () => {
+  const { call } = renderShell(() => new Promise(() => {}));
+  fireEvent.click(navButton("Tenants"));
+
+  expectActivePage("Tenants");
+  expect(await screenHeading("Tenants")).not.toBeNull();
+  expect(screen.queryByRole("heading", { level: 2, name: "Properties" })).toBeNull();
+  expect(call).toHaveBeenCalledWith("list_tenants");
+});
+
+test("the Leases nav item switches to the Leases page", async () => {
+  const { call } = renderShell(() => new Promise(() => {}));
+  fireEvent.click(navButton("Leases"));
+
+  expectActivePage("Leases");
+  expect(await screenHeading("Leases")).not.toBeNull();
+  expect(call).toHaveBeenCalledWith("list_leases");
+});
+
+test("going back to Overview moves the breadcrumb and title with it", async () => {
+  renderShell(() => new Promise(() => {}));
+  fireEvent.click(navButton("Leases"));
+  fireEvent.click(navButton("Overview"));
+
+  expectActivePage("Overview");
+  expect(await screen.findByText("Needs your attention")).not.toBeNull();
+});

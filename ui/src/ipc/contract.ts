@@ -122,6 +122,36 @@ export interface LeaseRowDto {
   isHoldover: boolean;
 }
 
+// Display only: building the summary never changes a lease.
+export type AttentionItemDto =
+  | { kind: "addressNeedsReview"; propertyId: number; addressLabel: string; tenantNames: string[] }
+  | {
+      kind: "holdover" | "draftToSign";
+      leaseId: number;
+      addressLabel: string;
+      unitLabel: string;
+      tenantNames: string[];
+    }
+  | {
+      kind: "endingSoon";
+      leaseId: number;
+      addressLabel: string;
+      unitLabel: string;
+      tenantNames: string[];
+      daysLeft: number;
+    };
+
+// monthlyRent is integer minor units in `currency`.
+export interface OverviewSummaryDto {
+  monthlyRent: number;
+  currency: string;
+  occupiedUnits: number;
+  totalUnits: number;
+  propertyCount: number;
+  tenantCount: number;
+  attention: AttentionItemDto[];
+}
+
 export interface LeaseTerms {
   unitId: number;
   tenantIds: number[];
@@ -154,6 +184,7 @@ export interface Commands {
   draft_lease: { args: { terms: LeaseTerms }; result: number };
   sign_lease: { args: { leaseId: number }; result: void };
   cancel_lease: { args: { leaseId: number }; result: void };
+  get_overview_summary: { args: NoArgs; result: OverviewSummaryDto };
 }
 
 export type CommandName = keyof Commands;
@@ -183,6 +214,7 @@ export const COMMAND_ARG_KEYS: {
   draft_lease: ["terms"],
   sign_lease: ["leaseId"],
   cancel_lease: ["leaseId"],
+  get_overview_summary: [],
 };
 
 export function isCommandError(value: unknown): value is CommandError {

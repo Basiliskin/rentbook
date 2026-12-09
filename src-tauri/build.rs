@@ -19,6 +19,7 @@ const COMMANDS: &[&str] = &[
     "draft_lease",
     "sign_lease",
     "cancel_lease",
+    "get_overview_summary",
 ];
 
 fn main() {

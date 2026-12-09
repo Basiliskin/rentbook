@@ -1,8 +1,10 @@
+@import "./tokens.css";
 @import "./base.css";
 @import "./screens/setup.css";
 @import "./screens/unlock.css";
-@import "./screens/home.css";
 @import "./screens/properties.css";
 @import "./screens/tenants.css";
 @import "./screens/leases.css";
 @import "./screens/recovery.css";
+@import "./screens/shell.css";
+@import "./screens/overview.css";

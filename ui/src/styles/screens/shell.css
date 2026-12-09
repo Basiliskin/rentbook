@@ -1,0 +1,141 @@
+.shell {
+  display: grid;
+  grid-template-columns: 240px 1fr;
+  min-height: 100vh;
+}
+
+.shell-side {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  padding: 1.25rem 0.85rem;
+  background: var(--ink);
+  color: #cbd5e1;
+}
+
+.shell-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0 0.5rem;
+  color: white;
+  font-weight: 700;
+  font-size: 1.05rem;
+}
+
+.shell-logo {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: linear-gradient(135deg, #6366f1, #a855f7);
+  color: white;
+}
+
+.shell-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+}
+
+.shell-nav button {
+  display: flex;
+  align-items: center;
+  gap: 0.7rem;
+  padding: 0.6rem 0.7rem;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #cbd5e1;
+  font: inherit;
+  font-size: 0.92rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.shell-nav button:hover,
+.shell-nav button[aria-current="page"] {
+  background: #1e293b;
+  color: white;
+}
+
+.shell-nav button[aria-current="page"] {
+  box-shadow: inset 3px 0 0 #818cf8;
+}
+
+.shell-icon {
+  width: 1.2rem;
+  text-align: center;
+  opacity: 0.8;
+}
+
+.shell-side-foot {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.shell-vault {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  column-gap: 0.5rem;
+  align-items: center;
+  margin: 0;
+  padding: 0.75rem;
+  border-radius: 10px;
+  background: #1e293b;
+  font-size: 0.85rem;
+}
+
+.shell-vault small {
+  grid-column: 2;
+  color: #64748b;
+  font-size: 0.75rem;
+}
+
+.shell-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #34d399;
+  box-shadow: 0 0 0 3px rgb(52 211 153 / 0.2);
+}
+
+.shell-lock {
+  padding: 0.55rem;
+  border: 1px solid #334155;
+  border-radius: 8px;
+  background: transparent;
+  color: #e2e8f0;
+  font: inherit;
+  cursor: pointer;
+}
+
+.shell-lock:hover {
+  background: #1e293b;
+}
+
+.shell-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  max-width: 1100px;
+  padding: 2rem 2.5rem 6rem;
+}
+
+.shell-crumb {
+  margin: 0 0 0.25rem;
+  color: var(--ink-3);
+  font-size: 0.8rem;
+}
+
+.shell-head h1 {
+  margin: 0;
+  font-size: 1.6rem;
+  letter-spacing: -0.02em;
+}

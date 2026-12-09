@@ -145,6 +145,15 @@ impl Lease {
         &self.rent_schedule
     }
 
+    /// The rent in effect on `day`. Before the lease starts no period covers the day, so it is
+    /// the first rent.
+    pub fn rent_on(&self, day: Date) -> Money {
+        RentPeriod::of(day)
+            .ok()
+            .and_then(|period| self.rent_schedule.rent_for(period))
+            .unwrap_or_else(|| self.rent_schedule.entries()[0].amount())
+    }
+
     pub fn due_day(&self) -> u8 {
         self.due_day
     }

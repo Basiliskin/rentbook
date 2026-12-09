@@ -24,3 +24,4 @@
 - 2026-12-09 | horizon 11 | planned | 6 phases (structured-records); gate passed after direct fixes: 0 blockers, 2 majors fixed (renewal proof moved to core test, screen phase now depends on tenant/email phase), 2 minors accepted
 - 2026-12-09 | horizon 11 | completed | 6 phases, 0 amendments, 0 overrides; manual tauri:dev check (needs-review flow, new refusals, h10 Leases flow) still owed by the user
 - 2026-12-09 | horizon 12 | planned | 4 phases (sidebar-dashboard); gate passed after direct fixes: 0 blockers, 1 major fixed (summary phase marked one small cross-cutting slice), 0 minors left
+- 2026-12-09 | horizon 12 | completed | 4 phases (sidebar shell, Overview summary query+command, Overview page); 1 amendment, 0 overrides; manual tauri:dev dashboard check owed

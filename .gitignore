@@ -4,3 +4,4 @@ docs/roadmaps/.tmp/
 node_modules/
 ui/dist/
 src-tauri/gen/
+qwen4-gguf/

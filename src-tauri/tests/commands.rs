@@ -10,6 +10,9 @@ use rentbook_app_lib::commands::leases::{
     cancel_lease_in, draft_lease_in, list_leases_in, sign_lease_in, LeaseDisplayStatus,
     LeaseRowDto, LeaseTerms,
 };
+use rentbook_app_lib::commands::overview::{
+    get_overview_summary_in, AttentionItemDto, AttentionKind, OverviewSummaryDto,
+};
 use rentbook_app_lib::commands::properties::{
     add_property_in, add_unit_in, edit_property_in, edit_unit_in, list_properties_in, AddressDto,
     AddressInput, PropertyDto, UnitDto, UnitSpecsDto, UnitSpecsInput,
@@ -20,12 +23,15 @@ use rentbook_app_lib::commands::tenants::{
 use rentbook_app_lib::error::{CommandError, ErrorKind};
 use rentbook_app_lib::session::{Opened, Session, SessionStatus};
 use rentbook_core::application::AppError;
+use rentbook_core::billing::domain::BillingError;
 use rentbook_core::leasing::application::{add_tenant, draft_lease, sign_lease, LeaseRepository};
 use rentbook_core::leasing::domain::{Lease, LeaseStatus, LeasingError, NewLease, TenantDetails};
 use rentbook_core::properties::application::{add_property, add_unit, RepositoryUnitLookup};
 use rentbook_core::properties::domain::PropertiesError;
 use rentbook_core::properties::domain::{PropertyAddress, UnitSpecs};
-use rentbook_core::shared::{Currency, DateRange, FixedClock, LeaseId, Money, PropertyId, UnitId};
+use rentbook_core::shared::{
+    Currency, DateRange, FixedClock, LeaseId, Money, MoneyError, PropertyId, UnitId,
+};
 use rentbook_vault::{Argon2Params, FakeActivityClock, DEFAULT_INACTIVITY_TIMEOUT};
 use tempfile::TempDir;
 use time::{Date, Month};
@@ -662,7 +668,7 @@ fn registered_declared_and_permitted_commands_are_the_same_list() {
     expected.sort_unstable();
     permitted.sort_unstable();
 
-    assert_eq!(declared.len(), 20);
+    assert_eq!(declared.len(), 21);
     assert_eq!(registered, declared);
     assert_eq!(permitted, expected);
 }
@@ -1564,4 +1570,164 @@ fn lease_refusals_map_to_their_own_kinds_without_debug_ids() {
             assert!(!error.message.contains(debug_id), "{}", error.message);
         }
     }
+}
+
+fn signed(session: &Session, unit_id: u64, tenant_id: u64, start: &str, end: &str) -> u64 {
+    let id = draft_lease_in(session, terms(unit_id, tenant_id, start, end)).unwrap();
+    sign_lease_in(session, id).unwrap();
+    id
+}
+
+fn on_lease(kind: AttentionKind, lease_id: u64, unit_label: &str) -> AttentionItemDto {
+    AttentionItemDto {
+        kind,
+        property_id: None,
+        lease_id: Some(lease_id),
+        address_label: "1 Invented St, Haifa".into(),
+        unit_label: Some(unit_label.into()),
+        tenant_names: vec!["Invented Tenant".into()],
+        days_left: None,
+    }
+}
+
+#[test]
+fn the_overview_sums_active_rent_and_lists_attention_as_of_the_session_date() {
+    let dir = TempDir::new().unwrap();
+    let session = session_on(dir.path(), day(2026, Month::May, 10));
+    set_up(&session);
+    let (unit_a, tenant_id) = a_unit_and_a_tenant(&session);
+    let property_id = list_properties_in(&session).unwrap()[0].id;
+    let unit_b = add_unit_in(&session, property_id, "B", UnitSpecsInput::default()).unwrap();
+    let unit_c = add_unit_in(&session, property_id, "C", UnitSpecsInput::default()).unwrap();
+    let ending = signed(&session, unit_a, tenant_id, "2026-01-01", "2026-06-30");
+    let holdover = signed(&session, unit_c, tenant_id, "2025-05-01", "2026-04-30");
+    let draft = draft_lease_in(
+        &session,
+        terms(unit_b, tenant_id, "2026-08-01", "2027-07-31"),
+    )
+    .unwrap();
+    session.lock().unwrap();
+    session.unlock_with_password(PASSWORD).unwrap();
+
+    assert_eq!(
+        get_overview_summary_in(&session).unwrap(),
+        OverviewSummaryDto {
+            monthly_rent: 900_100,
+            currency: "ILS".into(),
+            occupied_units: 2,
+            total_units: 3,
+            property_count: 1,
+            tenant_count: 1,
+            attention: vec![
+                on_lease(AttentionKind::Holdover, holdover, "C"),
+                AttentionItemDto {
+                    days_left: Some(51),
+                    ..on_lease(AttentionKind::EndingSoon, ending, "A")
+                },
+                on_lease(AttentionKind::DraftToSign, draft, "B"),
+            ],
+        }
+    );
+}
+
+#[test]
+fn an_empty_vault_has_zero_rent_in_the_installation_currency_and_nothing_to_do() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    let words = session.begin_setup("USD", PASSWORD).unwrap().join(" ");
+    session.confirm_setup(&words).unwrap();
+
+    assert_eq!(
+        get_overview_summary_in(&session).unwrap(),
+        OverviewSummaryDto {
+            monthly_rent: 0,
+            currency: "USD".into(),
+            occupied_units: 0,
+            total_units: 0,
+            property_count: 0,
+            tenant_count: 0,
+            attention: Vec::new(),
+        }
+    );
+}
+
+#[test]
+fn inv_s10_the_overview_reports_locked_after_lock() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    set_up_and_lock(&session);
+
+    let refused = get_overview_summary_in(&session).unwrap_err();
+
+    assert_eq!(refused.kind, ErrorKind::Locked);
+    assert_eq!(refused.message, "the vault is locked");
+}
+
+#[test]
+fn the_overview_is_refused_in_a_recovered_session() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    let words = set_up_and_lock(&session);
+    session.recover_with_words(&words).unwrap();
+
+    let refused = get_overview_summary_in(&session).unwrap_err();
+
+    assert_eq!(refused.kind, ErrorKind::WrongState);
+    assert_eq!(
+        refused.message,
+        "set a new password before opening your records"
+    );
+}
+
+#[test]
+fn overview_summary_dto_serializes_flat_attention_items_and_minor_units() {
+    let summary = OverviewSummaryDto {
+        monthly_rent: 450_050,
+        currency: "ILS".into(),
+        occupied_units: 1,
+        total_units: 2,
+        property_count: 1,
+        tenant_count: 2,
+        attention: vec![
+            AttentionItemDto {
+                kind: AttentionKind::AddressNeedsReview,
+                property_id: Some(3),
+                lease_id: None,
+                address_label: "Old line 1".into(),
+                unit_label: None,
+                tenant_names: Vec::new(),
+                days_left: None,
+            },
+            AttentionItemDto {
+                kind: AttentionKind::EndingSoon,
+                property_id: None,
+                lease_id: Some(4),
+                address_label: "Herzl 5, Haifa".into(),
+                unit_label: Some("A".into()),
+                tenant_names: vec!["Dana".into(), "Avi".into()],
+                days_left: Some(12),
+            },
+            on_lease(AttentionKind::Holdover, 5, "B"),
+            on_lease(AttentionKind::DraftToSign, 6, "C"),
+        ],
+    };
+
+    assert_eq!(
+        serde_json::to_string(&summary).unwrap(),
+        concat!(
+            r#"{"monthlyRent":450050,"currency":"ILS","occupiedUnits":1,"totalUnits":2,"propertyCount":1,"tenantCount":2,"attention":["#,
+            r#"{"kind":"addressNeedsReview","propertyId":3,"addressLabel":"Old line 1","tenantNames":[]},"#,
+            r#"{"kind":"endingSoon","leaseId":4,"addressLabel":"Herzl 5, Haifa","unitLabel":"A","tenantNames":["Dana","Avi"],"daysLeft":12},"#,
+            r#"{"kind":"holdover","leaseId":5,"addressLabel":"1 Invented St, Haifa","unitLabel":"B","tenantNames":["Invented Tenant"]},"#,
+            r#"{"kind":"draftToSign","leaseId":6,"addressLabel":"1 Invented St, Haifa","unitLabel":"C","tenantNames":["Invented Tenant"]}"#,
+            "]}"
+        )
+    );
+}
+
+#[test]
+fn a_core_overflow_in_the_summary_maps_to_domain() {
+    let error = CommandError::from(AppError::Billing(BillingError::from(MoneyError::Overflow)));
+
+    assert_eq!(error.kind, ErrorKind::Domain);
 }

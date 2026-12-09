@@ -2,9 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { reportUserActivity, watchForAutoLock } from "./activity";
 import { errorKind, errorMessage, type SessionStatus } from "./ipc/contract";
 import { call, type Call } from "./ipc/invoke";
-import { HomeScreen } from "./screens/HomeScreen";
 import { RecoveryScreen, type RecoveryStep } from "./screens/RecoveryScreen";
 import { SetupScreen } from "./screens/SetupScreen";
+import { ShellScreen } from "./screens/ShellScreen";
 import { UnlockScreen } from "./screens/UnlockScreen";
 
 type View =
@@ -116,7 +116,9 @@ export function App() {
   );
 
   return (
-    <main className="app">{renderView(view, activationWarning, guardedCall, navigation)}</main>
+    <main className={view.name === "home" ? "app" : "app app-padded"}>
+      {renderView(view, activationWarning, guardedCall, navigation)}
+    </main>
   );
 }
 
@@ -148,7 +150,7 @@ function renderView(
       );
     case "home":
       return (
-        <HomeScreen
+        <ShellScreen
           call={guardedCall}
           activationWarning={activationWarning}
           onLocked={showUnlock}
