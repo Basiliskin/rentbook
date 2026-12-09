@@ -3,6 +3,7 @@ mod events;
 mod lease;
 mod lease_status;
 mod overlap_policy;
+mod renewal_term;
 mod rent_schedule;
 mod tenant;
 
@@ -13,5 +14,6 @@ pub use events::{
 pub use lease::{Lease, LeaseParts, NewLease};
 pub use lease_status::{EndReason, LeaseStatus};
 pub use overlap_policy::LeaseOverlapPolicy;
+pub use renewal_term::suggested_renewal_term;
 pub use rent_schedule::{RentSchedule, RentScheduleEntry};
 pub use tenant::{Tenant, TenantDetails, TenantParts};

@@ -136,7 +136,10 @@ mod tests {
     }
 
     fn renewal_of_first_year(start: Date) -> Lease {
-        signed(Lease::draft_renewal(id(1), terms(2, UNIT, start, date!(2028 - 03 - 14))).unwrap())
+        signed(
+            Lease::draft_renewal(&first_year(), terms(2, UNIT, start, date!(2028 - 03 - 14)))
+                .unwrap(),
+        )
     }
 
     fn signed_elsewhere(raw: u64, start: Date) -> Lease {

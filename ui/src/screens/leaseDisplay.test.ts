@@ -40,6 +40,9 @@ function lease(
     deposit: 0,
     displayStatus,
     isHoldover: false,
+    renewalStart: null,
+    renewalEnd: null,
+    hasPendingRenewal: false,
     ...overrides,
   };
 }

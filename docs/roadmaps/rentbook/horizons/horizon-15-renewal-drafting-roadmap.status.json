@@ -1,0 +1,234 @@
+{
+  "roadmapFile": "docs/roadmaps/rentbook/horizons/horizon-15-renewal-drafting-roadmap.json",
+  "roadmapTask": "Horizon 15 — Renew action: renewal drafting rules, draft_renewal command, Renew panel",
+  "createdAt": "2026-12-09T19:09:53Z",
+  "updatedAt": "2026-12-09T19:32:06Z",
+  "roadmapRevision": 0,
+  "phases": [
+    {
+      "phaseId": "p1-renewal-domain-rule",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-09T19:09:53Z",
+      "baseRef": "61c6471325ad3912ef8b7a915723d1f49a7def0b",
+      "baseDirty": true,
+      "notes": "already dirty at start: docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/next-horizon-brief.md,docs/roadmaps/rentbook/state.md,docs/roadmaps/rentbook/archive/next-horizon-brief-for-horizon-15.md,docs/roadmaps/rentbook/horizons/horizon-15-renewal-drafting-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-15-renewal-drafting-roadmap.md | Changed: errors.rs, lease.rs, renewal_term.rs (new), domain/mod.rs, overlap_policy.rs, lease_terms_query.rs, lease_activator.rs, use_cases.rs, tests/lease_tenants.rs, tests/lease_restore_properties.rs, rentbook-store/tests/lease_repository.rs. Lease::draft_renewal(&prior, new) now refuses non-Active (InvalidTransition renew) then other-unit (RenewalOnDifferentUnit) predecessors; new pure suggested_renewal_term(prior_term_end, today); every call site passes a drafted-signed-activated same-unit predecessor. Local: cargo test --workspace, clippy -D warnings, fmt --check all exit 0.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-09T19:14:39Z",
+      "gateRun": "cargo test --workspace; cargo clippy --workspace --all-targets -- -D warnings; cargo fmt --check (all exit 0)",
+      "gradeResult": {
+        "phaseId": "p1-renewal-domain-rule",
+        "dimensionScores": [
+          {
+            "dimensionId": "predecessor-guard-order",
+            "score": 9,
+            "pass": true,
+            "evidence": "draft_renewal(prior:&Lease,new) calls require(Active,\"renew\") first, then RenewalOnDifferentUnit, then build. Separate inv_l16 tests for Draft/Signed/Ended/Cancelled, other unit, success, check order, holdover, no tenants. inv_l7 name kept."
+          },
+          {
+            "dimensionId": "renewal-term-arithmetic",
+            "score": 9,
+            "pass": true,
+            "evidence": "start = next_day().max(today); end = same_date_next_year(start).previous_day() with Mar 1 fallback. No unwrap in non-test code. Returns Option. Tests: future, holdover, yesterday, 2027-03-01->2028-02-29, 2028-02-29->2029-02-28, Dec 31, Date::MAX->None. Re-exported."
+          },
+          {
+            "dimensionId": "domain-layer-purity",
+            "score": 9,
+            "pass": true,
+            "evidence": "Cargo.toml unchanged; renewal_term.rs imports only time and crate::shared; today is a parameter; lease_activator diff only touches the test helper."
+          },
+          {
+            "dimensionId": "call-sites-build-real-predecessors",
+            "score": 9,
+            "pass": true,
+            "evidence": "No LeaseId/id() first argument remains; every caller passes a drafted-signed-activated same-unit lease; test counts unchanged except lease.rs 66->75 (additions only); proptest still builds renewals."
+          }
+        ],
+        "overallPass": true
+      }
+    },
+    {
+      "phaseId": "p2-renewal-use-case",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-09T19:15:15Z",
+      "baseRef": "61c6471325ad3912ef8b7a915723d1f49a7def0b",
+      "baseDirty": true,
+      "notes": "pre-dirty at start (p1 + plan files, uncommitted): crates/rentbook-core/src/leasing/application/lease_activator.rs,crates/rentbook-core/src/leasing/application/lease_terms_query.rs,crates/rentbook-core/src/leasing/application/use_cases.rs,crates/rentbook-core/src/leasing/domain/errors.rs,crates/rentbook-core/src/leasing/domain/lease.rs,crates/rentbook-core/src/leasing/domain/mod.rs,crates/rentbook-core/src/leasing/domain/overlap_policy.rs,crates/rentbook-core/tests/lease_restore_properties.rs,crates/rentbook-core/tests/lease_tenants.rs,crates/rentbook-store/tests/lease_repository.rs,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/next-horizon-brief.md,docs/roadmaps/rentbook/state.md,crates/rentbook-core/src/leasing/domain/renewal_term.rs,docs/roadmaps/rentbook/archive/next-horizon-brief-for-horizon-15.md,docs/roadmaps/rentbook/horizons/horizon-15-renewal-drafting-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-15-renewal-drafting-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-15-renewal-drafting-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-15-renewal-drafting-roadmap.status.last_good.json | CHANGED: crates/rentbook-core/src/leasing/domain/errors.rs, crates/rentbook-core/src/leasing/application/use_cases.rs. Both files were already dirty from p1, so git diff <baseRef> mixes p1+p2; the p2-only diff is /private/tmp/claude-501/s/880178106369/scratchpad/p2.diff (snapshot taken at phase start). Adds RenewalAlreadyPending/RenewalStartsInPast; draft_renewal now takes (leases, units, tenants, prior_id, new, today), shares require_on_record with draft_lease, refuses past starts and a second Draft/Signed renewal via leases_on_unit; inv_l17_/inv_l18_ + unknown unit/tenant tests.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-09T19:19:18Z",
+      "gateRun": [
+        {
+          "name": "cargo test --workspace",
+          "pass": true
+        },
+        {
+          "name": "cargo clippy -D warnings",
+          "pass": true
+        },
+        {
+          "name": "cargo fmt --check",
+          "pass": true
+        },
+        {
+          "name": "ui npm test",
+          "pass": true
+        },
+        {
+          "name": "ui typecheck",
+          "pass": true
+        },
+        {
+          "name": "ui build",
+          "pass": true
+        }
+      ],
+      "gradeResult": {
+        "phaseId": "p2-renewal-use-case",
+        "dimensionScores": [
+          {
+            "dimensionId": "pending-renewal-uniqueness",
+            "score": 9,
+            "pass": true,
+            "evidence": "Draft|Signed + renewed_from_id filter over leases_on_unit; inv_l17 Draft/Signed/Cancelled/same-run tests; rewritten twice-test uses fresh id."
+          },
+          {
+            "dimensionId": "draft-lease-parity-checks",
+            "score": 9,
+            "pass": true,
+            "evidence": "shared require_on_record; strict < today; inv_l18 yesterday/today; UnknownUnit + second-tenant UnknownTenant tests; load before checks. Tests pass tx directly, not via tx.lease_drafting()."
+          },
+          {
+            "dimensionId": "application-layer-boundaries",
+            "score": 9,
+            "pass": true,
+            "evidence": "ports.rs, unit_lookup.rs, lease.rs untouched by p2; unit variants with id-free messages."
+          }
+        ],
+        "overallPass": true
+      }
+    },
+    {
+      "phaseId": "p3-draft-renewal-command",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-09T19:20:14Z",
+      "baseRef": "61c6471325ad3912ef8b7a915723d1f49a7def0b",
+      "baseDirty": true,
+      "notes": "Already dirty at start (p1/p2 + memory): crates/rentbook-core/src/leasing/application/lease_activator.rs,crates/rentbook-core/src/leasing/application/lease_terms_query.rs,crates/rentbook-core/src/leasing/application/use_cases.rs,crates/rentbook-core/src/leasing/domain/errors.rs,crates/rentbook-core/src/leasing/domain/lease.rs,crates/rentbook-core/src/leasing/domain/mod.rs,crates/rentbook-core/src/leasing/domain/overlap_policy.rs,crates/rentbook-core/tests/lease_restore_properties.rs,crates/rentbook-core/tests/lease_tenants.rs,crates/rentbook-store/tests/lease_repository.rs,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/next-horizon-brief.md,docs/roadmaps/rentbook/state.md,crates/rentbook-core/src/leasing/domain/renewal_term.rs,docs/roadmaps/rentbook/archive/next-horizon-brief-for-horizon-15.md,docs/roadmaps/rentbook/horizons/horizon-15-renewal-drafting-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-15-renewal-drafting-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-15-renewal-drafting-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-15-renewal-drafting-roadmap.status.last_good.json || Changed: src-tauri/src/commands/leases.rs, src-tauri/src/error.rs, src-tauri/build.rs, src-tauri/src/lib.rs, src-tauri/capabilities/default.json, src-tauri/tests/commands.rs, src-tauri/tests/lease_lifecycle_commands.rs, src-tauri/tests/leasing_refusals.rs, ui/src/ipc/contract.ts, + autogenerated permissions/draft_renewal.toml (tauri build output). Adds draft_renewal Tauri command (draft_renewal_in uses with_store today, shared private draft_in helper builds NewLease for draft_lease_in too), three appended ErrorKinds with id-free messages, a renew transition_refusal arm, contract.ts mirror, count 23->24, one lifecycle test and six refusal tests. || Compensation known: remove draft_renewal from build.rs, generate_handler!, capabilities, contract.ts, count back to 23, drop the three trailing ErrorKinds in error.rs and ERROR_KINDS.",
+      "unplannedFiles": [
+        "src-tauri/permissions/autogenerated/draft_renewal.toml"
+      ],
+      "completedAt": "2026-12-09T19:24:08Z",
+      "gradeResult": {
+        "phaseId": "p3-draft-renewal-command",
+        "dimensionScores": [
+          {
+            "dimensionId": "command-registration-contract",
+            "score": 9,
+            "pass": true,
+            "evidence": "Registered in build.rs, generate_handler!, capabilities (allow-draft-renewal); count 24; wrapper named draft_renewal, session fn draft_renewal_in; contract.ts Commands + COMMAND_ARG_KEYS; contract.test green."
+          },
+          {
+            "dimensionId": "refusal-kinds-id-free",
+            "score": 9,
+            "pass": true,
+            "evidence": "Three kinds appended after RentCurrencyMismatch in error.rs and ERROR_KINDS in same order; explicit id-free arms; renew transition arm; six refusal tests with exact kind+message, FixedClock."
+          },
+          {
+            "dimensionId": "end-to-end-renewal-lifecycle",
+            "score": 9,
+            "pass": true,
+            "evidence": "with_store today passed to use case; shared draft_in helper; lifecycle test reads id back, signs, re-unlocks, asserts Active/Ended, EndReason::Renewed, actual_end 2026-05-09."
+          },
+          {
+            "dimensionId": "interface-layer-only",
+            "score": 9,
+            "pass": true,
+            "evidence": "draft_renewal_in only parses/converts/delegates; no chrono, no SQL in diff."
+          }
+        ],
+        "overallPass": true
+      },
+      "gateRun": "cargo-test: pass; clippy: pass; fmt: pass; ui-typecheck: pass; ui-test: pass; ui-build: pass"
+    },
+    {
+      "phaseId": "p4-lease-row-renewal-fields",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-09T19:25:29Z",
+      "baseRef": "61c6471325ad3912ef8b7a915723d1f49a7def0b",
+      "baseDirty": true,
+      "notes": "Already dirty at start (p1-p3 + memory): crates/rentbook-core/src/leasing/application/lease_activator.rs,crates/rentbook-core/src/leasing/application/lease_terms_query.rs,crates/rentbook-core/src/leasing/application/use_cases.rs,crates/rentbook-core/src/leasing/domain/errors.rs,crates/rentbook-core/src/leasing/domain/lease.rs,crates/rentbook-core/src/leasing/domain/mod.rs,crates/rentbook-core/src/leasing/domain/overlap_policy.rs,crates/rentbook-core/tests/lease_restore_properties.rs,crates/rentbook-core/tests/lease_tenants.rs,crates/rentbook-store/tests/lease_repository.rs,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/next-horizon-brief.md,docs/roadmaps/rentbook/state.md,src-tauri/build.rs,src-tauri/capabilities/default.json,src-tauri/src/commands/leases.rs,src-tauri/src/error.rs,src-tauri/src/lib.rs,src-tauri/tests/commands.rs,src-tauri/tests/lease_lifecycle_commands.rs,src-tauri/tests/leasing_refusals.rs,ui/src/ipc/contract.ts,crates/rentbook-core/src/leasing/domain/renewal_term.rs,docs/roadmaps/rentbook/archive/next-horizon-brief-for-horizon-15.md,docs/roadmaps/rentbook/horizons/horizon-15-renewal-drafting-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-15-renewal-drafting-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-15-renewal-drafting-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-15-renewal-drafting-roadmap.status.last_good.json,src-tauri/permissions/autogenerated/draft_renewal.toml || Changed (already-dirty files edited further: leases.rs, commands.rs, lease_lifecycle_commands.rs, contract.ts): src-tauri/src/commands/leases.rs, src-tauri/tests/lease_lifecycle_commands.rs, src-tauri/tests/commands.rs, ui/src/ipc/contract.ts, ui/src/screens/leaseFixture.ts, ui/src/screens/leaseDisplay.test.ts, ui/src/screens/PropertiesScreen.test.tsx, ui/src/screens/TenantsScreen.test.tsx. LeaseRowDto gains renewalStart/renewalEnd (Active rows only, from core suggested_renewal_term) and hasPendingRenewal (one-pass HashSet of renewed_from_id over Draft/Signed leases); four new lifecycle tests (active, holdover, signed-null, pending flag through draft/sign/cancel); existing renewal test reuses a new renewal_terms helper; TS contract and all LeaseRowDto literals extended. || No compensation defined.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-09T19:28:39Z",
+      "gradeResult": {
+        "phaseId": "p4-lease-row-renewal-fields",
+        "dimensionScores": [
+          {
+            "dimensionId": "row-prefill-correctness",
+            "score": 9,
+            "pass": true,
+            "evidence": "Only Active rows (holdover included) get dates via suggested_renewal_term + iso_date; no date math in leases.rs; FixedClock tests cover Active, holdover, Signed; commands.rs literals and JSON assertion carry all three fields explicitly. No Ended/Draft row test, so 9."
+          },
+          {
+            "dimensionId": "pending-flag-semantics",
+            "score": 9,
+            "pass": true,
+            "evidence": "One-pass HashSet over Draft|Signed renewed_from_id; test covers draft->true, renewal/unrelated false, signed->true, cancelled->false. No activated-renewal assertion, so 9."
+          },
+          {
+            "dimensionId": "ts-contract-and-fixtures-compile",
+            "score": 9,
+            "pass": true,
+            "evidence": "contract.ts declares required string|null/boolean fields; leaseFixture and the three private helpers updated; typecheck, test, build exit 0."
+          }
+        ],
+        "overallPass": true
+      },
+      "gateRun": "cargo-test: pass, clippy: pass, fmt: pass, ui-typecheck: pass, ui-test: pass, ui-build: pass"
+    },
+    {
+      "phaseId": "p5-renew-panel",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-09T19:29:48Z",
+      "baseRef": "61c6471325ad3912ef8b7a915723d1f49a7def0b",
+      "baseDirty": true,
+      "notes": "already dirty at start: crates/rentbook-core/src/leasing/application/lease_activator.rs,crates/rentbook-core/src/leasing/application/lease_terms_query.rs,crates/rentbook-core/src/leasing/application/use_cases.rs,crates/rentbook-core/src/leasing/domain/errors.rs,crates/rentbook-core/src/leasing/domain/lease.rs,crates/rentbook-core/src/leasing/domain/mod.rs,crates/rentbook-core/src/leasing/domain/overlap_policy.rs,crates/rentbook-core/tests/lease_restore_properties.rs,crates/rentbook-core/tests/lease_tenants.rs,crates/rentbook-store/tests/lease_repository.rs,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/next-horizon-brief.md,docs/roadmaps/rentbook/state.md,src-tauri/build.rs,src-tauri/capabilities/default.json,src-tauri/src/commands/leases.rs,src-tauri/src/error.rs,src-tauri/src/lib.rs,src-tauri/tests/commands.rs,src-tauri/tests/lease_lifecycle_commands.rs,src-tauri/tests/leasing_refusals.rs,ui/src/ipc/contract.ts,ui/src/screens/PropertiesScreen.test.tsx,ui/src/screens/TenantsScreen.test.tsx,ui/src/screens/leaseDisplay.test.ts,ui/src/screens/leaseFixture.ts,crates/rentbook-core/src/leasing/domain/renewal_term.rs,docs/roadmaps/rentbook/archive/next-horizon-brief-for-horizon-15.md,docs/roadmaps/rentbook/horizons/horizon-15-renewal-drafting-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-15-renewal-drafting-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-15-renewal-drafting-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-15-renewal-drafting-roadmap.status.last_good.json,src-tauri/permissions/autogenerated/draft_renewal.toml | Changed: ui/src/screens/RenewForm.tsx (new), LeasesScreen.tsx, money.ts, LeaseLifecyclePanels.test.tsx, ui/src/styles/screens/leases.css. Renew button on Active rows without a pending renewal (holdover included) opens a Renew lease SlideOver; RenewForm prefills tenants/rent/deposit (minorToInput)/due day/dates (renewalStart/End verbatim), unit fixed, submits draft_renewal {priorLeaseId, terms}; renewLeaseRefusal maps 9 kinds; rows with hasPendingRenewal show a Renewal pending note (.lease-note). formatMinor now reuses minorToInput. Local: ui typecheck, test, build exit 0.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-09T19:32:06Z",
+      "gateRun": "cd ui && npm run typecheck; npm test; npm run build; cargo test --workspace; cargo clippy --workspace --all-targets -- -D warnings; cargo fmt --check (all exit 0)",
+      "gradeResult": {
+        "phaseId": "p5-renew-panel",
+        "dimensionScores": [
+          {
+            "dimensionId": "renew-visibility",
+            "score": 9,
+            "pass": true,
+            "evidence": "Active branch: span.lease-note when hasPendingRenewal, else Renew lease N button; not gated on isHoldover; table-driven row test incl. holdover; pending test asserts no button, End kept; no style=."
+          },
+          {
+            "dimensionId": "prefill-and-submit",
+            "score": 9,
+            "pass": true,
+            "evidence": "Prefill from tenantIds, minorToInput rent/deposit, dueDay, renewalStart/End verbatim; unit fixed in dl.lease-summary; submitPanel thunk with draft_renewal {priorLeaseId, terms}; exact payload, reload and dialog-close asserted; no Date/toFixed//100."
+          },
+          {
+            "dimensionId": "minor-to-input-roundtrip",
+            "score": 9,
+            "pass": true,
+            "evidence": "Digit slicing only; formatMinor reuses it; round-trip test over 0,5,50,100,450050,MAX_SAFE_INTEGER; 0.05/4500.50 asserted."
+          },
+          {
+            "dimensionId": "refusal-mapping",
+            "score": 9,
+            "pass": true,
+            "evidence": "Partial<Record<ErrorKind,string>> covers all nine kinds with errorMessage fallback; test.each over nine plus Storage asserts text, one alert, panel open with edits kept, no reload."
+          }
+        ],
+        "overallPass": true
+      }
+    }
+  ]
+}

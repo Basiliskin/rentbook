@@ -37,10 +37,22 @@ fn inv_l7_draft_refuses_a_lease_with_no_tenants() {
     );
 }
 
+fn active_predecessor() -> Lease {
+    let mut prior = Lease::draft(NewLease {
+        id: LeaseId::from_raw(1),
+        term: DateRange::new(date!(2026 - 03 - 15), date!(2027 - 03 - 14)).unwrap(),
+        ..new_lease(vec![TenantId::from_raw(100)])
+    })
+    .unwrap();
+    prior.sign().unwrap();
+    prior.activate(date!(2026 - 03 - 15)).unwrap();
+    prior
+}
+
 #[test]
 fn inv_l7_draft_renewal_refuses_a_lease_with_no_tenants() {
     assert_eq!(
-        Lease::draft_renewal(LeaseId::from_raw(1), new_lease(vec![])),
+        Lease::draft_renewal(&active_predecessor(), new_lease(vec![])),
         Err(LeasingError::NoTenants)
     );
 }

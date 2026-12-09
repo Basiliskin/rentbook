@@ -3,7 +3,8 @@ use time::Date;
 use crate::application::AppError;
 use crate::billing::application::LastPostedRentPeriodQuery;
 use crate::leasing::domain::{
-    Lease, LeaseOverlapPolicy, LeasingError, LeasingEvent, NewLease, Tenant, TenantDetails,
+    Lease, LeaseOverlapPolicy, LeaseStatus, LeasingError, LeasingEvent, NewLease, Tenant,
+    TenantDetails,
 };
 use crate::properties::application::UnitLookup;
 use crate::shared::{LeaseId, Money, RentPeriod, RentPeriodError, TenantId};
@@ -17,6 +18,16 @@ pub fn draft_lease(
     tenants: &dyn TenantRepository,
     new: NewLease,
 ) -> Result<Vec<LeasingEvent>, AppError> {
+    require_on_record(units, tenants, &new)?;
+    leases.insert(Lease::draft(new)?)?;
+    Ok(Vec::new())
+}
+
+fn require_on_record(
+    units: &dyn UnitLookup,
+    tenants: &dyn TenantRepository,
+    new: &NewLease,
+) -> Result<(), AppError> {
     if !units.unit_exists(new.unit_id)? {
         return Err(LeasingError::UnknownUnit(new.unit_id).into());
     }
@@ -25,19 +36,33 @@ pub fn draft_lease(
             return Err(LeasingError::UnknownTenant(tenant_id).into());
         }
     }
-    leases.insert(Lease::draft(new)?)?;
-    Ok(Vec::new())
+    Ok(())
 }
 
-/// Unlike [`draft_lease`], does not check that the unit and tenants are on record: no app command
-/// drafts renewals yet. Add the same checks when one does.
+/// INV-L17 is checked against the unit's leases as staged in this transaction, so two renewals
+/// drafted in quick succession cannot both be pending.
 pub fn draft_renewal(
     leases: &mut dyn LeaseRepository,
+    units: &dyn UnitLookup,
+    tenants: &dyn TenantRepository,
     prior_id: LeaseId,
     new: NewLease,
+    today: Date,
 ) -> Result<Vec<LeasingEvent>, AppError> {
-    load(leases, prior_id)?;
-    leases.insert(Lease::draft_renewal(prior_id, new)?)?;
+    let prior = load(leases, prior_id)?;
+    require_on_record(units, tenants, &new)?;
+    if new.term.start() < today {
+        return Err(LeasingError::RenewalStartsInPast.into());
+    }
+    let renewal = Lease::draft_renewal(&prior, new)?;
+    let already_pending = leases.leases_on_unit(prior.unit_id())?.iter().any(|lease| {
+        lease.renewed_from_id() == Some(prior_id)
+            && matches!(lease.status(), LeaseStatus::Draft | LeaseStatus::Signed)
+    });
+    if already_pending {
+        return Err(LeasingError::RenewalAlreadyPending.into());
+    }
+    leases.insert(renewal)?;
     Ok(Vec::new())
 }
 
@@ -151,7 +176,7 @@ mod tests {
     };
     use crate::application::contract::{InMemoryTenants, KnownUnits};
     use crate::application::{InMemoryUnitOfWork, UnitOfWorkTransaction};
-    use crate::leasing::domain::{EndReason, LeaseStatus};
+    use crate::leasing::domain::EndReason;
     use crate::shared::{Currency, DateRange, UnitId};
     use time::macros::date;
 
@@ -324,8 +349,11 @@ mod tests {
         let result = run(&mut uow, |tx| {
             draft_renewal(
                 tx,
+                &units(),
+                &tenants(),
                 id(1),
                 terms(2, UNIT, date!(2027 - 03 - 01), date!(2028 - 02 - 29)),
+                TODAY,
             )?;
             sign_lease(tx, id(2), TODAY)
         });
@@ -375,18 +403,172 @@ mod tests {
         assert_eq!(uow.lease(id(1)).unwrap().unit_id(), UnitId::from_raw(UNIT));
     }
 
+    fn renew(
+        tx: &mut dyn UnitOfWorkTransaction,
+        prior: u64,
+        new: NewLease,
+    ) -> Result<Vec<LeasingEvent>, AppError> {
+        draft_renewal(tx, &units(), &tenants(), id(prior), new, TODAY)
+    }
+
+    fn second_year(raw: u64) -> NewLease {
+        terms(raw, UNIT, date!(2027 - 03 - 15), date!(2028 - 03 - 14))
+    }
+
+    fn renewed_once() -> InMemoryUnitOfWork {
+        let mut uow = seeded(vec![active(Lease::draft(first_year(1, UNIT)).unwrap())]);
+        run(&mut uow, |tx| renew(tx, 1, second_year(2))).unwrap();
+        uow
+    }
+
+    fn already_pending() -> Result<Vec<LeasingEvent>, AppError> {
+        Err(LeasingError::RenewalAlreadyPending.into())
+    }
+
     #[test]
     fn drafting_a_renewal_twice_or_for_an_unknown_lease_is_rejected() {
-        let mut uow = seeded(vec![active(Lease::draft(first_year(1, UNIT)).unwrap())]);
-        let renewal = || terms(2, UNIT, date!(2027 - 03 - 01), date!(2028 - 02 - 29));
-        run(&mut uow, |tx| draft_renewal(tx, id(1), renewal())).unwrap();
+        let mut uow = renewed_once();
         let before = snapshot(&uow);
 
-        let again = run(&mut uow, |tx| draft_renewal(tx, id(1), renewal()));
-        let unknown = run(&mut uow, |tx| draft_renewal(tx, id(9), first_year(3, UNIT)));
+        let again = run(&mut uow, |tx| renew(tx, 1, second_year(3)));
+        let unknown = run(&mut uow, |tx| renew(tx, 9, first_year(4, UNIT)));
+        let unknown_with_unknown_unit = run(&mut uow, |tx| renew(tx, 9, first_year(4, 99)));
 
-        assert_eq!(again, Err(AppError::LeaseAlreadyExists(id(2))));
+        assert_eq!(again, already_pending());
         assert_eq!(unknown, Err(AppError::LeaseNotFound(id(9))));
+        assert_eq!(
+            unknown_with_unknown_unit,
+            Err(AppError::LeaseNotFound(id(9)))
+        );
+        assert_eq!(snapshot(&uow), before);
+    }
+
+    #[test]
+    fn inv_l17_a_second_renewal_is_refused_while_the_first_is_draft() {
+        let mut uow = renewed_once();
+        let before = snapshot(&uow);
+
+        let result = run(&mut uow, |tx| renew(tx, 1, second_year(3)));
+
+        assert_eq!(result, already_pending());
+        assert_eq!(uow.lease(id(2)).unwrap().status(), LeaseStatus::Draft);
+        assert_eq!(snapshot(&uow), before);
+    }
+
+    #[test]
+    fn inv_l17_a_second_renewal_is_refused_while_the_first_is_signed() {
+        let mut uow = renewed_once();
+        run(&mut uow, |tx| sign_lease(tx, id(2), TODAY)).unwrap();
+        let before = snapshot(&uow);
+
+        let result = run(&mut uow, |tx| renew(tx, 1, second_year(3)));
+
+        assert_eq!(result, already_pending());
+        assert_eq!(uow.lease(id(2)).unwrap().status(), LeaseStatus::Signed);
+        assert_eq!(snapshot(&uow), before);
+    }
+
+    #[test]
+    fn inv_l17_a_renewal_is_allowed_after_the_first_was_cancelled() {
+        let mut uow = renewed_once();
+        run(&mut uow, |tx| {
+            sign_lease(tx, id(2), TODAY)?;
+            cancel_lease(tx, id(2), TODAY)
+        })
+        .unwrap();
+
+        let result = run(&mut uow, |tx| renew(tx, 1, second_year(3)));
+
+        assert_eq!(result, Ok(Vec::new()));
+        assert_eq!(
+            uow.lease(id(2)).unwrap().end_reason(),
+            Some(EndReason::Cancelled)
+        );
+        assert_eq!(uow.lease(id(3)).unwrap().renewed_from_id(), Some(id(1)));
+    }
+
+    #[test]
+    fn inv_l17_a_second_renewal_drafted_in_the_same_run_is_refused() {
+        let mut uow = seeded(vec![active(Lease::draft(first_year(1, UNIT)).unwrap())]);
+        let before = snapshot(&uow);
+
+        let result = run(&mut uow, |tx| {
+            renew(tx, 1, second_year(2))?;
+            renew(tx, 1, second_year(3))
+        });
+
+        assert_eq!(result, already_pending());
+        assert_eq!(snapshot(&uow), before);
+    }
+
+    #[test]
+    fn inv_l18_a_renewal_starting_yesterday_is_refused() {
+        let mut uow = seeded(vec![active(Lease::draft(first_year(1, UNIT)).unwrap())]);
+        let before = snapshot(&uow);
+
+        let result = run(&mut uow, |tx| {
+            renew(
+                tx,
+                1,
+                terms(2, UNIT, date!(2026 - 02 - 28), date!(2027 - 02 - 27)),
+            )
+        });
+
+        assert_eq!(
+            result,
+            Err(AppError::Leasing(LeasingError::RenewalStartsInPast))
+        );
+        assert_eq!(snapshot(&uow), before);
+    }
+
+    #[test]
+    fn inv_l18_a_renewal_starting_today_is_accepted() {
+        let mut uow = seeded(vec![active(Lease::draft(first_year(1, UNIT)).unwrap())]);
+
+        let result = run(&mut uow, |tx| {
+            renew(tx, 1, terms(2, UNIT, TODAY, date!(2027 - 02 - 28)))
+        });
+
+        assert_eq!(result, Ok(Vec::new()));
+        assert_eq!(uow.lease(id(2)).unwrap().term().start(), TODAY);
+    }
+
+    #[test]
+    fn draft_renewal_refuses_a_unit_that_is_not_on_record_and_writes_nothing() {
+        let mut uow = seeded(vec![active(Lease::draft(first_year(1, UNIT)).unwrap())]);
+        let before = snapshot(&uow);
+        let no_units = KnownUnits::new([]);
+
+        let result = run(&mut uow, |tx| {
+            draft_renewal(tx, &no_units, &tenants(), id(1), second_year(2), TODAY)
+        });
+
+        assert_eq!(
+            result,
+            Err(AppError::Leasing(LeasingError::UnknownUnit(
+                UnitId::from_raw(UNIT)
+            )))
+        );
+        assert_eq!(snapshot(&uow), before);
+    }
+
+    #[test]
+    fn draft_renewal_refuses_an_unknown_second_of_two_tenants_and_writes_nothing() {
+        let mut uow = seeded(vec![active(Lease::draft(first_year(1, UNIT)).unwrap())]);
+        let before = snapshot(&uow);
+        let new = NewLease {
+            tenant_ids: vec![TenantId::from_raw(TENANT), TenantId::from_raw(101)],
+            ..second_year(2)
+        };
+
+        let result = run(&mut uow, |tx| renew(tx, 1, new));
+
+        assert_eq!(
+            result,
+            Err(AppError::Leasing(LeasingError::UnknownTenant(
+                TenantId::from_raw(101)
+            )))
+        );
         assert_eq!(snapshot(&uow), before);
     }
 
@@ -490,9 +672,18 @@ mod tests {
     #[test]
     fn end_lease_never_ends_a_renewal_as_renewed() {
         let renewal = |raw: u64| {
+            let predecessor = active(
+                Lease::draft(terms(
+                    9,
+                    raw * 10,
+                    date!(2025 - 03 - 15),
+                    date!(2026 - 03 - 14),
+                ))
+                .unwrap(),
+            );
             active(
                 Lease::draft_renewal(
-                    id(9),
+                    &predecessor,
                     terms(raw, raw * 10, date!(2026 - 03 - 15), date!(2027 - 03 - 14)),
                 )
                 .unwrap(),
@@ -619,7 +810,17 @@ mod tests {
             draft_lease(leases, &units(), &tenants(), first_year(1, UNIT)),
             fault
         );
-        assert_eq!(draft_renewal(leases, id(1), first_year(2, UNIT)), fault);
+        assert_eq!(
+            draft_renewal(
+                leases,
+                &units(),
+                &tenants(),
+                id(1),
+                first_year(2, UNIT),
+                TODAY
+            ),
+            fault
+        );
         assert_eq!(sign_lease(leases, id(1), TODAY), fault);
         assert_eq!(cancel_lease(leases, id(1), TODAY), fault);
         assert_eq!(end_lease(leases, id(1), TODAY), fault);

@@ -97,3 +97,10 @@
 - 2026-12-09 | horizon 14 | The activation skip-and-report fix is built in h14: skip a Signed lease whose unit has an Active lease other than its renewal predecessor; name it id-free in activationWarning
 - 2026-12-09 | horizon 14 | change_rent reads the last posted period only through the core LedgerLastPostedRentPeriod over tx.parts().1 — never a stub
 - 2026-12-09 | horizon 14 | INV-L15 = activation skips a due lease whose unit still has another Active lease (not its renewal predecessor) — user-confirmed; next free leasing id is INV-L16
+- 2026-12-09 | horizon 15 | Renewing a holdover lease is allowed; Rust suggests renewal start = later of term end + 1 day and today, so nothing is backdated — user-confirmed
+- 2026-12-09 | horizon 15 | Rust suggests renewal end = start + 1 year - 1 day (Feb 29 start -> Feb 28 next year) via core suggested_renewal_term; the landlord may edit it; UI does no date math — user-confirmed
+- 2026-12-09 | horizon 15 | INV-L16 = renewals only from an Active Predecessor on the same unit, checked in Lease::draft_renewal(&prior, new) (InvalidTransition 'renew', RenewalOnDifferentUnit) — user-confirmed
+- 2026-12-09 | horizon 15 | INV-L17 = at most one pending (Draft or Signed) renewal per Predecessor, a core rule in the draft_renewal use case (RenewalAlreadyPending); Cancelled renewals don't count — user-confirmed
+- 2026-12-09 | horizon 15 | INV-L18 = a renewal start before today is refused in the draft_renewal use case (RenewalStartsInPast); next free leasing INV id is INV-L19 — user-confirmed
+- 2026-12-09 | horizon 15 | Renew form prefills tenants, rent, due day, deposit and dates from the row; all editable, unit fixed; rows with a pending renewal show 'Renewal pending' instead of Renew — user-confirmed
+- 2026-12-09 | horizon 15 | Draft discard stays deferred in h15; core discard_lease exists but has no command — user-confirmed

@@ -22,6 +22,7 @@
     "allow-edit-tenant",
     "allow-list-leases",
     "allow-draft-lease",
+    "allow-draft-renewal",
     "allow-sign-lease",
     "allow-cancel-lease",
     "allow-end-lease",

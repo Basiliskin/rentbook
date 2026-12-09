@@ -29,3 +29,5 @@
 - 2026-12-09 | horizon 13 | completed | 5 phases, 0 amendments, 0 overrides; manual tauri:dev run of panel and three pages still pending (user)
 - 2026-12-09 | horizon 14 | planned | 4 phases (lease-end-and-rent-change); gate passed after direct fixes: 0 blockers, 1 major fixed (End panel lease+warning check, hard-failure trigger), 3 minors fixed, 1 accepted
 - 2026-12-09 | horizon 14 | completed | 4 phases | 1 amendment, 0 overrides — End lease and Change rent commands + panels, activation skip-and-report (INV-L15)
+- 2026-12-09 | horizon 15 | planned | 5 phases (renewal-drafting); gate passed after direct fixes: 0 blockers, 1 major fixed (stale past-start scope text), 1 minor fixed, 8 accepted
+- 2026-12-09 | horizon 15 | completed | 5 phases (renewal-drafting): renewal rules INV-L16–L18, draft_renewal command, lease row renewal fields, Renew panel; 0 amendments, 0 overrides

@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { CommandName, LeaseRowDto } from "../ipc/contract";
 import type { Call } from "../ipc/invoke";
 import { LeasesScreen } from "./LeasesScreen";
+import { minorToInput, toMinorUnits } from "./money";
 import { type Answer, callsOf, fakeCall, lease } from "./leaseFixture";
 
 afterEach(cleanup);
@@ -185,4 +186,141 @@ test("closing the End lease panel sends nothing", async () => {
 
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(callsOf(call, "end_lease")).toHaveLength(0);
+});
+
+const RENEWABLE = lease({
+  id: 4,
+  unitId: 10,
+  tenantIds: [1, 2],
+  displayStatus: "Active",
+  renewalStart: "2027-06-01",
+  renewalEnd: "2028-05-31",
+});
+
+async function openRenew(id = 4) {
+  fireEvent.click(await screen.findByRole("button", { name: `Renew lease ${id}` }));
+  return screen.getByRole("dialog", { name: "Renew lease" });
+}
+
+const submitRenew = (dialog: HTMLElement) =>
+  fireEvent.submit(within(dialog).getByRole("form", { name: "Renew lease" }));
+
+test.each([
+  [1, "Draft", false, false],
+  [2, "Signed", false, false],
+  [3, "Active", false, true],
+  [4, "Active", true, true],
+  [5, "Ended", false, false],
+  [6, "Cancelled", false, false],
+] as const)("lease %i (%s, holdover %s): Renew lease %s", async (id, displayStatus, isHoldover, canRenew) => {
+  renderLeases([[lease({ id, displayStatus, isHoldover })]]);
+  const row = await screen.findByRole("row", { name: `Lease ${id}` });
+
+  expect(within(row).queryByRole("button", { name: `Renew lease ${id}` }) !== null).toBe(canRenew);
+  expect(within(row).queryByText("Renewal pending")).toBeNull();
+});
+
+test("an active lease with a pending renewal shows a note instead of Renew", async () => {
+  renderLeases([[lease({ id: 4, displayStatus: "Active", isHoldover: true, hasPendingRenewal: true })]]);
+  const row = await screen.findByRole("row", { name: "Lease 4" });
+
+  expect(within(row).queryByRole("button", { name: "Renew lease 4" })).toBeNull();
+  expect(within(row).getByText("Renewal pending").tagName).not.toBe("BUTTON");
+  expect(within(row).getByRole("button", { name: "End lease 4" })).not.toBeNull();
+});
+
+test("the Renew panel prefills every term from the lease row and keeps the unit fixed", async () => {
+  const { call } = renderLeases([[RENEWABLE]]);
+  const dialog = await openRenew();
+  const value = (label: string | RegExp) => (within(dialog).getByLabelText(label) as HTMLInputElement).value;
+
+  expect(within(dialog).getByText("Invented St 1, Haifa, IL — A")).not.toBeNull();
+  expect(within(dialog).queryByRole("combobox")).toBeNull();
+  expect(value("Start date")).toBe("2027-06-01");
+  expect(value("End date")).toBe("2028-05-31");
+  expect((within(dialog).getByLabelText("Start date") as HTMLInputElement).type).toBe("date");
+  expect(value(/Monthly rent/)).toBe("4500.50");
+  expect(value(/Deposit/)).toBe("9000.00");
+  expect(value("Due day of the month")).toBe("1");
+  expect((within(dialog).getByLabelText("Dana Levi") as HTMLInputElement).checked).toBe(true);
+  expect((within(dialog).getByLabelText("Omer Cohen") as HTMLInputElement).checked).toBe(true);
+  expect(callsOf(call, "draft_renewal")).toHaveLength(0);
+});
+
+test("saving a renewal sends the prior lease and the edited terms, then closes and reloads", async () => {
+  const { call } = renderLeases([[RENEWABLE], [{ ...RENEWABLE, hasPendingRenewal: true }]], {
+    draft_renewal: () => Promise.resolve(5),
+  });
+  const dialog = await openRenew();
+  type(within(dialog).getByLabelText("End date"), "2028-11-30");
+  type(within(dialog).getByLabelText(/Monthly rent/), "4800");
+  fireEvent.click(within(dialog).getByLabelText("Omer Cohen"));
+  submitRenew(dialog);
+
+  await vi.waitFor(() => expect(callsOf(call, "list_leases")).toHaveLength(2));
+  expect(callsOf(call, "draft_renewal")).toEqual([
+    [
+      "draft_renewal",
+      {
+        priorLeaseId: 4,
+        terms: {
+          unitId: 10,
+          tenantIds: [1],
+          start: "2027-06-01",
+          end: "2028-11-30",
+          rent: 480000,
+          dueDay: 1,
+          deposit: 900000,
+        },
+      },
+    ],
+  ]);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(await screen.findByText("Renewal pending")).not.toBeNull();
+});
+
+test("without suggested dates the Renew panel leaves them empty and refuses to save", async () => {
+  const { call } = renderLeases([[lease({ id: 4, displayStatus: "Active" })]]);
+  const dialog = await openRenew();
+
+  expect((within(dialog).getByLabelText("Start date") as HTMLInputElement).value).toBe("");
+  submitRenew(dialog);
+  expect(within(dialog).getByRole("alert").textContent).toBe("Choose the start and end dates of the renewal.");
+  expect(callsOf(call, "draft_renewal")).toHaveLength(0);
+});
+
+test.each([
+  ["InvalidTransition", "Only an active lease can be renewed. This lease may have changed; reload the page."],
+  ["RenewalOnDifferentUnit", "A renewal must be for the same unit as the lease it renews."],
+  ["RenewalAlreadyPending", "This lease already has a renewal waiting to start."],
+  ["RenewalStartsInPast", "A renewal cannot start before today. Choose a later start date."],
+  ["UnknownUnit", "That unit is no longer on record."],
+  ["UnknownTenant", "One of the chosen tenants is no longer on record. Choose the tenants again."],
+  ["InvalidTerm", "The renewal must end after it starts."],
+  ["NoTenants", "A renewal needs at least one tenant."],
+  ["InvalidDueDay", "The due day must be between 1 and 28."],
+  ["Storage", "the store is not available"],
+] as const)("a %s refusal from draft_renewal stays in the open panel with its own text", async (kind, text) => {
+  const { call } = renderLeases([[RENEWABLE]], {
+    draft_renewal: () => Promise.reject({ kind, message: "the store is not available" }),
+  });
+  const dialog = await openRenew();
+  type(within(dialog).getByLabelText(/Monthly rent/), "4800");
+  submitRenew(dialog);
+
+  expect((await within(dialog).findByRole("alert")).textContent).toBe(text);
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(screen.getByRole("dialog", { name: "Renew lease" })).toBe(dialog);
+  expect((within(dialog).getByLabelText(/Monthly rent/) as HTMLInputElement).value).toBe("4800");
+  expect(callsOf(call, "list_leases")).toHaveLength(1);
+});
+
+test.each([0, 5, 50, 100, 450050, Number.MAX_SAFE_INTEGER])("minorToInput(%i) round-trips through toMinorUnits", (minor) => {
+  expect(toMinorUnits(minorToInput(minor))).toBe(minor);
+});
+
+test("minorToInput writes plain digits with two decimals and no currency", () => {
+  expect(minorToInput(5)).toBe("0.05");
+  expect(minorToInput(450050)).toBe("4500.50");
+  expect(minorToInput(123456789)).toBe("1234567.89");
 });

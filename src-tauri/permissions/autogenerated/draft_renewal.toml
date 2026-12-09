@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-draft-renewal"
+description = "Enables the draft_renewal command without any pre-configured scope."
+commands.allow = ["draft_renewal"]
+
+[[permission]]
+identifier = "deny-draft-renewal"
+description = "Denies the draft_renewal command without any pre-configured scope."
+commands.deny = ["draft_renewal"]

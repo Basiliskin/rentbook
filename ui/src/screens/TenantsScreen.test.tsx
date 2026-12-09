@@ -227,6 +227,9 @@ function lease(id: number, tenantIds: number[], displayStatus: LeaseDisplayStatu
     deposit: 0,
     displayStatus,
     isHoldover,
+    renewalStart: null,
+    renewalEnd: null,
+    hasPendingRenewal: false,
   };
 }
 

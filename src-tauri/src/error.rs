@@ -45,6 +45,9 @@ pub enum ErrorKind {
     RetroactiveRentChange,
     RentChangeNotAfterLatest,
     RentCurrencyMismatch,
+    RenewalOnDifferentUnit,
+    RenewalAlreadyPending,
+    RenewalStartsInPast,
 }
 
 /// What the webview sees of a failure: a stable kind to branch on and text to show.
@@ -211,6 +214,18 @@ fn leasing_refusal(error: LeasingError) -> CommandError {
             ErrorKind::RentCurrencyMismatch,
             "the new rent must be in the lease's currency",
         ),
+        LeasingError::RenewalOnDifferentUnit { .. } => CommandError::new(
+            ErrorKind::RenewalOnDifferentUnit,
+            "a renewal must be for the same unit as the lease it renews",
+        ),
+        LeasingError::RenewalAlreadyPending => CommandError::new(
+            ErrorKind::RenewalAlreadyPending,
+            "this lease already has a renewal waiting to start",
+        ),
+        LeasingError::RenewalStartsInPast => CommandError::new(
+            ErrorKind::RenewalStartsInPast,
+            "a renewal cannot start before today",
+        ),
         LeasingError::InvalidTransition { operation, .. } => {
             CommandError::new(ErrorKind::InvalidTransition, transition_refusal(operation))
         }
@@ -224,6 +239,7 @@ fn transition_refusal(operation: &str) -> &'static str {
         "cancel" => "only a signed lease that has not started yet can be cancelled",
         "end" => "only an active lease can be ended",
         "change the rent of" => "the rent of an ended lease cannot be changed",
+        "renew" => "only an active lease can be renewed",
         _ => "the lease is not in a state that allows this",
     }
 }

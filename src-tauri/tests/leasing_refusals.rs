@@ -2,7 +2,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use rentbook_app_lib::commands::leases::{
-    change_rent_in, draft_lease_in, end_lease_in, list_leases_in, sign_lease_in,
+    change_rent_in, draft_lease_in, draft_renewal_in, end_lease_in, list_leases_in, sign_lease_in,
     LeaseDisplayStatus, LeaseTerms,
 };
 use rentbook_app_lib::commands::properties::{
@@ -13,7 +13,7 @@ use rentbook_app_lib::error::{CommandError, ErrorKind};
 use rentbook_app_lib::session::Session;
 use rentbook_core::billing::domain::{LeaseLedger, PostOutcome};
 use rentbook_core::leasing::domain::TenantDetails;
-use rentbook_core::shared::{Currency, LeaseId, Money, RentPeriod};
+use rentbook_core::shared::{Currency, FixedClock, LeaseId, Money, RentPeriod};
 use rentbook_vault::Argon2Params;
 use tempfile::TempDir;
 use time::{Date, Month};
@@ -21,12 +21,23 @@ use time::{Date, Month};
 const PASSWORD: &str = "invented-correct-horse";
 const MALFORMED_EMAIL: &str = "invented-at-example";
 
-fn unlocked(dir: &Path) -> Session {
-    let session = Session::new(
+fn new_session(dir: &Path) -> Session {
+    Session::new(
         dir.to_path_buf(),
         Argon2Params::insecure_for_tests(),
         Duration::from_secs(60),
-    );
+    )
+}
+
+fn unlocked(dir: &Path) -> Session {
+    set_up(new_session(dir))
+}
+
+fn unlocked_on(dir: &Path, today: Date) -> Session {
+    set_up(new_session(dir).with_date_clock(FixedClock::new(today)))
+}
+
+fn set_up(session: Session) -> Session {
     let words = session.begin_setup("ILS", PASSWORD).unwrap().join(" ");
     session.confirm_setup(&words).unwrap();
     session
@@ -295,5 +306,137 @@ fn a_rent_change_with_a_malformed_month_is_refused_as_validation() {
     assert_eq!(
         change_rent_in(&session, lease, "2030-13", 480_000),
         Err(refusal(ErrorKind::Validation, "enter the month as YYYY-MM"))
+    );
+}
+
+fn renewal_session(dir: &Path) -> Session {
+    unlocked_on(dir, Date::from_calendar_date(2026, Month::May, 10).unwrap())
+}
+
+/// An Active lease and the terms of a renewal for it that the core accepts.
+fn active_lease_with_renewal_terms(session: &Session) -> (u64, LeaseTerms) {
+    let terms = lease_terms(session, "2026-01-01", "2026-12-31");
+    let prior = draft_lease_in(session, terms.clone()).unwrap();
+    sign_lease_in(session, prior).unwrap();
+    session.lock().unwrap();
+    session.unlock_with_password(PASSWORD).unwrap();
+    let renewal = LeaseTerms {
+        start: "2027-01-01".into(),
+        end: "2027-12-31".into(),
+        ..terms
+    };
+    (prior, renewal)
+}
+
+#[test]
+fn inv_l16_renewing_a_lease_that_is_not_active_is_refused_as_an_invalid_transition() {
+    let dir = TempDir::new().unwrap();
+    let session = renewal_session(dir.path());
+    let terms = lease_terms(&session, "2026-06-01", "2026-12-31");
+    let draft = draft_lease_in(&session, terms.clone()).unwrap();
+    let renewal = LeaseTerms {
+        start: "2027-01-01".into(),
+        end: "2027-12-31".into(),
+        ..terms
+    };
+
+    assert_eq!(
+        draft_renewal_in(&session, draft, renewal),
+        Err(refusal(
+            ErrorKind::InvalidTransition,
+            "only an active lease can be renewed"
+        ))
+    );
+}
+
+#[test]
+fn inv_l16_renewing_onto_a_different_unit_is_refused_as_renewal_on_different_unit() {
+    let dir = TempDir::new().unwrap();
+    let session = renewal_session(dir.path());
+    let (prior, renewal) = active_lease_with_renewal_terms(&session);
+    let elsewhere = LeaseTerms {
+        unit_id: unit(&session),
+        ..renewal
+    };
+
+    assert_eq!(
+        draft_renewal_in(&session, prior, elsewhere),
+        Err(refusal(
+            ErrorKind::RenewalOnDifferentUnit,
+            "a renewal must be for the same unit as the lease it renews"
+        ))
+    );
+}
+
+#[test]
+fn renewing_onto_a_unit_not_on_record_is_refused_as_unknown_unit() {
+    let dir = TempDir::new().unwrap();
+    let session = renewal_session(dir.path());
+    let (prior, renewal) = active_lease_with_renewal_terms(&session);
+    let unknown = LeaseTerms {
+        unit_id: 9_999,
+        ..renewal
+    };
+
+    assert_eq!(
+        draft_renewal_in(&session, prior, unknown),
+        Err(refusal(
+            ErrorKind::UnknownUnit,
+            "that unit is not on record"
+        ))
+    );
+}
+
+#[test]
+fn renewing_with_a_tenant_not_on_record_is_refused_as_unknown_tenant() {
+    let dir = TempDir::new().unwrap();
+    let session = renewal_session(dir.path());
+    let (prior, renewal) = active_lease_with_renewal_terms(&session);
+    let unknown = LeaseTerms {
+        tenant_ids: vec![9_999],
+        ..renewal
+    };
+
+    assert_eq!(
+        draft_renewal_in(&session, prior, unknown),
+        Err(refusal(
+            ErrorKind::UnknownTenant,
+            "one of the chosen tenants is not on record"
+        ))
+    );
+}
+
+#[test]
+fn inv_l17_a_second_pending_renewal_is_refused_as_renewal_already_pending() {
+    let dir = TempDir::new().unwrap();
+    let session = renewal_session(dir.path());
+    let (prior, renewal) = active_lease_with_renewal_terms(&session);
+    draft_renewal_in(&session, prior, renewal.clone()).unwrap();
+
+    assert_eq!(
+        draft_renewal_in(&session, prior, renewal),
+        Err(refusal(
+            ErrorKind::RenewalAlreadyPending,
+            "this lease already has a renewal waiting to start"
+        ))
+    );
+}
+
+#[test]
+fn inv_l18_a_renewal_starting_before_today_is_refused_as_renewal_starts_in_past() {
+    let dir = TempDir::new().unwrap();
+    let session = renewal_session(dir.path());
+    let (prior, renewal) = active_lease_with_renewal_terms(&session);
+    let backdated = LeaseTerms {
+        start: "2026-05-09".into(),
+        ..renewal
+    };
+
+    assert_eq!(
+        draft_renewal_in(&session, prior, backdated),
+        Err(refusal(
+            ErrorKind::RenewalStartsInPast,
+            "a renewal cannot start before today"
+        ))
     );
 }

@@ -15,6 +15,7 @@ import { ChangeRentForm, changeRentRefusal } from "./ChangeRentForm";
 import { EndLeaseForm, endLeaseRefusal } from "./EndLeaseForm";
 import { tenantNames, unitName } from "./leaseDisplay";
 import { formatMinor, toMinorUnits } from "./money";
+import { RenewForm, renewLeaseRefusal } from "./RenewForm";
 import { SlideOver } from "./SlideOver";
 
 interface LeasesScreenProps {
@@ -47,7 +48,8 @@ function refusalText(failure: unknown): string {
 type Panel =
   | { kind: "draft" }
   | { kind: "end"; lease: LeaseRowDto }
-  | { kind: "changeRent"; lease: LeaseRowDto };
+  | { kind: "changeRent"; lease: LeaseRowDto }
+  | { kind: "renew"; lease: LeaseRowDto };
 
 const RENT_CHANGEABLE: ReadonlySet<LeaseDisplayStatus> = new Set(["Draft", "Signed", "Active"]);
 
@@ -199,6 +201,7 @@ export function LeasesScreen({ call, openRequest = 0 }: LeasesScreenProps) {
                     onKeep={() => setCancellingId(null)}
                     onEnd={() => openPanel({ kind: "end", lease })}
                     onChangeRent={() => openPanel({ kind: "changeRent", lease })}
+                    onRenew={() => openPanel({ kind: "renew", lease })}
                   />
                 ))}
               </tbody>
@@ -251,6 +254,21 @@ export function LeasesScreen({ call, openRequest = 0 }: LeasesScreenProps) {
           />
         </SlideOver>
       )}
+      {panel?.kind === "renew" && records && (
+        <SlideOver title="Renew lease" refusal={panelRefusal} onClose={closePanel}>
+          <RenewForm
+            lease={panel.lease}
+            unit={unitName(records.properties, panel.lease.unitId)}
+            tenants={records.tenants}
+            busy={busy}
+            onInvalid={setPanelRefusal}
+            onCancel={closePanel}
+            onSubmit={(terms) =>
+              submitPanel(() => call("draft_renewal", { priorLeaseId: panel.lease.id, terms }), renewLeaseRefusal)
+            }
+          />
+        </SlideOver>
+      )}
     </section>
   );
 }
@@ -266,6 +284,7 @@ interface LeaseRowProps {
   onKeep: () => void;
   onEnd: () => void;
   onChangeRent: () => void;
+  onRenew: () => void;
 }
 
 function LeaseRow({
@@ -279,6 +298,7 @@ function LeaseRow({
   onKeep,
   onEnd,
   onChangeRent,
+  onRenew,
 }: LeaseRowProps) {
   const place = unitPlace(records.properties, lease.unitId);
   const status = lease.isHoldover ? "Holdover" : lease.displayStatus;
@@ -327,15 +347,30 @@ function LeaseRow({
             </button>
           ))}
         {lease.displayStatus === "Active" && (
-          <button
-            type="button"
-            className="btn-small ghost"
-            aria-label={`End lease ${lease.id}`}
-            disabled={busy}
-            onClick={onEnd}
-          >
-            End
-          </button>
+          <>
+            {lease.hasPendingRenewal ? (
+              <span className="lease-note">Renewal pending</span>
+            ) : (
+              <button
+                type="button"
+                className="btn-small ghost"
+                aria-label={`Renew lease ${lease.id}`}
+                disabled={busy}
+                onClick={onRenew}
+              >
+                Renew
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn-small ghost"
+              aria-label={`End lease ${lease.id}`}
+              disabled={busy}
+              onClick={onEnd}
+            >
+              End
+            </button>
+          </>
         )}
         {RENT_CHANGEABLE.has(lease.displayStatus) && (
           <button

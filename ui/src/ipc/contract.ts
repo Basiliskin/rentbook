@@ -48,6 +48,9 @@ export const ERROR_KINDS = [
   "RetroactiveRentChange",
   "RentChangeNotAfterLatest",
   "RentCurrencyMismatch",
+  "RenewalOnDifferentUnit",
+  "RenewalAlreadyPending",
+  "RenewalStartsInPast",
 ] as const;
 export type ErrorKind = (typeof ERROR_KINDS)[number];
 
@@ -124,6 +127,9 @@ export interface LeaseRowDto {
   deposit: number;
   displayStatus: LeaseDisplayStatus;
   isHoldover: boolean;
+  renewalStart: string | null;
+  renewalEnd: string | null;
+  hasPendingRenewal: boolean;
 }
 
 // Display only: building the summary never changes a lease.
@@ -186,6 +192,7 @@ export interface Commands {
   edit_tenant: { args: { tenantId: number } & TenantFields; result: void };
   list_leases: { args: NoArgs; result: LeaseRowDto[] };
   draft_lease: { args: { terms: LeaseTerms }; result: number };
+  draft_renewal: { args: { priorLeaseId: number; terms: LeaseTerms }; result: number };
   sign_lease: { args: { leaseId: number }; result: void };
   cancel_lease: { args: { leaseId: number }; result: void };
   end_lease: { args: { leaseId: number; actualEnd: string }; result: void };
@@ -221,6 +228,7 @@ export const COMMAND_ARG_KEYS: {
   edit_tenant: ["tenantId", "displayName", "phone", "email", "notes"],
   list_leases: [],
   draft_lease: ["terms"],
+  draft_renewal: ["priorLeaseId", "terms"],
   sign_lease: ["leaseId"],
   cancel_lease: ["leaseId"],
   end_lease: ["leaseId", "actualEnd"],

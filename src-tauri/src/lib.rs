@@ -50,6 +50,7 @@ pub fn run() {
             commands::tenants::edit_tenant,
             commands::leases::list_leases,
             commands::leases::draft_lease,
+            commands::leases::draft_renewal,
             commands::leases::sign_lease,
             commands::leases::cancel_lease,
             commands::leases::end_lease,

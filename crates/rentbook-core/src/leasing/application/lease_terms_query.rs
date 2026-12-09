@@ -409,8 +409,11 @@ mod tests {
     fn renewed_lease_is_ended() {
         let mut prior = active(1, date!(2026 - 03 - 15), date!(2026 - 11 - 30));
         let renewal = Lease::draft_renewal(
-            prior.id(),
-            new_lease(2, date!(2026 - 12 - 01), date!(2027 - 11 - 30)),
+            &prior,
+            NewLease {
+                unit_id: prior.unit_id(),
+                ..new_lease(2, date!(2026 - 12 - 01), date!(2027 - 11 - 30))
+            },
         )
         .unwrap();
         prior.end_for_renewal(&renewal).unwrap();

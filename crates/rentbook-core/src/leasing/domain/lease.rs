@@ -55,9 +55,17 @@ impl Lease {
         Self::build(new, None)
     }
 
-    /// A renewal is a separate lease; the prior lease's terms are never changed.
-    pub fn draft_renewal(prior_id: LeaseId, new: NewLease) -> Result<Self, LeasingError> {
-        Self::build(new, Some(prior_id))
+    /// A renewal is a separate lease; the prior lease's terms are never changed. Only an
+    /// Active lease (holdover included) can be renewed, and only on its own unit.
+    pub fn draft_renewal(prior: &Lease, new: NewLease) -> Result<Self, LeasingError> {
+        prior.require(LeaseStatus::Active, "renew")?;
+        if new.unit_id != prior.unit_id {
+            return Err(LeasingError::RenewalOnDifferentUnit {
+                prior_unit_id: prior.unit_id,
+                renewal_unit_id: new.unit_id,
+            });
+        }
+        Self::build(new, Some(prior.id))
     }
 
     fn build(new: NewLease, renewed_from_id: Option<LeaseId>) -> Result<Self, LeasingError> {
@@ -433,6 +441,17 @@ mod tests {
         lease
     }
 
+    fn active_with_id(raw: u64) -> Lease {
+        let mut lease = Lease::draft(NewLease {
+            id: LeaseId::from_raw(raw),
+            ..standard_terms()
+        })
+        .unwrap();
+        lease.sign().unwrap();
+        lease.activate(TERM_START).unwrap();
+        lease
+    }
+
     fn ended() -> Lease {
         let mut lease = active();
         lease.end(TERM_END).unwrap();
@@ -448,7 +467,7 @@ mod tests {
     fn both_constructors(new: NewLease) -> [Result<Lease, LeasingError>; 2] {
         [
             Lease::draft(new.clone()),
-            Lease::draft_renewal(LeaseId::from_raw(7), new),
+            Lease::draft_renewal(&active(), new),
         ]
     }
 
@@ -532,7 +551,7 @@ mod tests {
         }
     }
 
-    fn renewal_of(predecessor: LeaseId, start: Date) -> Lease {
+    fn renewal_of(predecessor: &Lease, start: Date) -> Lease {
         let new = NewLease {
             id: LeaseId::from_raw(2),
             ..terms(start, start + days(365))
@@ -541,7 +560,7 @@ mod tests {
     }
 
     fn renewal_starting(start: Date) -> Lease {
-        renewal_of(LeaseId::from_raw(1), start)
+        renewal_of(&active(), start)
     }
 
     #[test]
@@ -571,7 +590,7 @@ mod tests {
     #[test]
     fn end_for_renewal_rejects_a_renewal_of_another_lease() {
         for renewal in [
-            renewal_of(LeaseId::from_raw(9), TERM_END + days(1)),
+            renewal_of(&active_with_id(9), TERM_END + days(1)),
             Lease::draft(NewLease {
                 id: LeaseId::from_raw(2),
                 ..terms(TERM_END + days(1), TERM_END + days(366))
@@ -685,13 +704,120 @@ mod tests {
 
     #[test]
     fn renewal_is_a_new_draft_carrying_renewed_from_id() {
-        let prior = LeaseId::from_raw(7);
-        let renewal = Lease::draft_renewal(prior, standard_terms()).unwrap();
+        let prior = active_with_id(7);
+        let renewal = Lease::draft_renewal(&prior, standard_terms()).unwrap();
         assert_eq!(renewal.status(), LeaseStatus::Draft);
-        assert_eq!(renewal.renewed_from_id(), Some(prior));
+        assert_eq!(renewal.renewed_from_id(), Some(prior.id()));
         assert_eq!(
             renewal.rent_schedule().entries()[0].effective_from(),
             RentPeriod::of(TERM_START).unwrap()
+        );
+    }
+
+    fn renewal_terms() -> NewLease {
+        NewLease {
+            id: LeaseId::from_raw(2),
+            ..terms(TERM_END + days(1), TERM_END + days(365))
+        }
+    }
+
+    fn assert_renew_refused(prior: Lease) {
+        let status = prior.status();
+        assert_eq!(
+            Lease::draft_renewal(&prior, renewal_terms()),
+            Err(LeasingError::InvalidTransition {
+                status,
+                operation: "renew",
+            })
+        );
+    }
+
+    #[test]
+    fn inv_l16_renewing_an_active_predecessor_on_its_unit_succeeds() {
+        let prior = active();
+        let renewal = Lease::draft_renewal(&prior, renewal_terms()).unwrap();
+        assert_eq!(renewal.renewed_from_id(), Some(prior.id()));
+        assert_eq!(renewal.unit_id(), prior.unit_id());
+        assert_eq!(renewal.status(), LeaseStatus::Draft);
+    }
+
+    #[test]
+    fn inv_l16_a_holdover_predecessor_can_be_renewed() {
+        let prior = active();
+        let today = TERM_END + days(40);
+        assert!(prior.is_holdover(today));
+        let renewal = Lease::draft_renewal(
+            &prior,
+            NewLease {
+                id: LeaseId::from_raw(2),
+                ..terms(today, today + days(364))
+            },
+        )
+        .unwrap();
+        assert_eq!(renewal.renewed_from_id(), Some(prior.id()));
+    }
+
+    #[test]
+    fn inv_l16_a_draft_predecessor_cannot_be_renewed() {
+        assert_renew_refused(draft());
+    }
+
+    #[test]
+    fn inv_l16_a_signed_predecessor_cannot_be_renewed() {
+        assert_renew_refused(signed());
+    }
+
+    #[test]
+    fn inv_l16_an_ended_predecessor_cannot_be_renewed() {
+        assert_renew_refused(ended());
+    }
+
+    #[test]
+    fn inv_l16_a_cancelled_predecessor_cannot_be_renewed() {
+        let prior = cancelled();
+        assert_eq!(prior.end_reason(), Some(EndReason::Cancelled));
+        assert_renew_refused(prior);
+    }
+
+    #[test]
+    fn inv_l16_a_renewal_on_another_unit_is_refused() {
+        let new = NewLease {
+            unit_id: UnitId::from_raw(11),
+            ..renewal_terms()
+        };
+        assert_eq!(
+            Lease::draft_renewal(&active(), new),
+            Err(LeasingError::RenewalOnDifferentUnit {
+                prior_unit_id: UnitId::from_raw(10),
+                renewal_unit_id: UnitId::from_raw(11),
+            })
+        );
+    }
+
+    #[test]
+    fn inv_l16_the_status_check_comes_before_the_unit_check() {
+        let new = NewLease {
+            unit_id: UnitId::from_raw(11),
+            ..renewal_terms()
+        };
+        assert_eq!(
+            Lease::draft_renewal(&draft(), new),
+            Err(LeasingError::InvalidTransition {
+                status: LeaseStatus::Draft,
+                operation: "renew",
+            })
+        );
+    }
+
+    #[test]
+    fn inv_l16_an_accepted_predecessor_still_needs_tenants() {
+        let new = NewLease {
+            tenant_ids: Vec::new(),
+            ..renewal_terms()
+        };
+        assert_eq!(
+            Lease::draft_renewal(&active(), new),
+            Err(LeasingError::NoTenants)
         );
     }
 
@@ -1062,7 +1188,7 @@ mod tests {
     #[test]
     fn restore_round_trips_a_renewal_with_unsorted_tenants_and_rent_changes() {
         let mut lease = Lease::draft_renewal(
-            LeaseId::from_raw(7),
+            &active_with_id(7),
             NewLease {
                 tenant_ids: vec![TenantId::from_raw(3), TenantId::from_raw(1)],
                 ..standard_terms()

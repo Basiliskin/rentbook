@@ -135,7 +135,7 @@ fn every_lease_shape() -> Vec<Lease> {
 
     let mut renewed = active(6, 6);
     let renewal = Lease::draft_renewal(
-        LeaseId::from_raw(6),
+        &renewed,
         new_lease(7, 6, &[2, 9], date(2027, 1, 1), date(2027, 12, 31)),
     )
     .unwrap();

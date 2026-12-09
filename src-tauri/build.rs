@@ -17,6 +17,7 @@ const COMMANDS: &[&str] = &[
     "edit_tenant",
     "list_leases",
     "draft_lease",
+    "draft_renewal",
     "sign_lease",
     "cancel_lease",
     "end_lease",

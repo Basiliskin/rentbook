@@ -45,6 +45,15 @@ pub enum LeasingError {
         lease_id: LeaseId,
         renewal_id: LeaseId,
     },
+    #[error("a renewal must be on unit {prior_unit_id:?}, the unit of the lease it renews, not {renewal_unit_id:?}")]
+    RenewalOnDifferentUnit {
+        prior_unit_id: UnitId,
+        renewal_unit_id: UnitId,
+    },
+    #[error("this lease already has a renewal waiting to start")]
+    RenewalAlreadyPending,
+    #[error("a renewal cannot start before today")]
+    RenewalStartsInPast,
     #[error("a lease needs at least one tenant")]
     NoTenants,
     #[error("a tenant needs a display name")]

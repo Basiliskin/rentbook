@@ -1,10 +1,11 @@
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use rentbook_core::application::{AppError, UnitOfWorkTransaction};
 use rentbook_core::billing::application::LedgerLastPostedRentPeriod;
 use rentbook_core::leasing::application::{self as use_cases, LeaseRepository};
 use rentbook_core::leasing::domain::{
-    EndReason, Lease, LeaseStatus, LeasingError, LeasingEvent, NewLease,
+    suggested_renewal_term, EndReason, Lease, LeaseStatus, LeasingError, LeasingEvent, NewLease,
 };
 use rentbook_core::properties::application::RepositoryUnitLookup;
 use rentbook_core::shared::{DateRange, LeaseId, Money, RentPeriod, TenantId, UnitId};
@@ -41,6 +42,9 @@ pub struct LeaseRowDto {
     pub deposit: i64,
     pub display_status: LeaseDisplayStatus,
     pub is_holdover: bool,
+    pub renewal_start: Option<String>,
+    pub renewal_end: Option<String>,
+    pub has_pending_renewal: bool,
 }
 
 /// The terms a landlord enters for a new lease. Amounts are integer minor units in the
@@ -74,6 +78,18 @@ pub async fn draft_lease(
 ) -> Result<u64, CommandError> {
     let session = Arc::clone(&session);
     spawn_blocking(move || draft_lease_in(&session, terms))
+        .await
+        .map_err(join_failed)?
+}
+
+#[tauri::command]
+pub async fn draft_renewal(
+    session: State<'_, Arc<Session>>,
+    prior_lease_id: u64,
+    terms: LeaseTerms,
+) -> Result<u64, CommandError> {
+    let session = Arc::clone(&session);
+    spawn_blocking(move || draft_renewal_in(&session, prior_lease_id, terms))
         .await
         .map_err(join_failed)?
 }
@@ -125,12 +141,17 @@ pub async fn change_rent(
         .map_err(join_failed)?
 }
 
-/// Every lease, ordered by id, with status, holdover and rent as of the session's today.
+/// Every lease, ordered by id, with status, holdover, rent and the suggested renewal term as
+/// of the session's today.
 pub fn list_leases_in(session: &Session) -> Result<Vec<LeaseRowDto>, CommandError> {
     session.with_store(|store, today| {
         let mut leases = on_leases(store, |tx| Ok((tx.parts().0.all()?, Vec::new())))?;
         leases.sort_by_key(Lease::id);
-        Ok(leases.iter().map(|lease| lease_row(lease, today)).collect())
+        let pending = predecessors_with_pending_renewal(&leases);
+        Ok(leases
+            .iter()
+            .map(|lease| lease_row(lease, today, pending.contains(&lease.id())))
+            .collect())
     })
 }
 
@@ -138,30 +159,31 @@ pub fn list_leases_in(session: &Session) -> Result<Vec<LeaseRowDto>, CommandErro
 pub fn draft_lease_in(session: &Session, terms: LeaseTerms) -> Result<u64, CommandError> {
     let term = parse_term(&terms.start, &terms.end)?;
     session.with_store(|store, _| {
-        let currency = store.installation();
-        let money =
-            |minor| Money::new(minor, currency, currency).map_err(|_| CommandError::internal());
-        let (rent, deposit) = (money(terms.rent)?, money(terms.deposit)?);
-        on_leases(store, |tx| {
-            let id = LeaseRepository::next_id(tx)?;
-            let new = NewLease {
-                id,
-                unit_id: UnitId::from_raw(terms.unit_id),
-                tenant_ids: terms
-                    .tenant_ids
-                    .iter()
-                    .copied()
-                    .map(TenantId::from_raw)
-                    .collect(),
-                term,
-                rent,
-                due_day: terms.due_day,
-                deposit,
-            };
+        draft_in(store, &terms, term, |tx, new| {
             let (leases, properties, tenants) = tx.lease_drafting();
-            let events =
-                use_cases::draft_lease(leases, &RepositoryUnitLookup(properties), tenants, new)?;
-            Ok((id.raw(), events))
+            use_cases::draft_lease(leases, &RepositoryUnitLookup(properties), tenants, new)
+        })
+    })
+}
+
+/// Drafts a renewal of an Active lease on the same unit, starting no earlier than today.
+pub fn draft_renewal_in(
+    session: &Session,
+    prior_lease_id: u64,
+    terms: LeaseTerms,
+) -> Result<u64, CommandError> {
+    let term = parse_term(&terms.start, &terms.end)?;
+    session.with_store(|store, today| {
+        draft_in(store, &terms, term, |tx, new| {
+            let (leases, properties, tenants) = tx.lease_drafting();
+            use_cases::draft_renewal(
+                leases,
+                &RepositoryUnitLookup(properties),
+                tenants,
+                LeaseId::from_raw(prior_lease_id),
+                new,
+                today,
+            )
         })
     })
 }
@@ -228,6 +250,36 @@ pub fn change_rent_in(
     })
 }
 
+fn draft_in(
+    store: &mut SqliteUnitOfWork<'_>,
+    terms: &LeaseTerms,
+    term: DateRange,
+    draft: impl FnOnce(&mut dyn UnitOfWorkTransaction, NewLease) -> Result<Vec<LeasingEvent>, AppError>,
+) -> Result<u64, CommandError> {
+    let currency = store.installation();
+    let money = |minor| Money::new(minor, currency, currency).map_err(|_| CommandError::internal());
+    let (rent, deposit) = (money(terms.rent)?, money(terms.deposit)?);
+    on_leases(store, |tx| {
+        let id = LeaseRepository::next_id(tx)?;
+        let new = NewLease {
+            id,
+            unit_id: UnitId::from_raw(terms.unit_id),
+            tenant_ids: terms
+                .tenant_ids
+                .iter()
+                .copied()
+                .map(TenantId::from_raw)
+                .collect(),
+            term,
+            rent,
+            due_day: terms.due_day,
+            deposit,
+        };
+        let events = draft(tx, new)?;
+        Ok((id.raw(), events))
+    })
+}
+
 fn on_leases<T>(
     store: &mut SqliteUnitOfWork<'_>,
     work: impl FnOnce(&mut dyn UnitOfWorkTransaction) -> Result<(T, Vec<LeasingEvent>), AppError>,
@@ -235,9 +287,20 @@ fn on_leases<T>(
     store.run(work, &[]).map_err(CommandError::from)
 }
 
-fn lease_row(lease: &Lease, today: Date) -> LeaseRowDto {
+fn predecessors_with_pending_renewal(leases: &[Lease]) -> HashSet<LeaseId> {
+    leases
+        .iter()
+        .filter(|lease| matches!(lease.status(), LeaseStatus::Draft | LeaseStatus::Signed))
+        .filter_map(Lease::renewed_from_id)
+        .collect()
+}
+
+fn lease_row(lease: &Lease, today: Date, has_pending_renewal: bool) -> LeaseRowDto {
     let term = lease.term();
     let rent = lease.rent_on(today);
+    let renewal = (lease.status() == LeaseStatus::Active)
+        .then(|| suggested_renewal_term(term.end(), today))
+        .flatten();
     LeaseRowDto {
         id: lease.id().raw(),
         unit_id: lease.unit_id().raw(),
@@ -250,6 +313,9 @@ fn lease_row(lease: &Lease, today: Date) -> LeaseRowDto {
         deposit: lease.deposit().minor(),
         display_status: display_status(lease),
         is_holdover: lease.is_holdover(today),
+        renewal_start: renewal.map(|range| iso_date(range.start())),
+        renewal_end: renewal.map(|range| iso_date(range.end())),
+        has_pending_renewal,
     }
 }
 

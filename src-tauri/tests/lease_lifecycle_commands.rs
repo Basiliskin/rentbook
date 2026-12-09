@@ -2,7 +2,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use rentbook_app_lib::commands::leases::{
-    change_rent_in, draft_lease_in, end_lease_in, list_leases_in, sign_lease_in, LeaseTerms,
+    cancel_lease_in, change_rent_in, draft_lease_in, draft_renewal_in, end_lease_in,
+    list_leases_in, sign_lease_in, LeaseDisplayStatus, LeaseRowDto, LeaseTerms,
 };
 use rentbook_app_lib::commands::properties::{
     add_property_in, add_unit_in, AddressInput, UnitSpecsInput,
@@ -97,6 +98,27 @@ fn reload(session: &Session, id: u64) -> Lease {
         .unwrap()
 }
 
+fn listed(session: &Session, id: u64) -> LeaseRowDto {
+    list_leases_in(session)
+        .unwrap()
+        .into_iter()
+        .find(|row| row.id == id)
+        .unwrap()
+}
+
+fn renewal_terms(session: &Session, prior: u64, start: &str, end: &str) -> LeaseTerms {
+    let predecessor = reload(session, prior);
+    LeaseTerms {
+        unit_id: predecessor.unit_id().raw(),
+        tenant_ids: predecessor.tenant_ids().iter().map(|id| id.raw()).collect(),
+        start: start.into(),
+        end: end.into(),
+        rent: 480_000,
+        due_day: 1,
+        deposit: 900_000,
+    }
+}
+
 fn assert_ended(session: &Session, id: u64, reason: EndReason, actual_end: Date) {
     let lease = reload(session, id);
     assert_eq!(lease.status(), LeaseStatus::Ended);
@@ -189,4 +211,105 @@ fn a_rent_change_from_a_month_already_begun_is_the_current_rent_from_that_month(
         reloaded.rent_on(day(2026, Month::March, 31)).minor(),
         450_000
     );
+}
+
+#[test]
+fn a_renewal_drafted_from_an_active_lease_activates_and_ends_the_predecessor_as_renewed() {
+    let dir = TempDir::new().unwrap();
+    let session = unlocked_on(dir.path(), day(2026, Month::May, 10));
+    let prior = signed_lease(&session, "Flat A", "2026-01-01", "2026-12-31");
+    activate(&session);
+
+    let terms = renewal_terms(&session, prior, "2026-05-10", "2027-05-09");
+    let renewal = draft_renewal_in(&session, prior, terms).unwrap();
+    let rows = list_leases_in(&session).unwrap();
+    let drafted = rows.iter().find(|row| row.id == renewal).unwrap();
+    assert_eq!(drafted.display_status, LeaseDisplayStatus::Draft);
+    assert_eq!(drafted.start, "2026-05-10");
+    assert_eq!(
+        reload(&session, renewal).renewed_from_id(),
+        Some(LeaseId::from_raw(prior))
+    );
+
+    sign_lease_in(&session, renewal).unwrap();
+    activate(&session);
+
+    let rows = list_leases_in(&session).unwrap();
+    let status_of = |id| rows.iter().find(|row| row.id == id).unwrap().display_status;
+    assert_eq!(status_of(renewal), LeaseDisplayStatus::Active);
+    assert_eq!(status_of(prior), LeaseDisplayStatus::Ended);
+    assert_ended(
+        &session,
+        prior,
+        EndReason::Renewed,
+        day(2026, Month::May, 9),
+    );
+}
+
+#[test]
+fn an_active_row_before_its_term_end_suggests_a_year_from_the_day_after_the_term() {
+    let dir = TempDir::new().unwrap();
+    let session = unlocked_on(dir.path(), day(2026, Month::May, 10));
+    let id = signed_lease(&session, "Flat A", "2026-01-01", "2026-12-31");
+    activate(&session);
+
+    let row = listed(&session, id);
+
+    assert_eq!(row.display_status, LeaseDisplayStatus::Active);
+    assert_eq!(row.renewal_start.as_deref(), Some("2027-01-01"));
+    assert_eq!(row.renewal_end.as_deref(), Some("2027-12-31"));
+    assert!(!row.has_pending_renewal);
+}
+
+#[test]
+fn a_holdover_row_suggests_a_renewal_starting_today() {
+    let dir = TempDir::new().unwrap();
+    let session = unlocked_on(dir.path(), day(2026, Month::May, 10));
+    let id = signed_lease(&session, "Flat A", "2025-05-01", "2026-04-30");
+    activate(&session);
+
+    let row = listed(&session, id);
+
+    assert!(row.is_holdover);
+    assert_eq!(row.renewal_start.as_deref(), Some("2026-05-10"));
+    assert_eq!(row.renewal_end.as_deref(), Some("2027-05-09"));
+}
+
+#[test]
+fn rows_that_are_not_active_carry_no_renewal_dates() {
+    let dir = TempDir::new().unwrap();
+    let session = unlocked_on(dir.path(), day(2026, Month::May, 10));
+    let id = signed_lease(&session, "Flat A", "2026-06-01", "2027-05-31");
+
+    let row = listed(&session, id);
+
+    assert_eq!(row.display_status, LeaseDisplayStatus::Signed);
+    assert_eq!(row.renewal_start, None);
+    assert_eq!(row.renewal_end, None);
+}
+
+#[test]
+fn a_predecessor_has_a_pending_renewal_only_while_its_renewal_is_draft_or_signed() {
+    let dir = TempDir::new().unwrap();
+    let session = unlocked_on(dir.path(), day(2026, Month::May, 10));
+    let prior = signed_lease(&session, "Flat A", "2026-01-01", "2026-12-31");
+    let other = signed_lease(&session, "Flat B", "2026-01-01", "2026-12-31");
+    activate(&session);
+
+    let terms = renewal_terms(&session, prior, "2027-01-01", "2027-12-31");
+    let renewal = draft_renewal_in(&session, prior, terms).unwrap();
+    assert!(listed(&session, prior).has_pending_renewal);
+    assert!(!listed(&session, renewal).has_pending_renewal);
+    assert!(!listed(&session, other).has_pending_renewal);
+
+    sign_lease_in(&session, renewal).unwrap();
+    assert!(listed(&session, prior).has_pending_renewal);
+    assert_eq!(listed(&session, renewal).renewal_start, None);
+
+    cancel_lease_in(&session, renewal).unwrap();
+    assert_eq!(
+        listed(&session, renewal).display_status,
+        LeaseDisplayStatus::Cancelled
+    );
+    assert!(!listed(&session, prior).has_pending_renewal);
 }

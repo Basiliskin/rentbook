@@ -68,7 +68,12 @@ mod tests {
     }
 
     fn renewal(id: u64, prior: u64, start: Date, end: Date) -> Lease {
-        Lease::draft_renewal(LeaseId::from_raw(prior), terms(id, start, end)).unwrap()
+        let predecessor = active(
+            prior,
+            start - Duration::days(365),
+            start - Duration::days(1),
+        );
+        Lease::draft_renewal(&predecessor, terms(id, start, end)).unwrap()
     }
 
     fn signed(id: u64, start: Date, end: Date) -> Lease {

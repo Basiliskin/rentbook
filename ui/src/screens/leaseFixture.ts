@@ -34,6 +34,9 @@ export function lease(overrides: Partial<LeaseRowDto>): LeaseRowDto {
     deposit: 900000,
     displayStatus: "Draft",
     isHoldover: false,
+    renewalStart: null,
+    renewalEnd: null,
+    hasPendingRenewal: false,
     ...overrides,
   };
 }

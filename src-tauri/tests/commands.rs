@@ -668,7 +668,7 @@ fn registered_declared_and_permitted_commands_are_the_same_list() {
     expected.sort_unstable();
     permitted.sort_unstable();
 
-    assert_eq!(declared.len(), 23);
+    assert_eq!(declared.len(), 24);
     assert_eq!(registered, declared);
     assert_eq!(permitted, expected);
 }
@@ -1225,6 +1225,9 @@ fn a_drafted_lease_signed_today_shows_active_after_lock_and_unlock() {
             deposit: 900_000,
             display_status: LeaseDisplayStatus::Active,
             is_holdover: false,
+            renewal_start: Some("2027-05-10".into()),
+            renewal_end: Some("2028-05-09".into()),
+            has_pending_renewal: false,
         }
     );
 }
@@ -1520,11 +1523,14 @@ fn lease_row_dto_serializes_iso_dates_and_minor_units() {
         deposit: 900_000,
         display_status: LeaseDisplayStatus::Cancelled,
         is_holdover: false,
+        renewal_start: None,
+        renewal_end: None,
+        has_pending_renewal: false,
     };
 
     assert_eq!(
         serde_json::to_string(&lease).unwrap(),
-        r#"{"id":4,"unitId":2,"tenantIds":[1,3],"start":"2026-01-01","end":"2026-12-31","currentRent":450050,"currency":"ILS","dueDay":1,"deposit":900000,"displayStatus":"Cancelled","isHoldover":false}"#
+        r#"{"id":4,"unitId":2,"tenantIds":[1,3],"start":"2026-01-01","end":"2026-12-31","currentRent":450050,"currency":"ILS","dueDay":1,"deposit":900000,"displayStatus":"Cancelled","isHoldover":false,"renewalStart":null,"renewalEnd":null,"hasPendingRenewal":false}"#
     );
 }
 

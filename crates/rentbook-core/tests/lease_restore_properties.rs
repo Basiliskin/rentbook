@@ -105,6 +105,26 @@ fn shape() -> impl Strategy<Value = Shape> {
         )
 }
 
+fn active_predecessor(raw: u64, renewal_start: Date) -> Lease {
+    let mut prior = Lease::draft(NewLease {
+        id: LeaseId::from_raw(raw),
+        unit_id: UnitId::from_raw(10),
+        tenant_ids: vec![TenantId::from_raw(100)],
+        term: DateRange::new(
+            renewal_start - Duration::days(365),
+            renewal_start - Duration::days(1),
+        )
+        .unwrap(),
+        rent: shekels(430_000),
+        due_day: 1,
+        deposit: shekels(0),
+    })
+    .unwrap();
+    prior.sign().unwrap();
+    prior.activate(renewal_start - Duration::days(365)).unwrap();
+    prior
+}
+
 fn lease_through_commands(shape: Shape) -> Lease {
     let Shape {
         start_ordinal,
@@ -127,7 +147,7 @@ fn lease_through_commands(shape: Shape) -> Lease {
         deposit: shekels(deposit),
     };
     let mut lease = if renewal {
-        Lease::draft_renewal(LeaseId::from_raw(7), new).unwrap()
+        Lease::draft_renewal(&active_predecessor(7, start), new).unwrap()
     } else {
         Lease::draft(new).unwrap()
     };
@@ -165,7 +185,7 @@ fn lease_through_commands(shape: Shape) -> Lease {
         Outcome::Renewed => {
             let renewal_start = lease.term().end() + Duration::days(1);
             let renewal = Lease::draft_renewal(
-                lease.id(),
+                &lease,
                 NewLease {
                     id: LeaseId::from_raw(2),
                     unit_id: lease.unit_id(),
