@@ -1,0 +1,250 @@
+{
+  "roadmapFile": "docs/roadmaps/rentbook/horizons/horizon-13-panel-and-page-restyles-roadmap.json",
+  "roadmapTask": "plan the slide-over panel for every add and edit form, and restyle the Properties, Tenants and Leases pages to match the sidebar dashboard prototype",
+  "createdAt": "2026-12-09T14:13:56Z",
+  "updatedAt": "2026-12-09T15:03:57Z",
+  "roadmapRevision": 0,
+  "phases": [
+    {
+      "phaseId": "add-slide-over-panel-and-header-action",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-09T14:13:56Z",
+      "baseRef": "c8fbb42a176d9cc37631786b655cdf629feaf3c2",
+      "baseDirty": true,
+      "notes": "already dirty at start: docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/next-horizon-brief.md,docs/roadmaps/rentbook/state.md,docs/roadmaps/rentbook/archive/next-horizon-brief-for-horizon-13.md,docs/roadmaps/rentbook/horizons/horizon-13-panel-and-page-restyles-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-13-panel-and-page-restyles-roadmap.md. Changed: ui/src/screens/{SlideOver.tsx,SlideOver.test.tsx,PageHeader.tsx,PageHeader.test.tsx}, ui/src/styles/components/{slide-over.css,buttons.css}, ui/src/styles/index.css, ui/src/styles/screens/shell.css. SlideOver drawer (scrim, Escape via window listener, useId title, focus first field, refusal alert) plus PageHeader optional primary action; .shell-head is a wrapping flex row so the crumb/h1 DOM is unchanged.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-09T14:16:55Z",
+      "gradeResult": {
+        "phaseId": "add-slide-over-panel-and-header-action",
+        "dimensionScores": [
+          {
+            "dimensionId": "panel-close-paths",
+            "score": 9,
+            "pass": true,
+            "evidence": "Separate tests per close path plus inside-click, Enter, unmount-then-Escape negatives; Escape-in-field keeps typed state; refusal/success via harness. Not 10: keystrokes via fireEvent.change, not per-key typing."
+          },
+          {
+            "dimensionId": "activity-and-lock-safety",
+            "score": 10,
+            "pass": true,
+            "evidence": "No portal/<dialog>; keydown listener has no capture and no stopPropagation; tests prove activity report still fires on Escape and owner unmount removes the dialog."
+          },
+          {
+            "dimensionId": "dialog-accessibility",
+            "score": 10,
+            "pass": true,
+            "evidence": "Named via useId (two-panel test), aria-modal, first-field focus incl. leading select, no alert without refusal, close button type=button named 'Close panel'."
+          },
+          {
+            "dimensionId": "pageheader-backward-compatible",
+            "score": 10,
+            "pass": true,
+            "evidence": "Both cases tested; no wrapper div; ShellScreen.test.tsx untouched and its 12 tests pass."
+          },
+          {
+            "dimensionId": "csp-clean-styles",
+            "score": 10,
+            "pass": true,
+            "evidence": "No style=/<style; component imports before screens; no va-/url(/http in component CSS; required classes present."
+          }
+        ],
+        "overallPass": true
+      },
+      "gateRun": "cd ui && npm run typecheck && npm test && npm run build; cargo build && cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --check"
+    },
+    {
+      "phaseId": "share-lease-display-helpers",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-09T14:35:48Z",
+      "baseRef": "c8fbb42a176d9cc37631786b655cdf629feaf3c2",
+      "baseDirty": true,
+      "notes": "already dirty at start: docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/next-horizon-brief.md,docs/roadmaps/rentbook/state.md,ui/src/screens/PageHeader.tsx,ui/src/styles/index.css,ui/src/styles/screens/shell.css,docs/roadmaps/rentbook/archive/next-horizon-brief-for-horizon-13.md,docs/roadmaps/rentbook/horizons/horizon-13-panel-and-page-restyles-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-13-panel-and-page-restyles-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-13-panel-and-page-restyles-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-13-panel-and-page-restyles-roadmap.status.last_good.json,ui/src/screens/PageHeader.test.tsx,ui/src/screens/SlideOver.test.tsx,ui/src/screens/SlideOver.tsx,ui/src/styles/components/. Changed: ui/src/screens/leaseDisplay.ts (new), ui/src/screens/leaseDisplay.test.ts (new), ui/src/screens/LeasesScreen.tsx (unitName/tenantNames removed, imported from ./leaseDisplay; formatAddress import dropped). leaseDisplay holds unitName, tenantNames, unitStatus (precedence list Active>Signed>Draft, Holdover only for Active+isHoldover, else Vacant) and currentLeaseCount (Draft/Signed/Active rows).",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-09T14:37:53Z",
+      "gradeResult": {
+        "phaseId": "share-lease-display-helpers",
+        "overallPass": true,
+        "dimensionScores": [
+          {
+            "dimensionId": "moved-helpers-byte-identical",
+            "score": 9,
+            "pass": true,
+            "evidence": "Helpers removed from LeasesScreen and imported from ./leaseDisplay; bodies byte-identical incl. em dash; tests pin 'Invented St 1, Haifa, IL — B', 'Unit 99', ordered joins and 'Tenant 42' fallback; LeasesScreen.test.tsx unchanged; toMinorUnits still exported."
+          },
+          {
+            "dimensionId": "unit-status-precedence",
+            "score": 10,
+            "pass": true,
+            "evidence": "Precedence list with per-status find (order-independent); all pairs tested in both array orders with lease id asserted; Holdover only for Active+isHoldover; Ended/Cancelled-only and empty give Vacant; other-unit Active lease does not outrank this unit's Draft."
+          },
+          {
+            "dimensionId": "current-lease-count",
+            "score": 9,
+            "pass": true,
+            "evidence": "Filters tenantIds and Draft/Signed/Active set, returns length; tests: 5-status mix gives 3, shared lease counts once per tenant, no leases gives 0; no amount fields read."
+          },
+          {
+            "dimensionId": "display-module-purity",
+            "score": 9,
+            "pass": true,
+            "evidence": "Only type import from ../ipc/contract and ./address; no Date/invoke/react; UnitStatus union exported; Holdover from isHoldover only."
+          }
+        ]
+      },
+      "gateRun": "cd ui && npm run typecheck && npm test && npm run build; cargo build && cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --check"
+    },
+    {
+      "phaseId": "restyle-properties-page-with-panel",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-09T14:45:48Z",
+      "baseRef": "c8fbb42a176d9cc37631786b655cdf629feaf3c2",
+      "baseDirty": true,
+      "notes": "Already dirty at start: docs/roadmaps/rentbook/blockers.md docs/roadmaps/rentbook/decisions.md docs/roadmaps/rentbook/discoveries.md docs/roadmaps/rentbook/next-horizon-brief.md docs/roadmaps/rentbook/state.md ui/src/screens/LeasesScreen.tsx ui/src/screens/PageHeader.tsx ui/src/styles/index.css ui/src/styles/screens/shell.css docs/roadmaps/rentbook/archive/next-horizon-brief-for-horizon-13.md docs/roadmaps/rentbook/horizons/horizon-13-panel-and-page-restyles-roadmap.json docs/roadmaps/rentbook/horizons/horizon-13-panel-and-page-restyles-roadmap.md docs/roadmaps/rentbook/horizons/horizon-13-panel-and-page-restyles-roadmap.status.json docs/roadmaps/rentbook/horizons/horizon-13-panel-and-page-restyles-roadmap.status.last_good.json ui/src/screens/PageHeader.test.tsx ui/src/screens/SlideOver.test.tsx ui/src/screens/SlideOver.tsx ui/src/screens/leaseDisplay.test.ts ui/src/screens/leaseDisplay.ts ui/src/styles/components/  || Changed: ui/src/screens/PropertiesScreen.tsx, PropertiesScreen.test.tsx, ShellScreen.tsx, ShellScreen.test.tsx, ui/src/App.test.tsx, ui/src/screens/AddressForm.tsx, ui/src/styles/index.css, styles/screens/properties.css, styles/components/{card,table,pill}.css (new). Properties page now shows property cards with a units table (Tenant/Rent/Status pill from leaseDisplay.unitStatus) and opens all four forms (Add property, Edit address, Add unit, Edit unit) in SlideOver with refusals in the panel; ShellScreen adds PAGE_ACTIONS + openRequest counter reset on navigation; reload loads properties, tenants and leases with Promise.all. 14 old Properties cases ported (only rename: form stays open -> panel stays open) + 6 new; 3 new ShellScreen cases; 1 new App Locked case. AddressForm (unplanned) only gains btn-primary/btn-secondary classes on its buttons.",
+      "unplannedFiles": [
+        "ui/src/screens/AddressForm.tsx"
+      ],
+      "completedAt": "2026-12-09T14:50:58Z",
+      "gateRun": "typecheck: pass; test: pass (157/157); build: pass; cargo build/test/clippy/fmt: pass",
+      "gradeResult": {
+        "phaseId": "restyle-properties-page-with-panel",
+        "dimensionScores": [
+          {
+            "dimensionId": "properties-tests-ported",
+            "score": 10,
+            "pass": true,
+            "evidence": "All 14 names kept bar the planned rename; ports stricter (dialog-gone and no-alert-outside-panel asserts)."
+          },
+          {
+            "dimensionId": "panel-refusal-routing",
+            "score": 10,
+            "pass": true,
+            "evidence": "Refusal and success tests for all four panel kinds; stale refusal cleared on next open."
+          },
+          {
+            "dimensionId": "open-request-semantics",
+            "score": 10,
+            "pass": true,
+            "evidence": "Open, reopen after close, no Overview action, and navigate-away-and-back tested."
+          },
+          {
+            "dimensionId": "units-table-and-pills",
+            "score": 10,
+            "pass": true,
+            "evidence": "Every UnitStatus asserted with Tenant/Rent; Ended-before-Active ordering covered."
+          },
+          {
+            "dimensionId": "locked-save-unmounts-panel",
+            "score": 10,
+            "pass": true,
+            "evidence": "Asserts Unlock, no dialog, and add_property called once."
+          }
+        ],
+        "overallPass": true
+      }
+    },
+    {
+      "phaseId": "restyle-tenants-page-with-panel",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-09T14:51:39Z",
+      "baseRef": "c8fbb42a176d9cc37631786b655cdf629feaf3c2",
+      "baseDirty": true,
+      "notes": "Already dirty at start: docs/roadmaps/rentbook/blockers.md docs/roadmaps/rentbook/decisions.md docs/roadmaps/rentbook/discoveries.md docs/roadmaps/rentbook/next-horizon-brief.md docs/roadmaps/rentbook/state.md ui/src/App.test.tsx ui/src/screens/AddressForm.tsx ui/src/screens/LeasesScreen.tsx ui/src/screens/PageHeader.tsx ui/src/screens/PropertiesScreen.test.tsx ui/src/screens/PropertiesScreen.tsx ui/src/screens/ShellScreen.test.tsx ui/src/screens/ShellScreen.tsx ui/src/styles/index.css ui/src/styles/screens/properties.css ui/src/styles/screens/shell.css docs/roadmaps/rentbook/archive/next-horizon-brief-for-horizon-13.md docs/roadmaps/rentbook/horizons/horizon-13-panel-and-page-restyles-roadmap.json docs/roadmaps/rentbook/horizons/horizon-13-panel-and-page-restyles-roadmap.md docs/roadmaps/rentbook/horizons/horizon-13-panel-and-page-restyles-roadmap.status.json docs/roadmaps/rentbook/horizons/horizon-13-panel-and-page-restyles-roadmap.status.last_good.json ui/src/screens/PageHeader.test.tsx ui/src/screens/SlideOver.test.tsx ui/src/screens/SlideOver.tsx ui/src/screens/leaseDisplay.test.ts ui/src/screens/leaseDisplay.ts ui/src/styles/components/  || Changed: ui/src/screens/TenantsScreen.tsx, TenantsScreen.test.tsx, ShellScreen.tsx, ShellScreen.test.tsx, ui/src/styles/components/avatar.css (new), ui/src/styles/index.css, ui/src/styles/screens/tenants.css. Tenants page is a card+table (aria-hidden avatar from Array.from(name)[0], Phone/Email with '—', Leases = currentLeaseCount, 'Edit tenant <name>' ghost button); add/edit tenant in SlideOver keyed by tenant id with refusals in the panel, submit labelled 'Save tenant'; reload loads list_tenants+list_leases via Promise.all; ShellScreen adds '+ Add tenant' and passes openRequest. 9 cases ported by name + 6 new Tenants cases + 1 ShellScreen case.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-09T14:55:25Z",
+      "gradeResult": {
+        "phaseId": "restyle-tenants-page-with-panel",
+        "dimensionScores": [
+          {
+            "dimensionId": "tenants-tests-ported",
+            "score": 9,
+            "pass": true,
+            "evidence": "All 9 HEAD test names kept; null-for-blank add_tenant, no-delete in dialog and page, per-cell phone/email, notes asserted in Edit dialog; switching case kept."
+          },
+          {
+            "dimensionId": "tenant-panel-behaviour",
+            "score": 10,
+            "pass": true,
+            "evidence": "Refusals in-dialog with values kept; key={editing.id} proven by type-then-switch; Escape/scrim/Cancel no save calls; 'Save tenant' label; Shell '+ Add tenant' case. Beyond 9: no alert outside panel in all refusal cases; click inside dialog does not close."
+          },
+          {
+            "dimensionId": "lease-count-column",
+            "score": 10,
+            "pass": true,
+            "evidence": "Five-status fixture -> '3', zero tenant -> '0'; imports currentLeaseCount, no own filter; Promise.all; renderTenants defaults []. Beyond 9: list_leases rejection test asserts alert and no table."
+          },
+          {
+            "dimensionId": "table-cells-and-avatar",
+            "score": 9,
+            "pass": true,
+            "evidence": "aria-hidden avatar from Array.from(name)[0]; cell name exactly 'Dana Levi'; emoji avatar whole; '—' for nulls; no style=; avatar.css imported; dead rules removed."
+          }
+        ],
+        "overallPass": true
+      },
+      "gateRun": "cd ui && npm run typecheck && npm test && npm run build; cargo build && cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --check"
+    },
+    {
+      "phaseId": "restyle-leases-page-with-panel",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-09T14:57:36Z",
+      "baseRef": "c8fbb42a176d9cc37631786b655cdf629feaf3c2",
+      "baseDirty": true,
+      "notes": "Already dirty at start: docs/roadmaps/rentbook/blockers.md docs/roadmaps/rentbook/decisions.md docs/roadmaps/rentbook/discoveries.md docs/roadmaps/rentbook/next-horizon-brief.md docs/roadmaps/rentbook/state.md ui/src/App.test.tsx ui/src/screens/AddressForm.tsx ui/src/screens/LeasesScreen.tsx ui/src/screens/PageHeader.tsx ui/src/screens/PropertiesScreen.test.tsx ui/src/screens/PropertiesScreen.tsx ui/src/screens/ShellScreen.test.tsx ui/src/screens/ShellScreen.tsx ui/src/screens/TenantsScreen.test.tsx ui/src/screens/TenantsScreen.tsx ui/src/styles/index.css ui/src/styles/screens/properties.css ui/src/styles/screens/shell.css ui/src/styles/screens/tenants.css docs/roadmaps/rentbook/archive/next-horizon-brief-for-horizon-13.md docs/roadmaps/rentbook/horizons/horizon-13-panel-and-page-restyles-roadmap.json docs/roadmaps/rentbook/horizons/horizon-13-panel-and-page-restyles-roadmap.md docs/roadmaps/rentbook/horizons/horizon-13-panel-and-page-restyles-roadmap.status.json docs/roadmaps/rentbook/horizons/horizon-13-panel-and-page-restyles-roadmap.status.last_good.json ui/src/screens/PageHeader.test.tsx ui/src/screens/SlideOver.test.tsx ui/src/screens/SlideOver.tsx ui/src/screens/leaseDisplay.test.ts ui/src/screens/leaseDisplay.ts ui/src/styles/components/  || Changed: ui/src/screens/LeasesScreen.tsx, LeasesScreen.test.tsx, ShellScreen.tsx, ShellScreen.test.tsx, ui/src/styles/screens/leases.css (LeasesScreen.tsx, ShellScreen.tsx and ShellScreen.test.tsx were already dirty from earlier phases, so their diff vs baseRef includes those). Leases page is a card with a Filter leases chip group (All/Active/Signed/Draft/Ended, aria-pressed; Active incl holdover, Ended incl Cancelled; empty filter says so) and a table with rows aria-label \"Lease N\": Unit label + small address, Tenants, ISO term, formatMinor rent, status pill (Holdover replaces Active when isHoldover), Sign/Cancel btn-small with aria-labels \"Sign lease N\"/\"Cancel lease N\"; typed CancelConfirmation renders inside the row actions cell. Draft form moved into SlideOver \"Draft lease\" on the two-column grid, own draftRefusal state for server refusals and onInvalid; success closes and reloads; sign/cancel refusals stay in the page alert. ShellScreen adds \"+ Draft lease\" and passes openRequest. Tests: 14 cases kept by name (toMinorUnits test and refusal test.each byte-identical; tests open the panel through a small \"+ Draft lease\" harness; row ports: Lease N text -> within(row), Holdover pill replaces Active+badge, deposit/due-day text no longer shown in the table, end|delete|remove button check scoped to the table because the Ended chip matches /end/i) + 10 new Leases test entries (2 are test.each) + 1 ShellScreen case. cargo build/test/clippy/fmt green. Manual tauri:dev run of the panel and three pages: NOT yet done — needs the user. || Graded by helper: 9/10/10/9, all passed. Manual tauri:dev run still pending (user).",
+      "unplannedFiles": [],
+      "failures": [
+        {
+          "at": "2026-12-09T15:02:06Z",
+          "attempt": 1,
+          "by": "execute",
+          "kind": "gate",
+          "detail": "PropertiesScreen.test.tsx > an MissingStreet refusal from add_property shows its own text: Unable to find role=\"alert\" (3133ms) in full npm test run",
+          "gate": "cd ui && npm test",
+          "resolvedBy": "retry",
+          "resolution": "Test file untouched by this phase; passed alone and in two further full runs (181/181). Recorded as a load-timing flake in discoveries.md."
+        }
+      ],
+      "completedAt": "2026-12-09T15:03:57Z",
+      "gateRun": "ui-typecheck: pass, ui-test: pass, ui-build: pass, cargo-build: pass, cargo-test: pass, cargo-clippy: pass, cargo-fmt: pass, g4-no-inline-style: pass",
+      "gradeResult": {
+        "phaseId": "restyle-leases-page-with-panel",
+        "overallPass": true,
+        "dimensionScores": [
+          {
+            "dimensionId": "leases-tests-ported",
+            "score": 9,
+            "pass": true,
+            "evidence": "All 13 test() + test.each kept by name; toMinorUnits and refusal test.each byte-identical; row-scoped status queries; Lease 5 unit cell ported. Not 10: deposit/due-day text check dropped and end|delete|remove check scoped to table."
+          },
+          {
+            "dimensionId": "draft-panel-refusal-routing",
+            "score": 10,
+            "pass": true,
+            "evidence": "Own draftRefusal state; client, server, success and cancel routes tested; alert count 1 proves no page-alert leak."
+          },
+          {
+            "dimensionId": "filter-chips-correctness",
+            "score": 10,
+            "pass": true,
+            "evidence": "Six-status fixture, every chip tested for exact rows and aria-pressed after switching from another chip, no command calls, empty-filter message."
+          },
+          {
+            "dimensionId": "row-actions-and-cells",
+            "score": 9,
+            "pass": true,
+            "evidence": "Cells, actions, inline typed confirmation incl. under Signed chip, Holdover pill, formatMinor tested; no inline styles. Not 10: card.flush overflow:hidden + 16rem confirmation may clip on narrow window; manual tauri:dev run pending."
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { CommandName, LeaseRowDto, PropertyDto, TenantDto } from "../ipc/contract";
 import type { Call } from "../ipc/invoke";
@@ -45,6 +46,18 @@ function lease(overrides: Partial<LeaseRowDto>): LeaseRowDto {
 
 type Answer = (args: unknown) => Promise<unknown>;
 
+function WithDraftAction({ call }: { call: Call }) {
+  const [openRequest, setOpenRequest] = useState(0);
+  return (
+    <>
+      <button type="button" onClick={() => setOpenRequest((count) => count + 1)}>
+        + Draft lease
+      </button>
+      <LeasesScreen call={call} openRequest={openRequest} />
+    </>
+  );
+}
+
 function renderLeases(lists: LeaseRowDto[][], answers: Partial<Record<CommandName, Answer>> = {}) {
   let listed = 0;
   const call = vi.fn((command: CommandName, args?: unknown) => {
@@ -59,7 +72,7 @@ function renderLeases(lists: LeaseRowDto[][], answers: Partial<Record<CommandNam
         return answers[command]?.(args) ?? Promise.resolve(undefined);
     }
   });
-  render(<LeasesScreen call={call as unknown as Call} />);
+  render(<WithDraftAction call={call as unknown as Call} />);
   return call;
 }
 
@@ -70,7 +83,15 @@ function type(field: HTMLElement, value: string) {
 const callsOf = (call: ReturnType<typeof renderLeases>, name: CommandName) =>
   call.mock.calls.filter(([command]) => command === name);
 
+const leaseRow = (id: number) => screen.findByRole("row", { name: `Lease ${id}` });
+
+async function openDraft() {
+  fireEvent.click(await screen.findByRole("button", { name: "+ Draft lease" }));
+  return screen.findByRole("dialog", { name: "Draft lease" });
+}
+
 async function fillDraft(rent: string) {
+  await openDraft();
   const form = await screen.findByRole("form", { name: "Draft lease" });
   fireEvent.change(within(form).getByLabelText("Unit"), { target: { value: "11" } });
   fireEvent.click(within(form).getByLabelText("Omer Cohen"));
@@ -90,13 +111,24 @@ test("lists each lease with its unit, tenants, Rust-given status and a holdover 
     ],
   ]);
 
-  expect(await screen.findByText("Lease 4: Invented St 1, Haifa, IL — A")).not.toBeNull();
-  expect(screen.getByText("Active")).not.toBeNull();
-  expect(screen.getByText("Holdover")).not.toBeNull();
-  expect(screen.getByText("Lease 5: Invented St 1, Haifa, IL — B")).not.toBeNull();
-  expect(screen.getByText("Cancelled")).not.toBeNull();
-  expect(screen.getByText("Dana Levi, Omer Cohen")).not.toBeNull();
-  expect(screen.getAllByText(/rent 4500\.50 ILS due on day 1 · deposit 9000\.00 ILS/)).toHaveLength(2);
+  const four = await leaseRow(4);
+  const unitFour = within(four).getAllByRole("cell")[0];
+  expect(unitFour.firstChild?.textContent).toBe("A");
+  expect(within(unitFour).getByText("Invented St 1, Haifa, IL")).not.toBeNull();
+  expect(within(four).getByText("Holdover").className).toBe("pill pill-holdover");
+  expect(within(four).queryByText("Active")).toBeNull();
+  expect(within(four).getByText("Dana Levi")).not.toBeNull();
+  expect(within(four).getByText("2026-06-01 – 2027-05-31")).not.toBeNull();
+
+  const five = await leaseRow(5);
+  const unitFive = within(five).getAllByRole("cell")[0];
+  expect(unitFive.firstChild?.textContent).toBe("B");
+  expect(within(unitFive).getByText("Invented St 1, Haifa, IL")).not.toBeNull();
+  expect(within(five).getByText("Cancelled")).not.toBeNull();
+  expect(within(five).getByText("Dana Levi, Omer Cohen")).not.toBeNull();
+  for (const row of [four, five]) {
+    expect(within(row).getByText("4500.50 ILS")).not.toBeNull();
+  }
 });
 
 test("an empty list says there are no leases yet", async () => {
@@ -106,6 +138,7 @@ test("an empty list says there are no leases yet", async () => {
 
 test("the draft form offers units from list_properties and tenants from list_tenants", async () => {
   const call = renderLeases([[]]);
+  await openDraft();
   const form = await screen.findByRole("form", { name: "Draft lease" });
 
   expect(call).toHaveBeenCalledWith("list_properties");
@@ -127,7 +160,10 @@ test("drafting sends typed amounts as integer minor units and shows the refreshe
   const form = await fillDraft("4500.50");
   fireEvent.submit(form);
 
-  expect(await screen.findByText("Lease 1: Invented St 1, Haifa, IL — B")).not.toBeNull();
+  const row = await leaseRow(1);
+  expect(within(row).getAllByRole("cell")[0].firstChild?.textContent).toBe("B");
+  expect(within(row).getByText("Invented St 1, Haifa, IL")).not.toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
   expect(call).toHaveBeenCalledWith("draft_lease", {
     terms: {
       unitId: 11,
@@ -196,14 +232,14 @@ test("an overlapping sign is refused with a message and the list stays as it was
 
   expect((await screen.findByRole("alert")).textContent).toMatch(/already has a signed or active lease/);
   expect(call).toHaveBeenCalledWith("sign_lease", { leaseId: 6 });
-  expect(screen.getByText("Draft")).not.toBeNull();
+  expect(within(await leaseRow(6)).getByText("Draft")).not.toBeNull();
 });
 
 test("signing a draft refreshes the list", async () => {
   const call = renderLeases([[lease({ id: 6 })], [lease({ id: 6, displayStatus: "Signed" })]]);
   fireEvent.click(await screen.findByRole("button", { name: "Sign lease 6" }));
 
-  expect(await screen.findByText("Signed")).not.toBeNull();
+  await vi.waitFor(async () => expect(within(await leaseRow(6)).getByText("Signed")).not.toBeNull());
   expect(call).toHaveBeenCalledWith("sign_lease", { leaseId: 6 });
 });
 
@@ -221,7 +257,8 @@ test("only Draft leases can be signed and only Signed leases offer cancel", asyn
   expect(screen.queryByRole("button", { name: /Cancel lease 1/ })).toBeNull();
   expect(screen.getByRole("button", { name: "Cancel lease 2" })).not.toBeNull();
   expect(screen.queryByRole("button", { name: /lease 3|lease 4/ })).toBeNull();
-  expect(screen.queryByRole("button", { name: /end|delete|remove/i })).toBeNull();
+  const table = screen.getByRole("table", { name: "Leases" });
+  expect(within(table).queryByRole("button", { name: /end|delete|remove/i })).toBeNull();
 });
 
 test("cancel is sent only after the exact confirmation text is typed", async () => {
@@ -230,7 +267,7 @@ test("cancel is sent only after the exact confirmation text is typed", async () 
     [lease({ id: 7, displayStatus: "Cancelled" })],
   ]);
   fireEvent.click(await screen.findByRole("button", { name: "Cancel lease 7" }));
-  const form = screen.getByRole("form", { name: "Cancel lease 7" });
+  const form = within(await leaseRow(7)).getByRole("form", { name: "Cancel lease 7" });
   const field = within(form).getByLabelText(/to cancel this lease/);
   const confirm = within(form).getByRole("button", { name: "Confirm cancellation" });
 
@@ -245,7 +282,7 @@ test("cancel is sent only after the exact confirmation text is typed", async () 
   expect((confirm as HTMLButtonElement).disabled).toBe(false);
   fireEvent.submit(form);
 
-  expect(await screen.findByText("Cancelled")).not.toBeNull();
+  await vi.waitFor(async () => expect(within(await leaseRow(7)).getByText("Cancelled")).not.toBeNull());
   expect(callsOf(call, "cancel_lease")).toEqual([["cancel_lease", { leaseId: 7 }]]);
 });
 
@@ -268,4 +305,150 @@ test("a refused cancel shows the transition message", async () => {
   fireEvent.submit(form);
 
   expect((await screen.findByRole("alert")).textContent).toMatch(/has not started yet can be cancelled/);
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+const EVERY_STATUS = [
+  lease({ id: 1, displayStatus: "Draft" }),
+  lease({ id: 2, displayStatus: "Signed" }),
+  lease({ id: 3, displayStatus: "Active" }),
+  lease({ id: 4, displayStatus: "Active", isHoldover: true }),
+  lease({ id: 5, displayStatus: "Ended" }),
+  lease({ id: 6, displayStatus: "Cancelled" }),
+];
+
+const chipGroup = () => screen.getByRole("group", { name: "Filter leases" });
+const chip = (name: string) => within(chipGroup()).getByRole("button", { name });
+
+function shownLeaseIds() {
+  return within(screen.getByRole("table", { name: "Leases" }))
+    .getAllByRole("row")
+    .slice(1)
+    .map((row) => row.getAttribute("aria-label"));
+}
+
+test("the filter group holds the five chips with All selected", async () => {
+  renderLeases([EVERY_STATUS]);
+  await leaseRow(1);
+
+  const chips = within(chipGroup()).getAllByRole("button");
+  expect(chips.map((button) => button.textContent)).toEqual(["All", "Active", "Signed", "Draft", "Ended"]);
+  expect(chips.map((button) => button.getAttribute("aria-pressed"))).toEqual([
+    "true",
+    "false",
+    "false",
+    "false",
+    "false",
+  ]);
+});
+
+test.each([
+  ["Active", ["Lease 3", "Lease 4"]],
+  ["Signed", ["Lease 2"]],
+  ["Draft", ["Lease 1"]],
+  ["Ended", ["Lease 5", "Lease 6"]],
+  ["All", ["Lease 1", "Lease 2", "Lease 3", "Lease 4", "Lease 5", "Lease 6"]],
+] as const)("the %s chip shows only its leases and is the one pressed", async (name, expected) => {
+  const call = renderLeases([EVERY_STATUS]);
+  await leaseRow(1);
+  const callsBefore = call.mock.calls.length;
+
+  fireEvent.click(chip(name === "All" ? "Draft" : "All"));
+  fireEvent.click(chip(name));
+
+  expect(shownLeaseIds()).toEqual(expected);
+  for (const other of ["All", "Active", "Signed", "Draft", "Ended"]) {
+    expect(chip(other).getAttribute("aria-pressed")).toBe(other === name ? "true" : "false");
+  }
+  expect(call.mock.calls.length).toBe(callsBefore);
+});
+
+test("a chip that matches no lease says so instead of an empty table", async () => {
+  renderLeases([[lease({ id: 1, displayStatus: "Draft" })]]);
+  await leaseRow(1);
+
+  fireEvent.click(chip("Ended"));
+
+  expect(screen.queryByRole("table", { name: "Leases" })).toBeNull();
+  expect(screen.getByText("No leases match this filter.")).not.toBeNull();
+});
+
+test("under the Signed chip the cancel confirmation opens in its row and still cancels", async () => {
+  const call = renderLeases([
+    [lease({ id: 1, displayStatus: "Draft" }), lease({ id: 7, displayStatus: "Signed" })],
+    [lease({ id: 1, displayStatus: "Draft" }), lease({ id: 7, displayStatus: "Cancelled" })],
+  ]);
+  await leaseRow(7);
+  fireEvent.click(chip("Signed"));
+  fireEvent.click(screen.getByRole("button", { name: "Cancel lease 7" }));
+
+  const form = within(await leaseRow(7)).getByRole("form", { name: "Cancel lease 7" });
+  type(within(form).getByLabelText(/to cancel this lease/), "cancel lease 7");
+  fireEvent.submit(form);
+
+  await vi.waitFor(() => expect(callsOf(call, "cancel_lease")).toEqual([["cancel_lease", { leaseId: 7 }]]));
+});
+
+test("rent is shown with formatMinor and a holdover lease shows a Holdover pill", async () => {
+  renderLeases([[lease({ id: 4, displayStatus: "Active", isHoldover: true, currentRent: 700000, currency: "EUR" })]]);
+  const row = await leaseRow(4);
+
+  expect(within(row).getByText("7000.00 EUR")).not.toBeNull();
+  expect(within(row).getByText("Holdover").className).toBe("pill pill-holdover");
+});
+
+test.each([
+  ["Escape", () => fireEvent.keyDown(window, { key: "Escape" })],
+  ["the scrim", () => fireEvent.click(document.querySelector(".slide-over-scrim") as HTMLElement)],
+  ["Cancel", () => fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }))],
+] as const)("the draft panel closes on %s without drafting", async (_how, close) => {
+  const call = renderLeases([[]]);
+  await fillDraft("4500");
+
+  close();
+
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(callsOf(call, "draft_lease")).toHaveLength(0);
+});
+
+test("a draft with no unit is refused inside the open panel before anything is sent", async () => {
+  const call = renderLeases([[]]);
+  const dialog = await openDraft();
+
+  fireEvent.submit(within(dialog).getByRole("form", { name: "Draft lease" }));
+
+  expect(within(dialog).getByRole("alert").textContent).toBe("Choose a unit and at least one tenant.");
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(callsOf(call, "draft_lease")).toHaveLength(0);
+});
+
+test("a non-numeric rent is refused inside the open panel", async () => {
+  renderLeases([[]]);
+  fireEvent.submit(await fillDraft("abc"));
+
+  const dialog = screen.getByRole("dialog", { name: "Draft lease" });
+  expect(within(dialog).getByRole("alert").textContent).toBe(
+    "Enter rent and deposit as plain amounts such as 4500 or 4500.50.",
+  );
+});
+
+test("a refused draft keeps the panel open with the refusal inside it", async () => {
+  const call = renderLeases([[]], {
+    draft_lease: () => Promise.reject({ kind: "LeaseOverlap", message: "raw" }),
+  });
+  fireEvent.submit(await fillDraft("4500"));
+
+  const dialog = screen.getByRole("dialog", { name: "Draft lease" });
+  expect((await within(dialog).findByRole("alert")).textContent).toMatch(/already has a signed or active lease/);
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
+  expect(callsOf(call, "list_leases")).toHaveLength(1);
+});
+
+test("a saved draft closes the panel and loads the leases again", async () => {
+  const call = renderLeases([[], [lease({ id: 1 })]], { draft_lease: () => Promise.resolve(1) });
+  fireEvent.submit(await fillDraft("4500"));
+
+  await leaseRow(1);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(callsOf(call, "list_leases")).toHaveLength(2);
 });

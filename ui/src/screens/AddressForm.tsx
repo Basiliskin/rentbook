@@ -71,11 +71,11 @@ export function AddressForm({ title, initial, busy, onSubmit, onCancel }: Addres
         </label>
       </div>
       <div className="properties-form-actions">
-        <button type="submit" disabled={busy}>
+        <button type="submit" className="btn-primary" disabled={busy}>
           {title}
         </button>
         {onCancel && (
-          <button type="button" onClick={onCancel} disabled={busy}>
+          <button type="button" className="btn-secondary" onClick={onCancel} disabled={busy}>
             Cancel
           </button>
         )}

@@ -1,0 +1,98 @@
+.slide-over-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  justify-content: flex-end;
+  background: rgb(15 23 42 / 0.35);
+  backdrop-filter: blur(2px);
+}
+
+.slide-over {
+  display: flex;
+  flex-direction: column;
+  width: 440px;
+  height: 100%;
+  overflow-y: auto;
+  background: white;
+  box-shadow: -20px 0 40px rgb(0 0 0 / 0.15);
+  animation: slide-over-in 0.2s ease-out;
+}
+
+@keyframes slide-over-in {
+  from {
+    transform: translateX(40px);
+    opacity: 0;
+  }
+}
+
+.slide-over-head,
+.slide-over-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 1.1rem 1.5rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.slide-over-head h2 {
+  margin: 0;
+  font-size: 1.05rem;
+}
+
+.slide-over-foot {
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: auto;
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
+}
+
+.slide-over-refusal {
+  margin: 1.25rem 1.5rem 0;
+  padding: 0.85rem 1rem;
+  border: 1px solid #fecaca;
+  border-radius: 10px;
+  background: var(--bad-soft);
+  color: var(--bad);
+  font-size: 0.88rem;
+}
+
+.slide-over-form {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+  padding: 1.25rem 1.5rem;
+}
+
+.slide-over-form .span2 {
+  grid-column: span 2;
+}
+
+.slide-over-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  color: var(--ink-2);
+  font-size: 0.82rem;
+  font-weight: 500;
+}
+
+.slide-over-form input,
+.slide-over-form select,
+.slide-over-form textarea {
+  padding: 0.6rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: white;
+  color: var(--ink);
+  font: inherit;
+}
+
+.slide-over-form input:focus,
+.slide-over-form select:focus,
+.slide-over-form textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}

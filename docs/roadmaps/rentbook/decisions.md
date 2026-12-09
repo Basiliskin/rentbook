@@ -85,3 +85,8 @@
 - 2026-12-09 | horizon 12 | Lease::rent_on(day) in rentbook-core is the one rule for a lease's current rent; list_leases and the Overview summary both use it — user-confirmed with the plan
 - 2026-12-09 | horizon 12 | Overview summary = rentbook-core application/overview.rs plain fn over Property/Tenant/Lease ports + today; counts only Active leases (holdover included); ending soon = 0..=60 days, display-only
 - 2026-12-09 | horizon 12 | Leases 'Ended' filter also shows Cancelled; unit status pill precedence Active (Holdover) > Signed > Draft > Vacant — user-confirmed at preview
+- 2026-12-09 | horizon 13 | Tenants 'Leases' column counts only current leases (Draft, Signed, Active incl. holdover); Ended and Cancelled excluded; display-only row count — user-confirmed
+- 2026-12-09 | horizon 13 | Slide-over panel closes on Escape, scrim click, Cancel or successful save; unsaved input is discarded silently, no confirm prompt — user-confirmed
+- 2026-12-09 | horizon 13 | Activation should skip a lease whose unit still has an Active lease and report it, not fail the batch; built in a later horizon, not h13 — user-confirmed
+- 2026-12-09 | horizon 13 | Each page owns its slide-over panel state; ShellScreen only passes an openRequest from the header '+ Add' action; no central panel controller — user-confirmed at preview
+- 2026-12-09 | horizon 13 | Tenant notes show only in the edit panel (not a table column); the typed lease-cancel confirmation stays inline in the Leases row — user-confirmed at preview

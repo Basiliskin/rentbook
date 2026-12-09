@@ -1,0 +1,48 @@
+.table {
+  width: 100%;
+  margin-top: 0.75rem;
+  border-collapse: collapse;
+  font-size: 0.9rem;
+}
+
+.card.flush .table {
+  margin: 0;
+}
+
+.table th {
+  padding: 0.6rem 1rem;
+  border-bottom: 1px solid var(--line);
+  background: #fbfcfe;
+  color: var(--ink-3);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-align: left;
+  text-transform: uppercase;
+}
+
+.table td {
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.table tbody tr:hover {
+  background: var(--bg);
+}
+
+.table .num {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.table .strong {
+  font-weight: 600;
+}
+
+.table .muted {
+  color: var(--ink-2);
+}

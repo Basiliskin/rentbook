@@ -4,25 +4,35 @@ import {
   errorMessage,
   type AddressDto,
   type ErrorKind,
+  type LeaseRowDto,
   type PropertyDto,
+  type TenantDto,
   type UnitDto,
   type UnitSpecs,
 } from "../ipc/contract";
 import type { Call } from "../ipc/invoke";
 import { formatAddress } from "./address";
 import { AddressForm } from "./AddressForm";
+import { tenantNames, unitStatus } from "./leaseDisplay";
+import { formatMinor } from "./money";
+import { SlideOver } from "./SlideOver";
 
 interface PropertiesScreenProps {
   call: Call;
+  openRequest?: number;
 }
 
-type Editing =
-  | { kind: "none" }
-  | { kind: "address"; propertyId: number }
-  | { kind: "newUnit"; propertyId: number }
-  | { kind: "unit"; unitId: number };
+type Panel =
+  | { kind: "addProperty" }
+  | { kind: "editAddress"; propertyId: number }
+  | { kind: "addUnit"; propertyId: number }
+  | { kind: "editUnit"; propertyId: number; unitId: number };
 
-const NOT_EDITING: Editing = { kind: "none" };
+interface Records {
+  properties: PropertyDto[];
+  tenants: TenantDto[];
+  leases: LeaseRowDto[];
+}
 
 const REFUSALS: Partial<Record<ErrorKind, string>> = {
   DuplicateUnitLabel: "Another unit in this property already has that label. Choose a different one.",
@@ -38,145 +48,257 @@ function refusalText(failure: unknown): string {
   return REFUSALS[errorKind(failure)] ?? errorMessage(failure);
 }
 
-export function PropertiesScreen({ call }: PropertiesScreenProps) {
-  const [properties, setProperties] = useState<PropertyDto[] | null>(null);
-  const [editing, setEditing] = useState<Editing>(NOT_EDITING);
-  const [error, setError] = useState<string | null>(null);
+export function PropertiesScreen({ call, openRequest = 0 }: PropertiesScreenProps) {
+  const [records, setRecords] = useState<Records | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const [refusal, setRefusal] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const reload = useCallback(async () => {
-    setProperties(await call("list_properties"));
+    const [properties, tenants, leases] = await Promise.all([
+      call("list_properties"),
+      call("list_tenants"),
+      call("list_leases"),
+    ]);
+    setRecords({ properties, tenants, leases });
   }, [call]);
 
   useEffect(() => {
-    reload().catch((failure) => setError(errorMessage(failure)));
+    reload().catch((failure) => setLoadError(errorMessage(failure)));
   }, [reload]);
+
+  const openPanel = useCallback((next: Panel) => {
+    setRefusal(null);
+    setPanel(next);
+  }, []);
+
+  useEffect(() => {
+    if (openRequest > 0) openPanel({ kind: "addProperty" });
+  }, [openRequest, openPanel]);
+
+  const closePanel = () => {
+    setRefusal(null);
+    setPanel(null);
+  };
 
   const save = async (change: () => Promise<unknown>) => {
     setBusy(true);
-    setError(null);
+    setRefusal(null);
     try {
       await change();
-      setEditing(NOT_EDITING);
-      await reload();
-      return true;
     } catch (failure) {
-      setError(refusalText(failure));
-      return false;
-    } finally {
+      setRefusal(refusalText(failure));
       setBusy(false);
+      return false;
     }
-  };
-
-  const startEditing = (next: Editing) => {
-    setError(null);
-    setEditing(next);
+    setPanel(null);
+    setBusy(false);
+    await reload().catch((failure) => setLoadError(errorMessage(failure)));
+    return true;
   };
 
   return (
     <section className="properties" aria-labelledby="properties-title">
-      <h2 id="properties-title">Properties</h2>
-      {error && (
+      <h2 id="properties-title" className="properties-title">
+        Properties
+      </h2>
+      {loadError && (
         <p className="properties-error" role="alert">
-          {error}
+          {loadError}
         </p>
       )}
-      {properties === null ? (
-        !error && <p>Loading…</p>
+      {records === null ? (
+        !loadError && <p>Loading…</p>
       ) : (
         <>
-          {properties.length === 0 && <p>No properties yet.</p>}
-          <ul className="properties-list">
-            {properties.map((property) => (
-              <li key={property.id} className="property">
-                {editing.kind === "address" && editing.propertyId === property.id ? (
-                  <>
-                    <PreservedLines address={property.address} />
-                    <AddressForm
-                      title="Edit address"
-                      initial={property.address}
-                      busy={busy}
-                      onCancel={() => startEditing(NOT_EDITING)}
-                      onSubmit={(address) =>
-                        save(() => call("edit_property", { propertyId: property.id, address }))
-                      }
-                    />
-                  </>
-                ) : (
-                  <div className="property-header">
-                    <address>
-                      <span>{formatAddress(property.address)}</span>
-                      {property.address.needsReview && (
-                        <span className="needs-review-badge">Needs review</span>
-                      )}
-                      <PreservedLines address={property.address} />
-                    </address>
-                    <button
-                      type="button"
-                      onClick={() => startEditing({ kind: "address", propertyId: property.id })}
-                    >
-                      Edit address
-                    </button>
-                  </div>
-                )}
-                <ul className="units-list" aria-label={`Units at ${formatAddress(property.address)}`}>
-                  {property.units.map((unit) => (
-                    <li key={unit.id} className="unit">
-                      {editing.kind === "unit" && editing.unitId === unit.id ? (
-                        <UnitForm
-                          title={`Edit unit ${unit.label}`}
-                          initial={unit}
-                          busy={busy}
-                          onCancel={() => startEditing(NOT_EDITING)}
-                          onSubmit={(label, specs) =>
-                            save(() => call("edit_unit", { unitId: unit.id, label, specs }))
-                          }
-                        />
-                      ) : (
-                        <>
-                          <span className="unit-label">{unit.label}</span>
-                          <span className="unit-specs">{describeSpecs(unit.specs)}</span>
-                          <button
-                            type="button"
-                            onClick={() => startEditing({ kind: "unit", unitId: unit.id })}
-                          >
-                            Edit unit {unit.label}
-                          </button>
-                        </>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-                {editing.kind === "newUnit" && editing.propertyId === property.id ? (
-                  <UnitForm
-                    title="Add unit"
-                    initial={null}
-                    busy={busy}
-                    onCancel={() => startEditing(NOT_EDITING)}
-                    onSubmit={(label, specs) =>
-                      save(() => call("add_unit", { propertyId: property.id, label, specs }))
-                    }
-                  />
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => startEditing({ kind: "newUnit", propertyId: property.id })}
-                  >
-                    Add unit
-                  </button>
-                )}
-              </li>
-            ))}
-          </ul>
-          <AddressForm
-            title="Add property"
-            initial={null}
-            busy={busy}
-            onSubmit={(address) => save(() => call("add_property", { address }))}
-          />
+          {records.properties.length === 0 && <p>No properties yet.</p>}
+          {records.properties.map((property) => (
+            <PropertyCard
+              key={property.id}
+              property={property}
+              records={records}
+              onOpen={openPanel}
+            />
+          ))}
         </>
       )}
+      {panel && (
+        <PanelContent
+          panel={panel}
+          properties={records?.properties ?? []}
+          call={call}
+          busy={busy}
+          refusal={refusal}
+          onSave={save}
+          onClose={closePanel}
+        />
+      )}
     </section>
+  );
+}
+
+interface PropertyCardProps {
+  property: PropertyDto;
+  records: Records;
+  onOpen: (panel: Panel) => void;
+}
+
+function PropertyCard({ property, records, onOpen }: PropertyCardProps) {
+  const address = formatAddress(property.address);
+  return (
+    <section className="card property-card">
+      <div className="property-card-head">
+        <div>
+          <h3>{address}</h3>
+          {property.address.needsReview && <p className="property-review">Needs review</p>}
+        </div>
+        <div className="property-card-actions">
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => onOpen({ kind: "editAddress", propertyId: property.id })}
+          >
+            {property.address.needsReview ? "Fix address" : "Edit"}
+          </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            onClick={() => onOpen({ kind: "addUnit", propertyId: property.id })}
+          >
+            + Add unit
+          </button>
+        </div>
+      </div>
+      {property.units.length === 0 ? (
+        <p className="property-no-units">No units yet.</p>
+      ) : (
+        <table className="table" aria-label={`Units at ${address}`}>
+          <thead>
+            <tr>
+              <th>Unit</th>
+              <th>Specs</th>
+              <th>Tenant</th>
+              <th className="num">Rent</th>
+              <th>Status</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {property.units.map((unit) => (
+              <UnitRow
+                key={unit.id}
+                unit={unit}
+                records={records}
+                onEdit={() => onOpen({ kind: "editUnit", propertyId: property.id, unitId: unit.id })}
+              />
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
+  );
+}
+
+function UnitRow({ unit, records, onEdit }: { unit: UnitDto; records: Records; onEdit: () => void }) {
+  const { status, lease } = unitStatus(unit.id, records.leases);
+  return (
+    <tr>
+      <td className="strong">{unit.label}</td>
+      <td className="muted">{describeSpecs(unit.specs) || "—"}</td>
+      <td>{lease ? tenantNames(records.tenants, lease.tenantIds) : "—"}</td>
+      <td className="num">{lease ? formatMinor(lease.currentRent, lease.currency) : "—"}</td>
+      <td>
+        <span className={`pill pill-${status.toLowerCase()}`}>{status}</span>
+      </td>
+      <td className="num">
+        <button
+          type="button"
+          className="btn-ghost"
+          aria-label={`Edit unit ${unit.label}`}
+          onClick={onEdit}
+        >
+          Edit
+        </button>
+      </td>
+    </tr>
+  );
+}
+
+interface PanelContentProps {
+  panel: Panel;
+  properties: PropertyDto[];
+  call: Call;
+  busy: boolean;
+  refusal: string | null;
+  onSave: (change: () => Promise<unknown>) => Promise<boolean>;
+  onClose: () => void;
+}
+
+function PanelContent({ panel, properties, call, busy, refusal, onSave, onClose }: PanelContentProps) {
+  if (panel.kind === "addProperty") {
+    return (
+      <SlideOver title="Add property" refusal={refusal} onClose={onClose}>
+        <AddressForm
+          title="Add property"
+          initial={null}
+          busy={busy}
+          onCancel={onClose}
+          onSubmit={(address) => onSave(() => call("add_property", { address }))}
+        />
+      </SlideOver>
+    );
+  }
+
+  const property = properties.find((candidate) => candidate.id === panel.propertyId);
+  if (!property) return null;
+
+  if (panel.kind === "editAddress") {
+    return (
+      <SlideOver title="Edit address" refusal={refusal} onClose={onClose}>
+        <PreservedLines address={property.address} />
+        <AddressForm
+          title="Edit address"
+          initial={property.address}
+          busy={busy}
+          onCancel={onClose}
+          onSubmit={(address) =>
+            onSave(() => call("edit_property", { propertyId: property.id, address }))
+          }
+        />
+      </SlideOver>
+    );
+  }
+
+  if (panel.kind === "addUnit") {
+    return (
+      <SlideOver title="Add unit" refusal={refusal} onClose={onClose}>
+        <UnitForm
+          title="Add unit"
+          initial={null}
+          busy={busy}
+          onCancel={onClose}
+          onSubmit={(label, specs) =>
+            onSave(() => call("add_unit", { propertyId: property.id, label, specs }))
+          }
+        />
+      </SlideOver>
+    );
+  }
+
+  const unit = property.units.find((candidate) => candidate.id === panel.unitId);
+  if (!unit) return null;
+  const title = `Edit unit ${unit.label}`;
+  return (
+    <SlideOver title={title} refusal={refusal} onClose={onClose}>
+      <UnitForm
+        title={title}
+        initial={unit}
+        busy={busy}
+        onCancel={onClose}
+        onSubmit={(label, specs) => onSave(() => call("edit_unit", { unitId: unit.id, label, specs }))}
+      />
+    </SlideOver>
   );
 }
 
@@ -280,10 +402,10 @@ function UnitForm({ title, initial, busy, onSubmit, onCancel }: UnitFormProps) {
         <input value={notes} onChange={(event) => setNotes(event.target.value)} />
       </label>
       <div className="properties-form-actions">
-        <button type="submit" disabled={busy}>
+        <button type="submit" className="btn-primary" disabled={busy}>
           {title}
         </button>
-        <button type="button" onClick={onCancel} disabled={busy}>
+        <button type="button" className="btn-secondary" onClick={onCancel} disabled={busy}>
           Cancel
         </button>
       </div>

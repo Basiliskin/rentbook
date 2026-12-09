@@ -1,0 +1,49 @@
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.15rem 0.6rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  vertical-align: middle;
+}
+
+.pill::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.pill-active {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.pill-signed {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.pill-draft {
+  background: #f1f5f9;
+  color: var(--ink-2);
+}
+
+.pill-ended,
+.pill-cancelled {
+  background: #f1f5f9;
+  color: var(--ink-3);
+}
+
+.pill-holdover {
+  background: var(--bad-soft);
+  color: var(--bad);
+}
+
+.pill-vacant {
+  background: var(--warn-soft);
+  color: var(--warn);
+}

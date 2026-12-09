@@ -3,13 +3,24 @@ import {
   errorKind,
   errorMessage,
   type ErrorKind,
+  type LeaseRowDto,
   type TenantDto,
   type TenantFields,
 } from "../ipc/contract";
 import type { Call } from "../ipc/invoke";
+import { currentLeaseCount } from "./leaseDisplay";
+import { SlideOver } from "./SlideOver";
 
 interface TenantsScreenProps {
   call: Call;
+  openRequest?: number;
+}
+
+type Panel = { kind: "addTenant" } | { kind: "editTenant"; tenantId: number };
+
+interface Records {
+  tenants: TenantDto[];
+  leases: LeaseRowDto[];
 }
 
 const REFUSALS: Partial<Record<ErrorKind, string>> = {
@@ -21,92 +32,155 @@ function refusalText(failure: unknown): string {
   return REFUSALS[errorKind(failure)] ?? errorMessage(failure);
 }
 
-export function TenantsScreen({ call }: TenantsScreenProps) {
-  const [tenants, setTenants] = useState<TenantDto[] | null>(null);
-  const [editingId, setEditingId] = useState<number | null>(null);
-  const [error, setError] = useState<string | null>(null);
+export function TenantsScreen({ call, openRequest = 0 }: TenantsScreenProps) {
+  const [records, setRecords] = useState<Records | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const [refusal, setRefusal] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const reload = useCallback(async () => {
-    setTenants(await call("list_tenants"));
+    const [tenants, leases] = await Promise.all([call("list_tenants"), call("list_leases")]);
+    setRecords({ tenants, leases });
   }, [call]);
 
   useEffect(() => {
-    reload().catch((failure) => setError(errorMessage(failure)));
+    reload().catch((failure) => setLoadError(errorMessage(failure)));
   }, [reload]);
+
+  const openPanel = useCallback((next: Panel) => {
+    setRefusal(null);
+    setPanel(next);
+  }, []);
+
+  useEffect(() => {
+    if (openRequest > 0) openPanel({ kind: "addTenant" });
+  }, [openRequest, openPanel]);
+
+  const closePanel = () => {
+    setRefusal(null);
+    setPanel(null);
+  };
 
   const save = async (change: () => Promise<unknown>) => {
     setBusy(true);
-    setError(null);
+    setRefusal(null);
     try {
       await change();
-      setEditingId(null);
-      await reload();
-      return true;
     } catch (failure) {
-      setError(refusalText(failure));
-      return false;
-    } finally {
+      setRefusal(refusalText(failure));
       setBusy(false);
+      return;
     }
+    setPanel(null);
+    setBusy(false);
+    await reload().catch((failure) => setLoadError(errorMessage(failure)));
   };
 
-  const startEditing = (tenantId: number | null) => {
-    setError(null);
-    setEditingId(tenantId);
-  };
+  const editing =
+    panel?.kind === "editTenant"
+      ? records?.tenants.find((tenant) => tenant.id === panel.tenantId)
+      : undefined;
 
   return (
     <section className="tenants" aria-labelledby="tenants-title">
-      <h2 id="tenants-title">Tenants</h2>
-      {error && (
+      <h2 id="tenants-title" className="tenants-title">
+        Tenants
+      </h2>
+      {loadError && (
         <p className="tenants-error" role="alert">
-          {error}
+          {loadError}
         </p>
       )}
-      {tenants === null ? (
-        !error && <p>Loading…</p>
+      {records === null ? (
+        !loadError && <p>Loading…</p>
+      ) : records.tenants.length === 0 ? (
+        <p>No tenants yet.</p>
       ) : (
-        <>
-          {tenants.length === 0 && <p>No tenants yet.</p>}
-          <ul className="tenants-list">
-            {tenants.map((tenant) => (
-              <li key={tenant.id} className="tenant">
-                {editingId === tenant.id ? (
-                  <TenantForm
-                    key={tenant.id}
-                    title={`Edit tenant ${tenant.displayName}`}
-                    initial={tenant}
-                    busy={busy}
-                    onCancel={() => startEditing(null)}
-                    onSubmit={(fields) =>
-                      save(() => call("edit_tenant", { tenantId: tenant.id, ...fields }))
-                    }
-                  />
-                ) : (
-                  <>
-                    <span className="tenant-name">{tenant.displayName}</span>
-                    <span className="tenant-contact">
-                      {[tenant.phone, tenant.email].filter(Boolean).join(" · ")}
-                    </span>
-                    {tenant.notes && <span className="tenant-notes">{tenant.notes}</span>}
-                    <button type="button" onClick={() => startEditing(tenant.id)}>
-                      Edit tenant {tenant.displayName}
-                    </button>
-                  </>
-                )}
-              </li>
-            ))}
-          </ul>
+        <section className="card flush">
+          <table className="table" aria-label="Tenants">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Phone</th>
+                <th>Email</th>
+                <th className="num">Leases</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {records.tenants.map((tenant) => (
+                <TenantRow
+                  key={tenant.id}
+                  tenant={tenant}
+                  leaseCount={currentLeaseCount(tenant.id, records.leases)}
+                  onEdit={() => openPanel({ kind: "editTenant", tenantId: tenant.id })}
+                />
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
+      {panel?.kind === "addTenant" && (
+        <SlideOver title="Add tenant" refusal={refusal} onClose={closePanel}>
           <TenantForm
             title="Add tenant"
             initial={null}
             busy={busy}
+            onCancel={closePanel}
             onSubmit={(fields) => save(() => call("add_tenant", fields))}
           />
-        </>
+        </SlideOver>
+      )}
+      {editing && (
+        <SlideOver
+          title={`Edit tenant ${editing.displayName}`}
+          refusal={refusal}
+          onClose={closePanel}
+        >
+          <TenantForm
+            key={editing.id}
+            title={`Edit tenant ${editing.displayName}`}
+            initial={editing}
+            busy={busy}
+            onCancel={closePanel}
+            onSubmit={(fields) => save(() => call("edit_tenant", { tenantId: editing.id, ...fields }))}
+          />
+        </SlideOver>
       )}
     </section>
+  );
+}
+
+interface TenantRowProps {
+  tenant: TenantDto;
+  leaseCount: number;
+  onEdit: () => void;
+}
+
+function TenantRow({ tenant, leaseCount, onEdit }: TenantRowProps) {
+  return (
+    <tr>
+      <td className="strong">
+        <span className="avatar" aria-hidden="true">
+          {Array.from(tenant.displayName)[0]}
+        </span>
+        <span>{tenant.displayName}</span>
+      </td>
+      <td className="muted">{tenant.phone ?? "—"}</td>
+      <td className="muted">{tenant.email ?? "—"}</td>
+      <td className="num">{leaseCount}</td>
+      <td className="num">
+        <button
+          type="button"
+          className="btn-ghost"
+          aria-label={`Edit tenant ${tenant.displayName}`}
+          onClick={onEdit}
+        >
+          Edit
+        </button>
+      </td>
+    </tr>
   );
 }
 
@@ -114,8 +188,8 @@ interface TenantFormProps {
   title: string;
   initial: TenantDto | null;
   busy: boolean;
-  onSubmit: (fields: TenantFields) => Promise<boolean>;
-  onCancel?: () => void;
+  onSubmit: (fields: TenantFields) => Promise<void>;
+  onCancel: () => void;
 }
 
 const optional = (text: string) => (text.trim() === "" ? null : text);
@@ -126,25 +200,19 @@ function TenantForm({ title, initial, busy, onSubmit, onCancel }: TenantFormProp
   const [email, setEmail] = useState(initial?.email ?? "");
   const [notes, setNotes] = useState(initial?.notes ?? "");
 
-  const submit = async (event: FormEvent) => {
+  const submit = (event: FormEvent) => {
     event.preventDefault();
-    const saved = await onSubmit({
+    void onSubmit({
       displayName,
       phone: optional(phone),
       email: optional(email),
       notes: optional(notes),
     });
-    if (saved && initial === null) {
-      setDisplayName("");
-      setPhone("");
-      setEmail("");
-      setNotes("");
-    }
   };
 
   return (
-    <form className="tenants-form" aria-label={title} onSubmit={submit}>
-      <label>
+    <form className="slide-over-form" aria-label={title} onSubmit={submit}>
+      <label className="span2">
         Display name
         <input value={displayName} onChange={(event) => setDisplayName(event.target.value)} />
       </label>
@@ -166,19 +234,17 @@ function TenantForm({ title, initial, busy, onSubmit, onCancel }: TenantFormProp
           onChange={(event) => setEmail(event.target.value)}
         />
       </label>
-      <label>
+      <label className="span2">
         Notes
-        <textarea rows={2} value={notes} onChange={(event) => setNotes(event.target.value)} />
+        <textarea rows={3} value={notes} onChange={(event) => setNotes(event.target.value)} />
       </label>
-      <div className="tenants-form-actions">
-        <button type="submit" disabled={busy}>
-          {title}
+      <div className="tenants-form-actions span2">
+        <button type="submit" className="btn-primary" disabled={busy}>
+          Save tenant
         </button>
-        {onCancel && (
-          <button type="button" onClick={onCancel} disabled={busy}>
-            Cancel
-          </button>
-        )}
+        <button type="button" className="btn-secondary" onClick={onCancel} disabled={busy}>
+          Cancel
+        </button>
       </div>
     </form>
   );

@@ -1,5 +1,11 @@
 @import "./tokens.css";
 @import "./base.css";
+@import "./components/buttons.css";
+@import "./components/slide-over.css";
+@import "./components/card.css";
+@import "./components/table.css";
+@import "./components/pill.css";
+@import "./components/avatar.css";
 @import "./screens/setup.css";
 @import "./screens/unlock.css";
 @import "./screens/properties.css";

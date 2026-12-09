@@ -43,6 +43,8 @@ beforeEach(() => {
     if (handler) return handler();
     if (command === "session_state") return Promise.resolve(status);
     if (command === "list_properties") return Promise.resolve([]);
+    if (command === "list_tenants") return Promise.resolve([]);
+    if (command === "list_leases") return Promise.resolve([]);
     if (command === "get_overview_summary") return Promise.resolve(SUMMARY);
     if (OPENING_COMMANDS.includes(command)) return Promise.resolve({ activationWarning: null });
     return Promise.resolve(undefined);
@@ -190,4 +192,19 @@ test("locking and unlocking again opens a fresh shell on Overview", async () => 
   await act(async () => {});
   await unlockWithPassword();
   expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Overview");
+});
+
+test("a Locked refusal while saving from the Add property panel returns to Unlock with no panel left", async () => {
+  handlers.add_property = () => Promise.reject({ kind: "Locked", message: "the vault is locked" });
+  await launch();
+  fireEvent.click(screen.getByRole("button", { name: "Properties" }));
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: "+ Add property" }));
+  expect(screen.getByRole("dialog", { name: "Add property" })).not.toBeNull();
+
+  fireEvent.submit(screen.getByRole("form", { name: "Add property" }));
+  await act(async () => {});
+  expect(calls("add_property")).toBe(1);
+  expect(heading("Unlock Rentbook")).not.toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
 });

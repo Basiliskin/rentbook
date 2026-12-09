@@ -154,3 +154,59 @@ test("going back to Overview moves the breadcrumb and title with it", async () =
   expectActivePage("Overview");
   expect(await screen.findByText("Needs your attention")).not.toBeNull();
 });
+
+const headerAction = () => screen.queryByRole("button", { name: "+ Add property" });
+
+test("the Properties page offers '+ Add property' in the header and Overview does not", async () => {
+  renderShell(() => new Promise(() => {}));
+  expect(headerAction()).toBeNull();
+  fireEvent.click(navButton("Properties"));
+  expect(headerAction()).not.toBeNull();
+});
+
+test("'+ Add property' opens the Add property panel, and again after it is closed", async () => {
+  renderShell(() => new Promise(() => {}));
+  fireEvent.click(navButton("Properties"));
+  await screenHeading("Properties");
+
+  fireEvent.click(headerAction() as HTMLElement);
+  expect(await screen.findByRole("dialog", { name: "Add property" })).not.toBeNull();
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+
+  fireEvent.click(headerAction() as HTMLElement);
+  expect(await screen.findByRole("dialog", { name: "Add property" })).not.toBeNull();
+});
+
+test("coming back to Properties after using '+ Add property' opens no panel by itself", async () => {
+  renderShell(() => new Promise(() => {}));
+  fireEvent.click(navButton("Properties"));
+  fireEvent.click(headerAction() as HTMLElement);
+  await screen.findByRole("dialog", { name: "Add property" });
+  fireEvent.keyDown(window, { key: "Escape" });
+
+  fireEvent.click(navButton("Overview"));
+  fireEvent.click(navButton("Properties"));
+  await screenHeading("Properties");
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("the Tenants page offers '+ Add tenant' in the header, which opens the Add tenant panel", async () => {
+  renderShell(() => new Promise(() => {}));
+  fireEvent.click(navButton("Tenants"));
+  await screenHeading("Tenants");
+  expect(headerAction()).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "+ Add tenant" }));
+  expect(await screen.findByRole("dialog", { name: "Add tenant" })).not.toBeNull();
+});
+
+test("the Leases page offers '+ Draft lease' in the header, which opens the Draft lease panel", async () => {
+  renderShell(() => new Promise(() => {}));
+  fireEvent.click(navButton("Leases"));
+  await screenHeading("Leases");
+  expect(screen.queryByRole("button", { name: "+ Add tenant" })).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "+ Draft lease" }));
+  expect(await screen.findByRole("dialog", { name: "Draft lease" })).not.toBeNull();
+});

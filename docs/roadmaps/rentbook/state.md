@@ -25,3 +25,5 @@
 - 2026-12-09 | horizon 11 | completed | 6 phases, 0 amendments, 0 overrides; manual tauri:dev check (needs-review flow, new refusals, h10 Leases flow) still owed by the user
 - 2026-12-09 | horizon 12 | planned | 4 phases (sidebar-dashboard); gate passed after direct fixes: 0 blockers, 1 major fixed (summary phase marked one small cross-cutting slice), 0 minors left
 - 2026-12-09 | horizon 12 | completed | 4 phases (sidebar shell, Overview summary query+command, Overview page); 1 amendment, 0 overrides; manual tauri:dev dashboard check owed
+- 2026-12-09 | horizon 13 | planned | 5 phases (panel-and-page-restyles); gate passed after direct fixes: 0 blockers, 1 major fixed (needs-review test ports must reopen the panel), 1 minor fixed, 4 minors accepted
+- 2026-12-09 | horizon 13 | completed | 5 phases, 0 amendments, 0 overrides; manual tauri:dev run of panel and three pages still pending (user)
