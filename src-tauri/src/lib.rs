@@ -2,6 +2,7 @@
 
 mod clock;
 pub mod commands;
+pub mod countries;
 pub mod error;
 pub mod session;
 

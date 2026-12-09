@@ -9,6 +9,7 @@ import {
   type TenantDto,
 } from "../ipc/contract";
 import type { Call } from "../ipc/invoke";
+import { formatAddress } from "./address";
 
 interface LeasesScreenProps {
   call: Call;
@@ -27,6 +28,7 @@ const REFUSALS: Partial<Record<ErrorKind, string>> = {
   UnknownTenant: "One of the chosen tenants is no longer on record. Choose the tenants again.",
   InvalidDueDay: "The due day must be between 1 and 28.",
   InvalidTerm: "The lease must end after it starts.",
+  NoTenants: "A lease needs at least one tenant.",
   InvalidTransition:
     "Only a draft lease can be signed, and only a signed lease that has not started yet can be cancelled.",
 };
@@ -55,7 +57,7 @@ function unitName(properties: PropertyDto[], unitId: number): string {
   for (const property of properties) {
     const unit = property.units.find((candidate) => candidate.id === unitId);
     if (unit) {
-      return `${property.addressLines[0] ?? ""} — ${unit.label}`;
+      return `${formatAddress(property.address)} — ${unit.label}`;
     }
   }
   return `Unit ${unitId}`;

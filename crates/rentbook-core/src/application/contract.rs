@@ -17,7 +17,9 @@ use crate::properties::application::{
     add_property, add_unit, PropertyRepositoryError, RepositoryUnitLookup, UnitLookup,
     UnitLookupError,
 };
-use crate::properties::domain::{Address, Property, PropertyParts, UnitParts, UnitSpecs};
+use crate::properties::domain::{
+    Property, PropertyAddress, PropertyAddressParts, PropertyParts, UnitParts, UnitSpecs,
+};
 use crate::shared::{
     Currency, DateRange, LeaseId, Money, PropertyId, RentPeriod, TenantId, UnitId,
 };
@@ -496,10 +498,32 @@ pub fn all_ledgers_exclude_saves_from_a_failed_command<H: UnitOfWorkHarness>() {
         .unwrap();
 }
 
+/// Odd ids carry an address awaiting review with old lines kept; even ids a complete one.
 fn property(raw: u64, units: &[(u64, &str)]) -> Property {
+    let address = if raw % 2 == 1 {
+        PropertyAddressParts {
+            street: format!("{raw} Herzl St"),
+            house_number: None,
+            city: String::new(),
+            postal_code: None,
+            country: String::new(),
+            needs_review: true,
+            preserved_lines: vec!["Flat 4".into(), "Haifa".into()],
+        }
+    } else {
+        PropertyAddressParts {
+            street: "Herzl St".into(),
+            house_number: Some(raw.to_string()),
+            city: "Haifa".into(),
+            postal_code: Some("3100000".into()),
+            country: "IL".into(),
+            needs_review: false,
+            preserved_lines: Vec::new(),
+        }
+    };
     Property::restore(PropertyParts {
         id: PropertyId::from_raw(raw),
-        address_lines: vec![format!("{raw} Herzl St"), "Haifa".into()],
+        address,
         units: units
             .iter()
             .map(|&(unit, label)| UnitParts {
@@ -746,7 +770,7 @@ pub fn draft_lease_sees_a_unit_and_tenant_added_earlier_in_the_same_run<H: UnitO
     let lease_id = harness
         .run(
             |tx| {
-                let address = Address::new(vec!["1 Herzl St".into()])?;
+                let address = PropertyAddress::new("Herzl St", Some("1"), "Haifa", None, "IL")?;
                 let property_id = add_property(tx.properties(), address)?;
                 let unit_id = add_unit(tx.properties(), property_id, "A", UnitSpecs::default())?;
                 let details = TenantDetails {

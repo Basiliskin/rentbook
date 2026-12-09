@@ -1,0 +1,1294 @@
+{
+  "task": "Fix stored data shapes before lease end/renewal: structured property address (street, house number, city, postal code, country) in core, a store migration for existing address lines, and the Properties and Leases screens; unit specs (beds, baths, area) validated in Rust with clear error messages instead of a generic failure; a lease must have at least one tenant (core rule); light email format check for tenants",
+  "analysis": {
+    "objective": "Before the lease end/renewal horizon, reshape stored records in rentbook-core, rentbook-store and the app. Property gets a structured Address (street, house number, city, postal code, country code), and store migration 0006 converts existing address lines and flags those properties \"needs review\". Unit specs (beds, baths, area) are validated in Rust, with a clear error for each case. Every lease, draft_renewal included, needs at least one tenant. Tenant email gets a light format check. The Properties, Leases and Tenants screens show the new shapes and the specific errors.",
+    "successDefinition": "Done means all of these hold: (1) rentbook-core holds the structured Address with country as a country code. Street, city and country are required; house number and postal code are optional. Unit-spec ranges, the at-least-one-tenant rule (Lease::draft and Lease::draft_renewal) and the light tenant email format check are domain rules. Each refused input gives its own module-local error variant (PropertiesError / LeasingError), and each rule has an INV-id-named unit test plus a proptest where meaningful, with invented fixtures only. (2) These new rules run only on the save path: add/edit property, add/edit unit, add/edit tenant, draft lease, draft renewal. The restore constructors (Property/Tenant/Lease::restore) keep re-checking only the invariants they already check. A test proves that a stored legacy record still loads: a zero-tenant lease, a malformed email, or an incomplete or needs-review address. (3) Store migration 0006 converts every existing property. Address line 1 goes into street. The remaining lines are kept unchanged in a preserved field, nothing is lost, and the property is flagged needs-review. No city or country is guessed. The migration is idempotent (INV-S5 style test), does not collide with vault migration numbers, and also converts the old address rows of an imported older export when that profile is unlocked. (4) The SQLite and in-memory unit of work both pass the shared unit-of-work contract suite with the new Property shape, and next_id semantics are unchanged. (5) The Tauri DTOs no longer fail at deserialization on out-of-range beds, baths or area. Out-of-range values reach Rust validation and come back as specific ErrorKinds with clear, id-free messages, not the Domain catch-all, and Rust command tests cover this. The country list lives in src-tauri, like the currency list, and is exposed to the UI. (6) The Properties screen edits the structured address with a country picker, shows the needs-review flag and the preserved old lines, and clears the flag when the user saves a complete address. The Leases screen labels a property from its structured address, not addressLines[0], and refuses a draft with no tenant using the specific error. The Tenants screen shows the email-format error. Vitest covers each with invoke mocked. (7) Repo gates g4 and g14 pass: cargo build, test --workspace, clippy -D warnings, fmt --check; npm typecheck, test, build. The g13 command-list test passes if a command (such as a country list) is added. A manual tauri:dev run confirms that a migrated property, a needs-review edit and the new error messages work.",
+    "assumptions": [
+      "Confirmed by the user: the at-least-one-tenant rule applies to draft_renewal too. This supersedes horizon 10's \"draft_renewal unchanged for now\". The known gap of unknown-unit/unknown-tenant checks in draft_renewal is still not part of this work.",
+      "Confirmed by the user: new rules are checked at save time only, never on restore/load. This narrows the horizon 6 rule \"restore re-checks invariants\" to the invariants restore already checks.",
+      "\"Needs review\" is stored on the Property aggregate in core (for example a flag plus the preserved extra lines), so the Properties screen can show it and a successful edit with a complete address clears it. It is not stored only as a UI or store concern.",
+      "Before a needs-review property has been edited, its street holds the old line 1, and city and country may be empty. Restore accepts this because address completeness is a save-time rule. The new Address type therefore has a legacy/incomplete state that restore can build but the add/edit use cases cannot produce.",
+      "A property that has no address lines at all (if any exist) migrates with an empty street and the needs-review flag set. The migration never fails on it.",
+      "The country list is a fixed static list of ISO 3166-1 alpha-2 codes in src-tauri, mirroring the currency list. Core stores and validates a code as a short uppercase string, not against the full list, so core gets no new dependencies (g1).",
+      "Unit-spec limits will be set at plausible bounds, since no figures were supplied: beds 0–50, baths 0–50, area_sqm 1–100000. Beds and baths stay whole numbers, and the stored beds/baths format does not change.",
+      "The Tauri DTOs take beds, baths and area in a wider numeric type, so out-of-range values reach Rust validation and are not rejected by serde.",
+      "The light email check is structural only: trimmed, exactly one '@', a non-empty local part, a domain containing a dot, and no whitespace. It is written by hand with no regex or validation crate. An empty email still means \"no email\".",
+      "New Tauri ErrorKinds are added per screen as first used, following the horizon 10 pattern. Error messages stay redacted and id-free.",
+      "Exports are encrypted copies of the database, so an old export imported into a fresh profile gets migration 0006 the first time it is unlocked. The snapshot format does not change."
+    ],
+    "risks": [
+      "Conflict with a binding decision: horizon 6 says restore constructors re-check invariants. The user confirmed that the new rules skip restore. If an implementer adds them to restore anyway, existing vaults with zero-tenant leases, malformed emails or migrated incomplete addresses fail to load and lock the user out. Load-tolerance tests are needed to prevent this.",
+      "Conflict with a binding decision: horizon 10 left draft_renewal unchanged. The user's confirmed answer supersedes it for the tenant rule only. The plan must not also pull in the deferred unknown-unit/tenant checks for draft_renewal.",
+      "Reordering: horizon 10 promised end, rent change and renewal UI as the next horizon. This work sits in front of it, so the decisions log and state must record the change.",
+      "Migration 0006 rewrites property rows inside the vault's single run_migrations path. If it is not idempotent, or if its version number collides with a vault migration, unlock fails (INV-S5). Leaving old properties_address_line rows behind or dropping them carelessly could lose the preserved lines.",
+      "A two-state Address (complete vs legacy/needs-review) can leak. If the use cases accept incomplete addresses, or restore rejects legacy ones, the save-time-only rule is broken in one direction or the other.",
+      "Changing the Property shape touches the repository port, the in-memory fake, the SQLite repository, the shared contract suite (test-support feature) and the object-safe UnitOfWorkTransaction. A missed piece breaks the shared suite on one unit of work.",
+      "If the DTOs are not widened, out-of-range unit specs still fail in serde with the generic error, which defeats the 'clear error messages' goal.",
+      "Clippy -D warnings fails on a pub(crate) item with no non-test caller, such as a legacy-address helper used only by restore.",
+      "The UI depends on the addressLines shape (LeasesScreen's addressLines[0], contract.ts, existing Vitest fixtures). Partial updates break typecheck or tests.",
+      "The manual tauri:dev check of leases still owed from horizon 10 could reveal unrelated lease-screen bugs during this horizon's manual run.",
+      "An email check that is too strict could refuse real addresses on save. It must stay light."
+    ],
+    "outOfScope": [
+      "Ending a lease, changing rent and the renewal UI: these are the next horizon. This work only prepares the data shapes for them.",
+      "Unknown-unit or unknown-tenant checks in draft_renewal: a known gap that was deferred. Only the at-least-one-tenant rule reaches draft_renewal.",
+      "Checking the new rules on restore/load, or blocking the app on legacy records: the user confirmed save-time only, so nobody is locked out of the vault.",
+      "Automatically splitting old address lines into city, postal code or country: the user ruled out best-guess parsing, and a person completes these on the Properties screen.",
+      "Half baths or any change to how beds/baths are stored: the user confirmed whole numbers and no format change.",
+      "Address validation per country (postal-code formats, street directories, geocoding): only completeness and a code from the fixed country list are required. Real address validation would need external data or network access, which the app forbids.",
+      "Full RFC 5322 email validation, or checking that an email can actually receive mail: the task asks for a light format check, and the app makes no network calls.",
+      "Localising country names, or a country list kept in core or the UI: the list lives in src-tauri like currencies, and core stores only the code.",
+      "Deleting properties, units or tenants, and discarding Draft leases on screen: the add/edit-only scope from horizon 10 is unchanged.",
+      "A bulk 'fix all needs-review properties' wizard or CSV import of addresses: properties are fixed one at a time on the existing Properties screen, and CSV import is deferred.",
+      "Extending the export/import round-trip test (INV-S14) to seed properties and tenants: deferred until a vault/export change touches it. Migrating old imports is covered by the unlock migration path.",
+      "Resolving older horizon blockers (activation skipping on one_active_lease_per_unit, horizon 5/6 open questions): not data-shape work.",
+      "Moving the LeaseTermsQuery/LastPostedRentPeriodQuery ports to module-local errors, and replacing the in-memory fakes with generic ones: deferred refactors that do not depend on this work."
+    ],
+    "domainShape": "business",
+    "domainShapeReason": "The work is about domain rules a landlord would recognise: what a valid property address is, plausible unit specs, every lease needing a tenant, and a valid tenant email. The store migration and screen changes only carry those rules through.",
+    "ubiquitousLanguage": [
+      {
+        "term": "Property address",
+        "meaning": "The structured location of a Property: street, optional house number, city, optional postal code, and a country code. Street, city and country are required when saving."
+      },
+      {
+        "term": "Country code",
+        "meaning": "The code for a country chosen from the fixed list kept in the app. It is the only form in which core stores a country."
+      },
+      {
+        "term": "Needs review",
+        "meaning": "A flag on a Property whose address was migrated from free-text lines. Its old extra lines are preserved and it stays flagged until the user saves a complete address on the Properties screen."
+      },
+      {
+        "term": "Unit specs",
+        "meaning": "A unit's beds, baths (whole numbers) and area in square metres. Each is checked against a plausible range in Rust, and each refusal gives its own clear error."
+      },
+      {
+        "term": "Lease tenants",
+        "meaning": "The tenants named on a lease. Every lease, draft renewals included, must have at least one when it is drafted or edited."
+      },
+      {
+        "term": "Tenant email",
+        "meaning": "A tenant's optional contact email. When given, it must pass a light format check on save."
+      },
+      {
+        "term": "Save-time rule",
+        "meaning": "A rule checked only when adding or editing a record, never when restoring a stored record, so old vault data still loads."
+      },
+      {
+        "term": "Address migration",
+        "meaning": "Store migration 0006. It moves line 1 of each existing free-text address into street, keeps the other lines, and flags the property needs-review."
+      },
+      {
+        "term": "Leasing",
+        "meaning": "The bounded context owning leases, lease tenants and tenant details."
+      }
+    ]
+  },
+  "discoveryFindings": [
+    {
+      "area": "needs: Property/Address domain shape in core",
+      "finding": "present, but it is the old shape. crates/rentbook-core/src/properties/domain/property.rs (357 lines) has `Address { lines: Vec<String> }`: Address::new trims lines, drops blank ones and returns EmptyAddress if none are left, and lines() returns &[String]. PropertyParts is { id, address_lines: Vec<String>, units: Vec<UnitParts> }. Property::new(id, Address), edit_address(Address) cannot fail, and there is no needs-review state. Re-exports are in properties/domain/mod.rs.",
+      "filePath": "crates/rentbook-core/src/properties/domain/property.rs",
+      "implication": "Replace Address with structured fields: street, house number?, city, postal code?, country code. It needs two construction paths: a validated one for add/edit and a lenient one for restore (legacy or incomplete). PropertyParts needs street/house_number/city/postal_code/country plus needs_review and preserved legacy lines. edit_address must clear needs_review. Keep the legacy constructor reachable from non-test code (Property::restore and the store) or clippy -D warnings fails."
+    },
+    {
+      "area": "conflict: Property::restore re-runs add_unit",
+      "finding": "Property::restore rebuilds units by calling property.add_unit(unit.id, &unit.label, unit.specs). If the new unit-spec range checks go into add_unit/edit_unit, restore checks them too, which breaks the save-time-only rule. Stored beds/baths up to 255 or area up to u32::MAX would then fail to load, and SqlitePropertyRepository turns that into a Storage error.",
+      "filePath": "crates/rentbook-core/src/properties/domain/property.rs",
+      "implication": "Check unit-spec ranges in the add_unit/edit_unit path only, for example a private push_unit used by restore with a separate validate step, or a UnitSpecs::validated constructor called by the use cases. Add a test that restores a unit with out-of-range specs and passes."
+    },
+    {
+      "area": "conflict: Tenant::restore runs the same normalization as Tenant::new",
+      "finding": "Tenant::restore(parts) is just Self::new(parts.id, parts.details), and new and edit both call normalized(), which trims values and refuses a blank name. If the email check goes into normalized(), restore checks it too.",
+      "filePath": "crates/rentbook-core/src/leasing/domain/tenant.rs",
+      "implication": "Put the email format check in Tenant::new and Tenant::edit, or in a separate save-time function, but not in the path restore uses. Restore must keep only the EmptyTenantName check. Add a test that a stored tenant with a malformed email still restores. tenant.rs is 164 lines."
+    },
+    {
+      "area": "needs: Lease::draft/draft_renewal/restore entry points",
+      "finding": "present. lease.rs (1299 lines): draft(new) and draft_renewal(prior_id, new) both call the private build(new, renewed_from_id), which runs check_terms and RentSchedule::new. Lease::restore is a separate path that uses check_terms, check_ending and a renewed-from-self check, and it puts tenant_ids in unchecked. Neither path checks tenant_ids today.",
+      "filePath": "crates/rentbook-core/src/leasing/domain/lease.rs",
+      "implication": "Add the at-least-one-tenant check inside build(), so both draft and draft_renewal get it and restore stays untouched. Add a new LeasingError variant (for example NoTenants) in leasing/domain/errors.rs. lease.rs is already the second-largest core file, so put the new tests in a focused module or keep them small."
+    },
+    {
+      "area": "needs: draft_lease/draft_renewal use cases",
+      "finding": "present. leasing/application/use_cases.rs: draft_lease checks unit_exists and then each tenant through TenantRepository.get, so an empty tenant_ids skips the loop and the lease is inserted with zero tenants. draft_renewal only calls load(prior) and then inserts Lease::draft_renewal. Its doc comment says the unit and tenant checks are deliberately skipped because no app command drafts renewals yet.",
+      "filePath": "crates/rentbook-core/src/leasing/application/use_cases.rs",
+      "implication": "A domain rule in Lease::build covers both use cases with no use-case change. Keep draft_renewal's existing doc comment about the deferred unit and tenant existence checks."
+    },
+    {
+      "area": "needs: LeasingError variants",
+      "finding": "present. errors.rs has NonPositiveRent, RentCurrencyMismatch, RetroactiveRentChange, RentChangeNotAfterLatest, TermStartNotBeforeEnd, ActualEndBeforeTermStart, InvalidDueDay, NegativeDeposit, InvalidTransition, LeaseOverlap, NotARenewalOf, EmptyTenantName, UnknownUnit, UnknownTenant, InconsistentParts, Period. There is no tenant-count or email variant. PropertiesError has EmptyAddress, EmptyUnitLabel, DuplicateUnitLabel, DuplicateUnitId and UnknownUnit only.",
+      "filePath": "crates/rentbook-core/src/leasing/domain/errors.rs",
+      "implication": "Add LeasingError::NoTenants and LeasingError::InvalidTenantEmail. Add PropertiesError variants for each refusal: missing street, missing city, missing or invalid country code, beds/baths/area out of range. EmptyAddress may become obsolete; remove it together with its error.rs mapping and its test."
+    },
+    {
+      "area": "needs: zero-tenant fixtures that the new rule would break",
+      "finding": "present, and none were found. Every Lease::draft/NewLease fixture in core, store and src-tauri tests uses at least one tenant. The proptest in tests/lease_restore_properties.rs:76 generates tenants with vec(1u64..50, 1..4). No UI fixture uses tenantIds: [].",
+      "filePath": "crates/rentbook-core/tests/lease_restore_properties.rs",
+      "implication": "Expect no fixture churn from the tenant rule. The legacy load-tolerance test has to build a zero-tenant lease through Lease::restore (LeaseParts.tenant_ids = vec![]) or through raw SQL in the store."
+    },
+    {
+      "area": "needs: LeasesScreen tenant picking",
+      "finding": "present. In the DraftForm in LeasesScreen.tsx (332 lines), the UI already refuses a submit with zero tenants: `if (unitId === \"\" || tenantIds.length === 0) onInvalid(\"Choose a unit and at least one tenant.\")`, so the UI cannot send zero tenants today. Draft refusals go through a REFUSALS: Partial<Record<ErrorKind,string>> map. unitName() labels a unit `${property.addressLines[0] ?? \"\"} — ${unit.label}`.",
+      "filePath": "ui/src/screens/LeasesScreen.tsx",
+      "implication": "The Rust rule is the real guard. Covering the new ErrorKind (for example NoTenants) in Vitest means mocking draft_lease to reject with it. The client-side precheck can stay, but the task wants the specific error surfaced, so add a REFUSALS entry and a test. Replace addressLines[0] with a label built from the structured address (street + house number, city)."
+    },
+    {
+      "area": "needs: UnitSpecs validation and DTO width",
+      "finding": "Rust has no unit-spec validation. UnitSpecs is { beds: Option<u8>, baths: Option<u8>, area_sqm: Option<u32>, notes }. The Tauri UnitSpecsDto (commands/properties.rs) derives Serialize and Deserialize with the same u8/u8/u32 types and serves both input and output, so beds of 256 or more, negative numbers or fractions fail in serde before Rust code runs. The UI form allows min 0 and max 255 for beds/baths, and asNumber() can send fractions.",
+      "filePath": "src-tauri/src/commands/properties.rs",
+      "implication": "Split it into an input DTO with wider types (for example Option<i64> or f64 to catch fractions) and keep the output DTO, or widen only the Deserialize side. Convert input to core UnitSpecs with a fallible conversion that returns the specific PropertiesError/ErrorKind. The existing test unit_specs_arrive_from_camel_case_json_with_missing_fields_as_none (tests/commands.rs:839) builds UnitSpecsDto and needs updating. Update the UI number-input min/max to match the new bounds (beds/baths 0–50, area 1–100000)."
+    },
+    {
+      "area": "needs: how serde/arg failures reach the UI",
+      "finding": "present. ui/src/ipc/invoke.ts toCommandError turns any rejection that is not a CommandError into { kind: \"Internal\", message: \"the request could not be completed\" }. Tauri arg-deserialization failures reject with a plain string, so the user sees this generic message today.",
+      "filePath": "ui/src/ipc/invoke.ts",
+      "implication": "This confirms the generic-failure symptom. Fixing it means widening the DTOs, not changing invoke.ts."
+    },
+    {
+      "area": "needs: src-tauri ErrorKind and From<AppError> mapping",
+      "finding": "present. error.rs has `ErrorKind` (WrongPassword … Domain, DuplicateUnitLabel, Validation, LeaseOverlap, UnknownUnit, UnknownTenant, InvalidDueDay, InvalidTerm, InvalidTransition). properties_refusal() maps EmptyAddress, EmptyUnitLabel, DuplicateUnitId and UnknownUnit to Domain, and DuplicateUnitLabel to its own kind. leasing_refusal() maps EmptyTenantName to Validation and sends unmatched variants through `_ =>` to a Domain catch-all. CommandError::new is private, and only `validation(&str)`, `locked`, `wrong_state`, `invalid_currency` and `internal` are public constructors.",
+      "filePath": "src-tauri/src/error.rs",
+      "implication": "Add the new ErrorKinds (for example InvalidAddress or separate MissingStreet/MissingCity/InvalidCountry, InvalidUnitSpecs or per field, NoTenants, InvalidEmail) and explicit match arms with id-free messages. properties_refusal matches exhaustively, so a new PropertiesError variant will not compile without an arm, while leasing_refusal's `_` arm would silently send new leasing variants to Domain. Add explicit arms there. Rust tests app_error_messages_name_no_debug_ids (tests/commands.rs:863) and the Validation assertions (~979–1068, 1386) cover this mapping."
+    },
+    {
+      "area": "guard missing from file: ui/src/ipc/contract.test.ts sync tests",
+      "finding": "stage0-guards does not list contract.test.ts, which enforces four Rust/TS sync rules through npm test. (a) COMMAND_ARG_KEYS must equal the generate_handler! list in lib.rs. (b) Each command's arg keys must equal the camelCased Rust fn parameters, read by regex from src-tauri/src/commands/*.rs. (c) ERROR_KINDS must equal the ErrorKind enum variants in error.rs in the same order, read by the regex /(\\w+),/, so every variant needs a trailing comma. (d) SUPPORTED_CURRENCIES in contract.ts must equal session.rs SUPPORTED_CURRENCIES, read by regex /SUPPORTED_CURRENCIES: \\[&str; \\d+\\] = \\[...\\]/.",
+      "filePath": "ui/src/ipc/contract.test.ts",
+      "implication": "Every new ErrorKind must be added to ERROR_KINDS in contract.ts in the same position. Changed command parameters (for example addressLines replaced by address fields or an `address` struct) must be updated in Commands and COMMAND_ARG_KEYS. A country list mirrored in TS should get an equivalent sync test with a regex-friendly Rust const declaration."
+    },
+    {
+      "area": "conflict: currency list precedent is a static mirror, not a command",
+      "finding": "SUPPORTED_CURRENCIES is `pub const [&str; 3]` in src-tauri/src/session.rs:20 and is used only to validate begin_setup. The UI does not get it through a command. contract.ts keeps its own copy (`export const SUPPORTED_CURRENCIES = [...] as const`), and contract.test.ts reads session.rs as raw text to keep the two in sync. No command returns the currency list.",
+      "filePath": "src-tauri/src/session.rs",
+      "implication": "Following the precedent means a Rust const SUPPORTED_COUNTRIES (ISO alpha-2) in src-tauri, used to validate add/edit_property, a mirrored TS const for the picker, and a contract.test.ts sync test. This needs no new command, so g13 is untouched. If the plan exposes it as a command (for example list_countries) instead, that departs from the precedent and must update build.rs, lib.rs, capabilities/default.json and contract.ts together. Choose one approach explicitly; the analysis wording 'exposed to the UI' fits either."
+    },
+    {
+      "area": "guard g13: command list",
+      "finding": "src-tauri/tests/commands.rs:609 registered_declared_and_permitted_commands_are_the_same_list compares build.rs COMMANDS, the lib.rs generate_handler! list and capabilities/default.json allow-* entries. There are 20 commands today.",
+      "filePath": "src-tauri/tests/commands.rs",
+      "implication": "Changing parameters of add_property/edit_property does not affect g13. Only a new command, such as a country-list command, must be added to all three lists and to contract.ts COMMAND_ARG_KEYS."
+    },
+    {
+      "area": "needs: store migration mechanism",
+      "finding": "present. A Migration is pure SQL, `Migration::new(version, &'static str)` (crates/rentbook-vault/src/migrations/mod.rs), and the vault treats the SQL as opaque. apply() runs each migration not yet listed in schema_migrations with execute_batch inside its own transaction, together with its schema_migrations row, so it runs at most once and rolls back on failure. Store migrations are 2–5 (crates/rentbook-store/src/migrations/mod.rs, `static MIGRATIONS: [Migration; 4]`), and the vault's own list stops at version 1 (LATEST_SCHEMA_VERSION=1), so 6 does not collide. validate_extra requires versions strictly increasing above 1.",
+      "filePath": "crates/rentbook-store/src/migrations/mod.rs",
+      "implication": "0006 must be a single SQL script with no Rust step. Add it as Migration::new(6, include_str!(\"0006_….sql\")) and change the array length to 5. The data change is possible in SQL alone, for example: ALTER TABLE properties_property ADD COLUMN street TEXT NOT NULL DEFAULT '', house_number TEXT, city TEXT NOT NULL DEFAULT '', postal_code TEXT, country TEXT NOT NULL DEFAULT '', needs_review INTEGER NOT NULL DEFAULT 0. Then UPDATE … SET street = COALESCE((SELECT line FROM properties_address_line WHERE property_id = id ORDER BY position LIMIT 1), ''), needs_review = 1. Keep lines with position > 0, either by renaming the table into a preserved-lines table or by copying them and dropping position 0. Positions are 0-based and contiguous because write() enumerates them. Re-running is prevented by schema_migrations, not by the SQL itself."
+    },
+    {
+      "area": "needs: INV-S5-style migration tests",
+      "finding": "present. Vault tests in crates/rentbook-vault/tests/database.rs (inv_s5_running_migrations_twice_records_each_version_once, inv_s5_extra_migrations_run_once, inv_s5_failing_extra_migration_rolls_back_and_is_not_recorded). The store has an upgrade-path precedent: crates/rentbook-store/tests/property_repository.rs:195 a_vault_at_version_three_gains_the_property_and_tenant_tables_on_unlock sets up with &migrations()[..2], locks, then unlocks with the full migrations(). There is also a raw_unit SQL helper for seeding rows directly.",
+      "filePath": "crates/rentbook-store/tests/property_repository.rs",
+      "implication": "For the 0006 test: set up with &migrations()[..4], seed old-shape rows with raw SQL (properties_property plus properties_address_line positions 0..n, including a property with no lines), lock, unlock with migrations(), and assert street = line 1, preserved lines intact, needs_review set, city/country empty, and the property restores through SqlitePropertyRepository. Then lock and unlock again and assert nothing changed and version 6 is recorded once. Name it inv_s5_… or with the next INV-S id (INV-S17) per g10."
+    },
+    {
+      "area": "needs: SQLite supports ALTER TABLE … DROP COLUMN/RENAME",
+      "finding": "likely present. rusqlite =0.43.0 with bundled-sqlcipher-vendored-openssl, and libsqlite3-sys 0.40.0 in Cargo.lock. The bundled SQLCipher 4.x is built on a modern SQLite, newer than 3.35, which supports DROP COLUMN and RENAME COLUMN.",
+      "filePath": "Cargo.lock",
+      "implication": "The migration can use ADD COLUMN or a table rebuild. Note that ADD COLUMN NOT NULL needs a DEFAULT."
+    },
+    {
+      "area": "needs: SqlitePropertyRepository save/load of address",
+      "finding": "present. rebuild() reads address_lines from properties_address_line ORDER BY position into PropertyParts and calls Property::restore. A restore error becomes StoreError::Restore, which reaches callers as PropertyRepositoryError::Storage. write() runs INSERT … ON CONFLICT DO NOTHING on properties_property (id only), deletes and re-inserts the address lines and units inside a savepoint. next_after(table) uses MAX(id) for next_property_id/next_unit_id. The file is 254 lines.",
+      "filePath": "crates/rentbook-store/src/property_repository.rs",
+      "implication": "Change write() to an upsert of the address columns and needs_review on properties_property, for example INSERT … ON CONFLICT(id) DO UPDATE, and to delete and re-insert the preserved legacy lines. Change rebuild() to read them back. next_id semantics stay unchanged because they rely only on MAX(id). Store tests (property_repository.rs fixtures with address_lines: vec![\"12 Herzl St\",\"Apt building B\",\"Haifa\"]; edit_address(Address::new(vec![\"3 Allenby St\"]))) must be rewritten."
+    },
+    {
+      "area": "needs: in-memory property fake and UoW contract suite",
+      "finding": "present. The in-memory UoW (crates/rentbook-core/src/application/unit_of_work.rs) stores whole Property values in a generic Stage<PropertyId, Property> and has no address-specific code. The contract suite (application/contract.rs, behind the test-support feature, 859 lines) builds properties with Property::restore(PropertyParts { address_lines: vec![format!(\"{raw} Herzl St\"), \"Haifa\"] … }) at line ~500 and Address::new(vec![\"1 Herzl St\"]) at ~749. crates/rentbook-store/tests/unit_of_work_contract.rs runs it for SQLite through unit_of_work_contract!(SqliteHarness). The core integration test tests/properties_use_cases.rs has its own Vec-backed Properties fake and an address() helper (Address::new(vec![line])). broken_storage.rs has BrokenProperties.",
+      "filePath": "crates/rentbook-core/src/application/contract.rs",
+      "implication": "Only the fixtures in contract.rs and properties_use_cases.rs need the new Address/PropertyParts shape; the UoW and Stage code stays as is. Because the contract suite asserts committed_properties equality, the SQLite round trip must preserve every new field (needs_review and legacy lines) exactly, or the shared suite fails on SQLite only."
+    },
+    {
+      "area": "needs: every caller of Address::new / address_lines / lines()",
+      "finding": "present. Rust: core property.rs (restore and tests), core contract.rs:502,749, core tests/properties_use_cases.rs:93, store property_repository.rs:91,97–99,145–152, store tests/property_repository.rs:44,108,212, src-tauri commands/properties.rs:20,54–69,109–128,179 (PropertyDto.address_lines plus add_property/edit_property params `address_lines: Vec<String>`), src-tauri tests/commands.rs:107,691,720,813,831 (including JSON {\"addressLines\":[…]}). UI: contract.ts:68,125–126,154–155; PropertiesScreen.tsx:83–105,158,181 (AddressForm textarea, `Units at ${addressLines[0]}` aria-label); LeasesScreen.tsx:58; fixtures in PropertiesScreen.test.tsx:13,59,84,96 and LeasesScreen.test.tsx:11. Migration 0004 created properties_address_line.",
+      "implication": "Order the work so that core, store, src-tauri, then UI each compile and pass tests. If the src-tauri DTO shape changes, contract.ts, both screens and their fixtures must change in the same phase, because contract.test.ts reads Rust param names."
+    },
+    {
+      "area": "needs: Tauri property command params",
+      "finding": "present. add_property(session, address_lines: Vec<String>) and edit_property(session, property_id: u64, address_lines: Vec<String>). The *_in helpers call Address::new inside on_properties. contract.test.ts parses params with the regex /(\\w+):\\s*([^,]+)/, skipping State<…>.",
+      "filePath": "src-tauri/src/commands/properties.rs",
+      "implication": "Pass the structured address either as separate params (street, houseNumber, city, postalCode, country) or as one `address: AddressInput` struct. Both work with the arg-key test as long as COMMAND_ARG_KEYS matches. The country code must be checked against the src-tauri list before core is called, or core checks only the format, as the analysis assumes. properties.rs is 210 lines."
+    },
+    {
+      "area": "needs: tenant email handling end to end",
+      "finding": "present. Core TenantDetails.email is Option<String>; trimmed and blank becomes None (tenant.rs optional()). Store leasing_tenant.email is a TEXT column (0005). The Tauri add_tenant/edit_tenant commands take email: Option<String> as plain params. TenantsScreen.tsx (176 lines) has an Email input with inputMode=\"email\". Its refusalText maps any Validation error to the fixed text \"A tenant needs a name…\".",
+      "filePath": "ui/src/screens/TenantsScreen.tsx",
+      "implication": "An email error mapped to ErrorKind::Validation would show the wrong text, the name-error text. Give it its own ErrorKind (for example InvalidEmail) and a TenantsScreen branch or REFUSALS-style map, with a Vitest case. The existing TenantsScreen.test.tsx:113 expects Validation to show the name text, so keep that path."
+    },
+    {
+      "area": "needs: export/import runs store migrations on unlock",
+      "finding": "present in the vault library. import() (crates/rentbook-vault/src/vault.rs ~500) writes the decrypted DB bytes as they are, and only refuses a manifest.schema_version newer than supported. open_unlocked() runs run_migrations_with(conn, extra) on every unlock, so an imported old export gets 0006 the first time it is unlocked. src-tauri has no import command; only the store test crates/rentbook-store/tests/export_import_round_trip.rs exercises import_with_password_with plus unlock_with_password_with(…, migrations()).",
+      "filePath": "crates/rentbook-vault/src/vault.rs",
+      "implication": "No vault change is needed. If the plan proves the import case, the test must live in rentbook-store, for example export from a vault set up with &migrations()[..4], import, and unlock with migrations(). The analysis marked extending INV-S14 seeding as out of scope, so a dedicated small test is the option that stays in scope."
+    },
+    {
+      "area": "guard g9: store migrations",
+      "finding": "Store migrations 0002–0005 exist, and every app open path uses *_with(rentbook_store::migrations()) (session.rs:134,141,154).",
+      "filePath": "src-tauri/src/session.rs",
+      "implication": "0006 must be added only to rentbook-store's MIGRATIONS array. No open path changes."
+    },
+    {
+      "area": "guard g8: SQL only in rentbook-store",
+      "finding": "Address-line SQL lives only in crates/rentbook-store (property_repository.rs, migrations).",
+      "filePath": "crates/rentbook-store/src/property_repository.rs",
+      "implication": "The migration SQL and new columns stay in rentbook-store. Core keeps no knowledge of migration or legacy rows beyond the needs_review flag and preserved lines on the Property aggregate."
+    },
+    {
+      "area": "guard g1: core dependencies",
+      "finding": "rentbook-core depends only on thiserror and time; proptest is a dev-dependency.",
+      "filePath": "crates/rentbook-core/Cargo.toml",
+      "implication": "Write the email check and country-code format check by hand, with no regex or validator crate. Proptests can use the existing proptest dev-dependency."
+    },
+    {
+      "area": "guard g10: INV-id tests",
+      "finding": "Property invariants in use: only INV-P1. Leasing: INV-L1–L6. No INV ids exist yet for tenant, address or unit spec. Proptest is already used in lease.rs and in tests/*_properties.rs.",
+      "filePath": "crates/rentbook-core/src/properties/domain/property.rs",
+      "implication": "Assign new ids, for example INV-P2 for address completeness, INV-P3 for unit-spec ranges, INV-L7 for at least one tenant, INV-L8 or INV-T1 for email format, and the next security id INV-S17 for migration idempotency if it counts as security. Record them in decisions.md and name the tests with them."
+    },
+    {
+      "area": "guard g4: clippy -D warnings with legacy-only helpers",
+      "finding": "Property::restore and the store are the only non-test callers that would use a lenient or legacy Address constructor.",
+      "filePath": "crates/rentbook-core/src/properties/domain/property.rs",
+      "implication": "Make the legacy constructor pub (it is used across crates by the store through PropertyParts/restore) or private to the module and called by restore, never pub(crate) with only test callers."
+    },
+    {
+      "area": "guard g14: UI gates",
+      "finding": "tsc strict with noUnusedLocals. Vitest mocks call through a vi.fn. Screens receive `call` as a prop.",
+      "filePath": "ui/src/screens/PropertiesScreen.test.tsx",
+      "implication": "Remove addressLines from contract.ts PropertyDto together with every use. Keep ERROR_KINDS order identical to Rust."
+    },
+    {
+      "area": "needs: PropertiesScreen structure for structured address and needs-review",
+      "finding": "present. PropertiesScreen.tsx (299 lines) has an AddressForm with a single textarea split on newline, used for both add and edit (initial: string[]), and a refusalText that only special-cases DuplicateUnitLabel. UnitForm number inputs have beds/baths max 255 and area min 0. There is no country picker, needs-review badge or legacy-lines display.",
+      "filePath": "ui/src/screens/PropertiesScreen.tsx",
+      "implication": "Rewrite AddressForm as structured inputs plus a country <select> fed by a mirrored country const. Show needs-review and preserved lines in the property header. Extend refusalText into a per-ErrorKind map like LeasesScreen REFUSALS. The file will grow, so consider extracting AddressForm into its own file. The aria-label `Units at ${addressLines[0]}` and its test query must change."
+    },
+    {
+      "area": "needs: file sizes of files that will grow",
+      "finding": "property.rs 357, lease.rs 1299, tenant.rs 164, leasing errors.rs 82, properties errors.rs 17, leasing use_cases.rs 835, contract.rs 859, store property_repository.rs 254, src-tauri commands/properties.rs 210, error.rs 207, tests/commands.rs 1492, PropertiesScreen.tsx 299, LeasesScreen.tsx 332, TenantsScreen.tsx 176, contract.ts 186.",
+      "implication": "lease.rs and tests/commands.rs are already large. Put new lease tests in a small focused block, and consider a separate src-tauri test file for the new refusal mappings. property.rs may warrant splitting Address into its own address.rs module."
+    },
+    {
+      "area": "conflict: horizon 10 decision on draft_renewal",
+      "finding": "docs/roadmaps/rentbook/decisions.md:68 records 'draft_renewal unchanged for now — user-confirmed'. The use_cases.rs doc comment repeats it.",
+      "filePath": "docs/roadmaps/rentbook/decisions.md",
+      "implication": "Record a superseding decision for the tenant-count rule only, as the analysis states. Do not add unit or tenant existence checks to draft_renewal."
+    },
+    {
+      "area": "conflict: horizon 10 decision on ErrorKinds and Domain catch-all",
+      "finding": "decisions.md:72 says ErrorKinds are added per screen as first used and everything else maps to the Domain catch-all. EmptyAddress currently maps to Domain with the text 'an address needs at least one non-blank line', and PropertiesScreen.test.tsx:139 asserts that Domain message.",
+      "filePath": "docs/roadmaps/rentbook/decisions.md",
+      "implication": "This is consistent with adding new kinds. Update or remove the EmptyAddress UI test when the variant changes."
+    },
+    {
+      "area": "needs: roadmap state",
+      "finding": "state.md shows horizon 10 completed, with the manual tauri:dev check of leases still owed. The latest commit is 12165ed 'feat: add Properties and Tenants screens…'. The working tree has only docs/roadmaps/rentbook/discoveries.md modified.",
+      "filePath": "docs/roadmaps/rentbook/state.md",
+      "implication": "This work becomes horizon 11. Record the reordering, with end, rent change and renewal UI pushed to horizon 12, in state.md and decisions.md. The manual tauri:dev run can also cover the owed leases check."
+    },
+    {
+      "area": "needs: store unit columns for specs",
+      "finding": "present. properties_unit beds, baths and area_sqm are INTEGER (nullable) and are read back through count_from_sql into u8/u8/u32. A stored value outside the type range becomes MappingError::OutOfRange, which is a Storage error.",
+      "filePath": "crates/rentbook-store/src/mapping/mod.rs",
+      "implication": "Since the stored beds/baths format does not change, keep core UnitSpecs as u8/u8/u32 and put range checks in the domain at save time. No store migration is needed for specs."
+    }
+  ],
+  "repoGuards": [
+    {
+      "id": "g1",
+      "mechanism": "written-rule",
+      "source": "crates/rentbook-core/Cargo.toml; docs/roadmaps/rentbook/decisions.md (horizon 1)",
+      "trigger": "always",
+      "effect": "blocks",
+      "enforces": "rentbook-core's normal deps are only thiserror and time (default-features off); no Tauri, SQLite, network or crypto deps; core never depends on vault, store or the app.",
+      "paths": [
+        "crates/rentbook-core/"
+      ]
+    },
+    {
+      "id": "g2",
+      "mechanism": "written-rule",
+      "source": "crates/rentbook-core/src/lib.rs; crates/rentbook-vault/src/lib.rs; crates/rentbook-store/src/lib.rs:1; src-tauri/src/lib.rs:1",
+      "trigger": "on compile",
+      "effect": "blocks",
+      "enforces": "#![forbid(unsafe_code)] in every crate, including rentbook-app.",
+      "paths": [
+        "crates/",
+        "src-tauri/src/"
+      ]
+    },
+    {
+      "id": "g3",
+      "mechanism": "written-rule",
+      "source": "crates/rentbook-vault/Cargo.toml; crates/rentbook-store/Cargo.toml; src-tauri/Cargo.toml; decisions.md (horizon 6)",
+      "trigger": "always",
+      "effect": "requires",
+      "enforces": "External Rust deps are pinned with exact '=' versions; ui/package.json deps are pinned exact too.",
+      "paths": [
+        "crates/rentbook-vault/Cargo.toml",
+        "crates/rentbook-store/Cargo.toml",
+        "src-tauri/Cargo.toml",
+        "ui/package.json"
+      ]
+    },
+    {
+      "id": "g4",
+      "mechanism": "written-rule",
+      "source": "docs/roadmaps/rentbook/vision.md; horizon-09 roadmap guard g4",
+      "trigger": "always (no git hooks, no CI, no repo .claude settings run them)",
+      "effect": "requires",
+      "enforces": "cargo build, cargo test --workspace, cargo clippy --workspace --all-targets -- -D warnings and cargo fmt --check pass on a clean checkout; a pub(crate) item with no non-test caller fails clippy -D warnings.",
+      "paths": [],
+      "command": "cargo build && cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --check"
+    },
+    {
+      "id": "g5",
+      "mechanism": "written-rule",
+      "source": "docs/adr/0001-tauri-rust-core.md; decisions.md (horizon 1)",
+      "trigger": "always",
+      "effect": "blocks",
+      "enforces": "The UI never computes balances or touches keys; persistence and logic live in Rust; capabilities stay minimal (no shell, fs, http or dialog plugins).",
+      "paths": [
+        "ui/",
+        "src-tauri/"
+      ]
+    },
+    {
+      "id": "g6",
+      "mechanism": "written-rule",
+      "source": "docs/Rentbook — Personal Lease & Rent Manager.md §5",
+      "trigger": "always",
+      "effect": "requires",
+      "enforces": "Strict CSP default-src 'self', no remote URLs, zero webview network calls; layering ui → IPC → thin src-tauri/src/commands handlers → application services → domain; money and dates cross IPC as integer minor units and ISO dates.",
+      "paths": [
+        "ui/",
+        "src-tauri/"
+      ]
+    },
+    {
+      "id": "g7",
+      "mechanism": "written-rule",
+      "source": "docs/Rentbook — Personal Lease & Rent Manager.md §9, §12",
+      "trigger": "always",
+      "effect": "requires",
+      "enforces": "Auto-lock after inactivity (15 min) closes the DB and returns to Unlock; real user input calls record_activity; commands needing an open vault report Locked after lock.",
+      "paths": [
+        "ui/",
+        "src-tauri/"
+      ]
+    },
+    {
+      "id": "g8",
+      "mechanism": "written-rule",
+      "source": "crates/rentbook-vault/src/lib.rs:3-4; crates/rentbook-store/src/lib.rs:1-5; decisions.md (horizon 6)",
+      "trigger": "always",
+      "effect": "blocks",
+      "enforces": "Only rentbook-store touches SQLite tables and SQL; the vault never knows leases; core never depends on vault or store; cross-module references are by id.",
+      "paths": [
+        "crates/",
+        "src-tauri/"
+      ]
+    },
+    {
+      "id": "g9",
+      "mechanism": "written-rule",
+      "source": "decisions.md (horizon 6); horizon-09 roadmap guard g9",
+      "trigger": "always",
+      "effect": "requires",
+      "enforces": "Every vault open path uses the *_with variants fed rentbook_store::migrations(); new store tables arrive as store migrations 4+ (0002–0005 exist; next is 0006).",
+      "paths": [
+        "src-tauri/",
+        "crates/rentbook-store/src/migrations/"
+      ]
+    },
+    {
+      "id": "g10",
+      "mechanism": "written-rule",
+      "source": "docs/roadmaps/rentbook/decisions.md (horizons 1, 5)",
+      "trigger": "always",
+      "effect": "requires",
+      "enforces": "Every in-scope invariant has a test named with its INV id (next security id INV-S17), proptest where meaningful; invented fixtures only; tests use Argon2Params::insecure_for_tests().",
+      "paths": []
+    },
+    {
+      "id": "g11",
+      "mechanism": "written-rule",
+      "source": "docs/adr/0002-leases-never-end-automatically.md",
+      "trigger": "always",
+      "effect": "blocks",
+      "enforces": "No scheduled lease-expiry job; leases never end automatically.",
+      "paths": []
+    },
+    {
+      "id": "g12",
+      "mechanism": "written-rule",
+      "source": "docs/roadmaps/rentbook/decisions.md (horizon 2); git log",
+      "trigger": "always",
+      "effect": "requires",
+      "enforces": "Push only on explicit user request; no phase pushes; commits titled 'Horizon NN — <title> (Rentbook, Slice 1 …)'.",
+      "paths": []
+    },
+    {
+      "id": "g13",
+      "mechanism": "written-rule",
+      "source": "src-tauri/tests/commands.rs:330 (registered_declared_and_permitted_commands_are_the_same_list); src-tauri/build.rs; src-tauri/capabilities/default.json",
+      "trigger": "on cargo test --workspace",
+      "effect": "requires",
+      "enforces": "Every Tauri command must be listed identically in build.rs COMMANDS, the invoke handler list, and capabilities/default.json as allow-<name>; a mismatch fails the test.",
+      "paths": [
+        "src-tauri/build.rs",
+        "src-tauri/src/lib.rs",
+        "src-tauri/capabilities/default.json"
+      ],
+      "command": "cargo test -p rentbook-app"
+    },
+    {
+      "id": "g14",
+      "mechanism": "written-rule",
+      "source": "ui/package.json; ui/tsconfig.json; decisions.md (horizon 9)",
+      "trigger": "always",
+      "effect": "requires",
+      "enforces": "UI gates: npm run typecheck (tsc strict, noUnusedLocals/Parameters), npm test (Vitest, invoke mocked) and npm run build must pass; no ESLint configured; no WebDriver tests.",
+      "paths": [
+        "ui/"
+      ],
+      "command": "cd ui && npm run typecheck && npm test && npm run build"
+    },
+    {
+      "id": "g15",
+      "mechanism": "written-rule",
+      "source": "ui/src/ipc/contract.test.ts",
+      "trigger": "on npm test",
+      "effect": "requires",
+      "enforces": "contract.ts must mirror Rust: COMMAND_ARG_KEYS equals the lib.rs handler list and each command's camelCased Rust params; ERROR_KINDS equals error.rs ErrorKind variants in the same order (each with a trailing comma); SUPPORTED_CURRENCIES equals session.rs.",
+      "paths": [
+        "ui/src/ipc/",
+        "src-tauri/src/error.rs",
+        "src-tauri/src/commands/",
+        "src-tauri/src/session.rs"
+      ],
+      "command": "cd ui && npm test"
+    }
+  ],
+  "requiredMaterials": [],
+  "phases": [
+    {
+      "id": "add-property-address-value",
+      "order": 0,
+      "name": "Add property address value with completeness rules",
+      "goal": "rentbook-core gains a PropertyAddress value type (street, optional house number, city, optional postal code, country code), plus the needs-review state and preserved old lines that the address migration will produce. It has two constructors: a validated one for the save path and a lenient one for the restore path.",
+      "rationale": "Every later properties phase needs one shared type for the Property address. Today core only has `Address { lines: Vec<String> }`. Adding the new type next to the old one, without swapping Property to it yet, keeps this phase additive, so nothing else in the workspace breaks. Address completeness is a save-time rule (checked only when a record is added or edited, never when a stored record is loaded), so the type needs a lenient restore constructor that builds incomplete or needs-review addresses from stored data. Its one edit outside core, in src-tauri/src/error.rs, is a compile-forced mapping arm only.",
+      "filesAffected": [
+        "crates/rentbook-core/src/properties/domain/address.rs",
+        "crates/rentbook-core/src/properties/domain/mod.rs",
+        "crates/rentbook-core/src/properties/domain/errors.rs",
+        "src-tauri/src/error.rs"
+      ],
+      "changes": [
+        "Create crates/rentbook-core/src/properties/domain/address.rs with `pub struct PropertyAddress { street, house_number: Option<String>, city, postal_code: Option<String>, country: String, needs_review: bool, preserved_lines: Vec<String> }`. Keep the fields private and add read accessors. Keep property.rs (357 lines) from growing by putting the type in this new module.",
+        "Add the validated constructor `PropertyAddress::new(street, house_number, city, postal_code, country) -> Result<Self, PropertiesError>`. It trims every value and turns a blank house number or postal code into None. It refuses a blank street (PropertiesError::MissingStreet) and a blank city (PropertiesError::MissingCity). It refuses a country that is not exactly two ASCII letters after trimming (PropertiesError::InvalidCountryCode) and stores the code uppercased. The result has needs_review = false and no preserved lines. Core checks the code's format only; the list of allowed countries lives in src-tauri (a later phase).",
+        "Add the lenient restore constructor `PropertyAddress::restore(PropertyAddressParts) -> Self` with a pub `PropertyAddressParts { street, house_number, city, postal_code, country, needs_review, preserved_lines }`. It performs no completeness or format check, so stored legacy or needs-review addresses always load.",
+        "Add the PropertiesError variants MissingStreet, MissingCity and InvalidCountryCode to properties/domain/errors.rs. Re-export PropertyAddress and PropertyAddressParts from properties/domain/mod.rs. Leave the old Address type untouched in this phase.",
+        "properties_refusal in src-tauri/src/error.rs matches exhaustively, so add arms for the three new variants that map to the existing Domain kind through CommandError::domain, with id-free messages: 'an address needs a street', 'an address needs a city', 'choose a country'. Do not add new ErrorKinds yet (that happens in the screen phase).",
+        "Add unit tests in address.rs named with the new id INV-P2 (address completeness). Examples: inv_p2_street_city_and_country_are_required, inv_p2_house_number_and_postal_code_are_optional, inv_p2_country_code_is_two_letters_stored_uppercase, inv_p2_restore_accepts_an_incomplete_needs_review_address. Add a proptest (the existing dev-dependency) showing that any non-blank street and city with a two-letter code is accepted and keeps its trimmed values. Use invented fixtures only (for example '7 Invented Lane', 'Testville', 'ZZ' format checks)."
+      ],
+      "boundedContext": "Properties",
+      "layer": "domain",
+      "blastRadius": "small",
+      "inputs": [
+        "crates/rentbook-core/src/properties/domain/property.rs (current Address type)",
+        "crates/rentbook-core/src/properties/domain/errors.rs",
+        "src-tauri/src/error.rs properties_refusal"
+      ],
+      "expectedResult": "crates/rentbook-core/src/properties/domain/address.rs defines PropertyAddress with its validated and restore constructors, and the INV-P2 tests and proptest pass with every workspace gate green.",
+      "dependsOn": [],
+      "guardNotes": [
+        "g1: completeness and the country-code format check are written by hand. No regex or validator crate is added, and core keeps only thiserror and time.",
+        "g4: PropertyAddress and its constructors are `pub` items in a pub module, never pub(crate), so clippy -D warnings does not flag them while Property does not use them yet.",
+        "g10: the tests use the new id INV-P2 and invented fixtures only.",
+        "g15: no ErrorKind is added (the new variants map to the existing Domain kind), so ui/src/ipc/contract.ts does not change.",
+        "g2: no unsafe code; #![forbid(unsafe_code)] stays in every touched crate.",
+        "g5: the UI only collects input and displays Rust refusals; no logic or keys in the UI; no new Tauri plugins.",
+        "g6: commands stay thin handlers over core use cases; no network calls; no remote URLs.",
+        "g7: lock and activity wiring is untouched; new inputs use the existing screen activity handling.",
+        "g8: no SQL outside crates/rentbook-store; core gains no store or vault dependency.",
+        "g9: no vault open path changes; only rentbook-store's MIGRATIONS array may grow."
+      ],
+      "rubric": [
+        {
+          "id": "address-save-rules",
+          "label": "Validated constructor enforces completeness and country-code format",
+          "ruleStatement": "PropertyAddress::new trims every input, turns blank house number / postal code into None, refuses a blank street (MissingStreet), a blank city (MissingCity) and any country that is not exactly two ASCII letters after trimming (InvalidCountryCode), and stores the code uppercased. 10 = every boundary below is covered by a named test; 8 = the rules are right and the main cases are tested; minScore is the acceptable bar.",
+          "passCriteria": [
+            "A test calls PropertyAddress::new with street \"   \" and gets Err(PropertiesError::MissingStreet); the same with city \"   \" gives Err(PropertiesError::MissingCity).",
+            "A test shows country \" zz \" is accepted and the accessor returns \"ZZ\" (trimmed and uppercased).",
+            "Tests show country values \"Z\", \"ZZZ\", \"1A\", \"\" and a two-character non-ASCII value such as \"ÄB\" are each refused with PropertiesError::InvalidCountryCode.",
+            "A test shows house number \"  \" and postal code \"  \" come back as None, and non-blank values come back trimmed.",
+            "An address built with PropertyAddress::new reports needs_review() == false and an empty preserved-lines slice.",
+            "For a 10: when street, city and country are all bad, the test pins which error is returned first (the order is deterministic and documented in a comment or test name)."
+          ],
+          "failureExamples": [
+            "The country check uses char::is_alphabetic, so \"ÄB\" is accepted as a country code.",
+            "The country is checked before trimming, so \" il \" is refused, or it is checked after trimming but stored untrimmed/lowercase.",
+            "A blank house number is stored as Some(\"\") instead of None."
+          ],
+          "minScore": 7
+        },
+        {
+          "id": "lenient-restore",
+          "label": "Restore constructor accepts any stored address unchanged",
+          "ruleStatement": "PropertyAddress::restore(PropertyAddressParts) performs no completeness or format check and keeps every field exactly as given, including needs_review and the order of preserved lines, because address completeness is a save-time rule. 10 = a proptest or table test proves round-trip for arbitrary parts; 8 = the needs-review case and an incomplete case are tested.",
+          "passCriteria": [
+            "A test named inv_p2_restore_accepts_an_incomplete_needs_review_address restores parts with street \"\", city \"\", country \"\", needs_review true and two preserved lines, and every accessor returns exactly those values with the lines in the given order.",
+            "PropertyAddress::restore returns Self (not Result) — the signature in address.rs has no Result.",
+            "restore does not call PropertyAddress::new or any trimming/uppercasing helper: a restored country \"zz\" stays \"zz\".",
+            "For a 10: a proptest shows that any PropertyAddressParts restored and then read back through the accessors gives back equal parts."
+          ],
+          "failureExamples": [
+            "restore reuses the trimming/normalising helper of new, so a stored lowercase or space-padded value comes back changed and the store round-trip in the next phase fails.",
+            "restore silently clears preserved_lines when needs_review is false (or the reverse), instead of keeping what it was given."
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "domain-layer-purity",
+          "label": "Address type stays a pure, additive domain value",
+          "ruleStatement": "The new type lives in the domain layer of rentbook-core with no serde, SQL, Tauri or regex dependency, sits beside the old Address without changing it, and is public so it adds no dead-code warning. 10 = nothing outside the four planned files changed; 8 = additive with at most cosmetic touches elsewhere.",
+          "passCriteria": [
+            "crates/rentbook-core/Cargo.toml [dependencies] still lists only thiserror and time (git diff on that file is empty).",
+            "address.rs has no `use` of serde, rusqlite, tauri, regex or any crate other than std, crate:: and super::.",
+            "property.rs is unchanged by this phase (git diff shows no change), and Property still takes the old Address.",
+            "PropertyAddress and PropertyAddressParts are `pub` and re-exported from crates/rentbook-core/src/properties/domain/mod.rs; no new item is pub(crate).",
+            "The fields of PropertyAddress are private (no `pub street`) and read through accessor methods."
+          ],
+          "failureExamples": [
+            "PropertyAddress derives serde::Serialize so the app can return it, pulling serde into core.",
+            "The developer swaps Property to the new type early to silence an unused-type warning, breaking the store and app in this phase.",
+            "PropertyAddressParts is pub(crate), so the store cannot build it in the next phase."
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "refusal-mapping-no-new-kind",
+          "label": "New refusals map to the existing Domain kind with id-free text",
+          "ruleStatement": "properties_refusal in src-tauri/src/error.rs gains one explicit arm per new PropertiesError variant, all mapping through CommandError::domain to ErrorKind::Domain with the planned id-free messages; the ErrorKind enum (last variant InvalidTransition) and ui/src/ipc/contract.ts are unchanged. 10 = a test asserts kind and message for all three; 8 = arms are correct and compile.",
+          "passCriteria": [
+            "src-tauri/src/error.rs properties_refusal has arms for PropertiesError::MissingStreet, MissingCity and InvalidCountryCode with the messages 'an address needs a street', 'an address needs a city' and 'choose a country'.",
+            "The ErrorKind enum still ends with `InvalidTransition,` and has no new variant; git diff ui/src/ipc/contract.ts is empty.",
+            "None of the three messages contains a digit, \"Id(\" or a debug-formatted value.",
+            "For a 10: a test (for example an added row in app_error_messages_name_no_debug_ids or a new test) converts each of the three AppError::Properties variants and asserts ErrorKind::Domain and the exact message."
+          ],
+          "failureExamples": [
+            "The developer adds a `_ =>` catch-all to properties_refusal instead of explicit arms, so future variants silently fall to a generic message.",
+            "A new ErrorKind is added in Rust only, which breaks the ERROR_KINDS sync test in ui/src/ipc/contract.test.ts."
+          ],
+          "minScore": 7
+        },
+        {
+          "id": "inv-p2-tests",
+          "label": "INV-P2 tests and proptest with invented fixtures",
+          "ruleStatement": "The address invariant is proved by tests named inv_p2_* in address.rs, including a proptest over valid inputs, using invented fixtures only. 10 = the proptest also covers random padding whitespace and lowercase codes; 8 = the four named tests plus a proptest over valid inputs.",
+          "passCriteria": [
+            "`cargo test -p rentbook-core inv_p2` runs at least five tests and all pass.",
+            "A proptest in address.rs generates non-blank street and city plus a two-letter ASCII code and asserts PropertyAddress::new returns Ok with the trimmed street and city.",
+            "Fixtures use invented values (e.g. '7 Invented Lane', 'Testville'); no real-looking personal street address of a known person appears.",
+            "For a 10: the proptest strategy adds random leading/trailing spaces and lowercase letters and asserts the stored values are trimmed and the code uppercased."
+          ],
+          "failureExamples": [
+            "The proptest only generates already-trimmed uppercase strings, so it never exercises the trimming or uppercasing path.",
+            "Tests are named address_ok / address_bad without the INV-P2 id, so the invariant cannot be traced."
+          ],
+          "minScore": 7
+        }
+      ],
+      "healerHint": "If clippy or the restore test fails, check that restore builds the struct directly (no shared normalising helper) and that both new types are plain `pub` items re-exported from properties/domain/mod.rs."
+    },
+    {
+      "id": "store-structured-property-address",
+      "order": 1,
+      "name": "Change Property to structured address with migration 0006",
+      "goal": "Property holds a PropertyAddress instead of free-text lines. Store migration 0006 (the address migration) converts every existing property: line 1 moves into street, the other lines are preserved, the property is flagged needs-review, and city and country are left empty. The SQLite repository saves and loads every new field.",
+      "rationale": "This is one small slice across layers that cannot be cut further and still leave the workspace green. Once core's PropertyParts changes shape, the store must persist the new fields in the same commit, or the shared unit-of-work contract suite (it compares committed properties field by field on SQLite and in memory) fails. Persisting them needs the new columns, which needs the migration. The app's add/edit property commands keep their current `address_lines` IPC shape through a small temporary adapter, so the UI and ui/src/ipc/contract.ts do not change until the screen phase. Most files touched are mechanical fixture updates.",
+      "filesAffected": [
+        "crates/rentbook-core/src/properties/domain/property.rs",
+        "crates/rentbook-core/src/properties/application/use_cases.rs",
+        "crates/rentbook-core/src/application/contract.rs",
+        "crates/rentbook-core/tests/properties_use_cases.rs",
+        "crates/rentbook-store/src/migrations/0006_property_address.sql",
+        "crates/rentbook-store/src/migrations/mod.rs",
+        "crates/rentbook-store/src/property_repository.rs",
+        "crates/rentbook-store/tests/property_repository.rs",
+        "crates/rentbook-store/tests/address_migration.rs",
+        "src-tauri/src/commands/properties.rs",
+        "src-tauri/src/error.rs",
+        "src-tauri/tests/commands.rs",
+        "crates/rentbook-core/src/properties/domain/errors.rs (PropertiesError::EmptyAddress is deleted in this phase together with the old Address type.)",
+        "crates/rentbook-core/src/properties/domain/mod.rs (It re-exports the old Address (`pub use property::{Address, ...}`), which is deleted in this phase.)"
+      ],
+      "changes": [
+        "In property.rs: replace the old `Address { lines }` with PropertyAddress. Property::new(id, PropertyAddress). edit_address(PropertyAddress) replaces the whole address, so saving a validated address clears needs-review and the preserved lines. Replace PropertyParts.address_lines with `address: PropertyAddressParts`. Property::restore builds the address with PropertyAddress::restore and never with the validated constructor. Delete the old Address type, PropertiesError::EmptyAddress, and EmptyAddress's arm in src-tauri/src/error.rs.",
+        "In properties/application/use_cases.rs: add_property and edit_property take a PropertyAddress. Callers build it with PropertyAddress::new, so the save path always runs the INV-P2 checks.",
+        "Add a core test that Property::restore loads a needs-review address with an empty city and country and preserved lines, and another that edit_address with a complete address clears needs_review and the preserved lines (both named inv_p2_…).",
+        "Update fixtures in core application/contract.rs (~lines 500 and 749) and tests/properties_use_cases.rs (the address() helper). The contract suite must include one complete address with a house number and postal code, and one needs-review address with preserved lines, so the SQLite round trip proves every new field is persisted.",
+        "Write crates/rentbook-store/src/migrations/0006_property_address.sql as pure SQL. ALTER TABLE properties_property ADD COLUMN street TEXT NOT NULL DEFAULT '', house_number TEXT, city TEXT NOT NULL DEFAULT '', postal_code TEXT, country TEXT NOT NULL DEFAULT '', needs_review INTEGER NOT NULL DEFAULT 0 (one ALTER per column). UPDATE every property: street = COALESCE(line at position 0, '') and needs_review = 1. CREATE TABLE properties_preserved_address_line (property_id REFERENCES properties_property(id), position, line, PRIMARY KEY(property_id, position)). INSERT the rows with position > 0, using position - 1. DROP TABLE properties_address_line. Do not parse city or country out of the lines. A property with no lines migrates with an empty street and needs_review = 1.",
+        "Register the migration in crates/rentbook-store/src/migrations/mod.rs as Migration::new(6, include_str!(\"0006_property_address.sql\")) and grow the MIGRATIONS array to 5.",
+        "In crates/rentbook-store/src/property_repository.rs: write() upserts the address columns and needs_review (INSERT … ON CONFLICT(id) DO UPDATE) and deletes and re-inserts the preserved lines inside the existing savepoint. rebuild() reads them back into PropertyAddressParts. next_property_id and next_unit_id stay MAX(id)-based.",
+        "Create crates/rentbook-store/tests/address_migration.rs with two tests. (1) inv_s17_address_migration_moves_line_one_to_street_and_runs_once: set up with &migrations()[..4] and seed old-shape rows through raw SQL (one property with three invented lines, one with no lines), lock, unlock with migrations(), and assert street = line 1, the preserved lines are intact and in order, needs_review is set, city and country are empty, and the property restores through SqlitePropertyRepository. Then lock and unlock again and assert nothing changed and version 6 is recorded once. (2) inv_s17_an_imported_older_export_is_migrated_on_unlock: export from a vault at &migrations()[..4], import, unlock with migrations(), and assert the same conversion. Update the fixtures in crates/rentbook-store/tests/property_repository.rs.",
+        "Temporary adapter in src-tauri/src/commands/properties.rs: keep the `address_lines: Vec<String>` params and the PropertyDto.address_lines output. Input lines are trimmed and blank ones dropped. If none are left, refuse with MissingStreet. Otherwise build PropertyAddress::restore with street = first line, preserved_lines = the rest, needs_review = true (the same shape the address migration produces). Output lines = street followed by the preserved lines, or formatted lines for a complete address. Mark the adapter with a comment saying it is removed in the screen phase. Update the core-type uses in src-tauri/tests/commands.rs (the Address import and add_property calls)."
+      ],
+      "boundedContext": "Properties",
+      "layer": "cross-cutting",
+      "blastRadius": "medium",
+      "inputs": [
+        "PropertyAddress from add-property-address-value",
+        "crates/rentbook-store/src/migrations/0004_properties.sql (old address-line schema)",
+        "crates/rentbook-store/tests/export_import_round_trip.rs (import pattern)",
+        "crates/rentbook-core/src/application/contract.rs (shared unit-of-work suite)"
+      ],
+      "expectedResult": "Store migration 0006 converts old address lines into the structured Property address with needs-review set, and the INV-S17 upgrade and import tests in crates/rentbook-store/tests/address_migration.rs pass with the shared unit-of-work contract suite green on SQLite and in memory.",
+      "dependsOn": [
+        "add-property-address-value"
+      ],
+      "guardNotes": [
+        "g9: 0006 is added only to rentbook-store's MIGRATIONS array (versions stay strictly increasing above the vault's 1), and no vault open path changes.",
+        "g8: all SQL, including the migration and the preserved-lines table, stays in crates/rentbook-store. Core knows only needs_review and preserved_lines on PropertyAddress.",
+        "g10: migration tests use the next security id INV-S17, address tests use INV-P2, and the seeded rows are invented.",
+        "g4: PropertyAddress::restore stays pub (the store reaches it through Property::restore), so no pub(crate) item is left with only test callers.",
+        "g15: the add_property/edit_property parameter names and the ErrorKind enum are unchanged, so contract.test.ts still passes without touching contract.ts.",
+        "g1: no new core dependency.",
+        "g2: no unsafe code; #![forbid(unsafe_code)] stays in every touched crate.",
+        "g5: the UI only collects input and displays Rust refusals; no logic or keys in the UI; no new Tauri plugins.",
+        "g6: commands stay thin handlers over core use cases; no network calls; no remote URLs.",
+        "g7: lock and activity wiring is untouched; new inputs use the existing screen activity handling.",
+        "g10: new test files that open vaults use Argon2Params::insecure_for_tests()."
+      ],
+      "compensation": "Before the first unlock with this build, back up the real vault with the app's existing export. To undo, revert the commit. A vault already at version 6 can be restored from that export. Or, because the migration only moved data, run a reverse SQL script by hand: recreate properties_address_line from street (position 0, skipped if empty) plus the preserved lines (position + 1), drop the new table and columns, and delete the schema_migrations row for version 6.",
+      "rubric": [
+        {
+          "id": "migration-0006-conversion",
+          "label": "Migration 0006 converts old address lines exactly",
+          "ruleStatement": "0006_property_address.sql moves line position 0 into street, copies lines at position > 0 into properties_preserved_address_line at position - 1 in order, sets needs_review = 1, leaves city and country empty, handles a property with no lines, and drops properties_address_line (created in 0004). 10 = every edge below is asserted in crates/rentbook-store/tests/address_migration.rs; 8 = the three-line and no-lines cases are asserted.",
+          "passCriteria": [
+            "`cargo test -p rentbook-store --test address_migration` passes.",
+            "After upgrade, a property seeded with three invented lines has street == line 1, preserved lines == [line 2, line 3] in that order, needs_review == true, city == \"\" and country == \"\".",
+            "A property seeded with no address lines migrates to street \"\" and needs_review == true, and still loads through SqlitePropertyRepository::all().",
+            "After unlock, `SELECT name FROM sqlite_master WHERE name = 'properties_address_line'` returns no row.",
+            "crates/rentbook-store/src/migrations/mod.rs registers Migration::new(6, include_str!(\"0006_property_address.sql\")) and the array type is [Migration; 5].",
+            "For a 10: the test seeds a property whose lines are stored at non-contiguous positions (e.g. 0, 2, 5) and asserts the preserved lines keep their relative order."
+          ],
+          "failureExamples": [
+            "The UPDATE uses a subquery without a position filter, so street gets an arbitrary line rather than line 1.",
+            "Preserved lines are inserted with the original position, leaving position 0 unused, and the repository's ORDER BY still works so nobody notices until rebuild assumes zero-based positions.",
+            "A property with no lines is skipped by an INNER JOIN and keeps needs_review = 0."
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "migration-runs-once-and-on-import",
+          "label": "Migration runs once and also upgrades an imported older export",
+          "ruleStatement": "The address migration is recorded once as version 6 and re-unlocking changes nothing; an export taken at the old schema and imported is converted on its first unlock. 10 = both tests assert row-level equality before and after the second unlock; 8 = both scenarios are tested.",
+          "passCriteria": [
+            "inv_s17_address_migration_moves_line_one_to_street_and_runs_once locks and unlocks a second time and asserts the schema_migrations row for version 6 exists exactly once and the property data is unchanged.",
+            "inv_s17_an_imported_older_export_is_migrated_on_unlock exports from a vault set up with &migrations()[..4], imports it, unlocks with migrations(), and asserts the same street / preserved lines / needs_review result.",
+            "Both tests seed old-shape rows with raw SQL into properties_property and properties_address_line, not through the new repository."
+          ],
+          "failureExamples": [
+            "The test seeds data with the new repository after migrating, so it never proves conversion of old rows.",
+            "The import test unlocks with &migrations()[..4] again, so 0006 never runs on the imported data."
+          ],
+          "minScore": 7
+        },
+        {
+          "id": "repository-round-trip",
+          "label": "SQLite repository saves and loads every address field",
+          "ruleStatement": "SqlitePropertyRepository writes street, house_number, city, postal_code, country, needs_review and the preserved lines inside the existing savepoint and rebuilds them into PropertyAddressParts; the shared unit-of-work contract suite proves this on SQLite and in memory. 10 = a test also proves editing a needs-review property to a complete one leaves no stale preserved-line rows; 8 = full round trip of both fixture shapes.",
+          "passCriteria": [
+            "crates/rentbook-core/src/application/contract.rs includes one property with a complete address that has a house number and postal code, and one needs-review property with at least two preserved lines.",
+            "`cargo test --workspace` runs the unit-of-work contract suite against SQLite (crates/rentbook-store/tests/unit_of_work_contract.rs) and it passes.",
+            "property_repository.rs no longer references properties_address_line (grep returns nothing in crates/rentbook-store/src).",
+            "The table-existence test in crates/rentbook-store/tests/property_repository.rs lists properties_preserved_address_line instead of properties_address_line.",
+            "For a 10: a store test saves a needs-review property, edits it with a complete address, saves again, and asserts `SELECT COUNT(*) FROM properties_preserved_address_line WHERE property_id = ?` is 0."
+          ],
+          "failureExamples": [
+            "write() inserts new preserved lines without first deleting the old ones, so a second save fails on the primary key or leaves stale lines.",
+            "None and Some(\"\") for house_number are conflated in SQL, so a round trip changes the value and the contract suite's field-by-field compare fails only on SQLite."
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "restore-and-edit-semantics",
+          "label": "Property restore is lenient; editing to a validated address clears needs-review",
+          "ruleStatement": "Property::restore builds the address with PropertyAddress::restore (today it calls the strict Address::new), so an empty or needs-review address loads; Property::edit_address replaces the whole address, so a validated address clears needs_review and the preserved lines; add_property / edit_property use cases take a PropertyAddress. 10 = both behaviours have inv_p2_ tests and no code path in core builds a saved address without PropertyAddress::new except restore; 8 = both tests exist and pass.",
+          "passCriteria": [
+            "Property::restore in property.rs contains no call to PropertyAddress::new (grep within the restore fn body).",
+            "A core test named inv_p2_* restores a property with an empty city and country, needs_review true and preserved lines, and it returns Ok.",
+            "A core test named inv_p2_* calls edit_address with a PropertyAddress::new value on a needs-review property and asserts needs_review() is false and preserved lines are empty.",
+            "The old Address type and PropertiesError::EmptyAddress no longer exist (grep -rn 'EmptyAddress' crates src-tauri/src returns nothing).",
+            "The core crate gains no SQL text and no dependency (Cargo.toml unchanged)."
+          ],
+          "failureExamples": [
+            "Property::restore still maps parts through a validating constructor, so the migrated no-lines property makes SqlitePropertyRepository::all() fail.",
+            "edit_address merges the new fields into the old address and keeps needs_review = true."
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "temporary-ipc-adapter",
+          "label": "App keeps its address_lines IPC shape through a marked adapter",
+          "ruleStatement": "src-tauri/src/commands/properties.rs keeps the address_lines params and PropertyDto.address_lines output, converts trimmed non-blank lines into a needs-review PropertyAddress (street = first line, rest preserved), refuses all-blank input with MissingStreet, and is marked as removed in the screen phase. 10 = the existing command tests pass with unchanged expectations and a new test covers the all-blank refusal; 8 = the IPC shape is unchanged and gates pass.",
+          "passCriteria": [
+            "git diff ui/src shows no change in this phase, and `cd ui && npm test` passes.",
+            "The existing src-tauri/tests/commands.rs test editing_an_address_and_a_unit_shows_in_the_list still asserts address_lines == lines(&[\"2 New Rd\"]) and passes.",
+            "add_property_in with [\"  \", \"\"] returns a CommandError whose message is 'an address needs a street'.",
+            "The adapter code carries a comment stating it is removed in the screen phase."
+          ],
+          "failureExamples": [
+            "The adapter keeps blank lines as preserved lines, so the output address_lines contains empty strings and the round-trip test changes.",
+            "The adapter builds the address with PropertyAddress::new and needs a city, so every add_property call from the current UI fails with MissingCity."
+          ],
+          "minScore": 7
+        }
+      ],
+      "healerHint": "If the contract suite or migration test fails, compare preserved-line positions (they must be position - 1, zero-based) and make sure write() deletes preserved lines before re-inserting them inside the savepoint."
+    },
+    {
+      "id": "add-unit-spec-range-checks",
+      "order": 2,
+      "name": "Add unit spec range checks with clear errors",
+      "goal": "Unit specs (beds and baths as whole numbers 0–50, area 1–100000 m²) are checked in Rust when a unit is added or edited. Each refusal reaches the Properties screen as its own ErrorKind with a clear message. Today out-of-range input fails in serde with a generic failure.",
+      "rationale": "This is one small slice across layers, about 250 lines in 9 files, and no other phase consumes it. Today the Tauri UnitSpecsDto uses u8/u32, so a value of 256 or more, a negative number or a fraction fails during deserialization, and the UI shows only 'the request could not be completed'. Range limits are a save-time rule. Property::restore currently re-runs add_unit, so the check has to sit outside the restore path, or stored units with larger values would stop loading. It runs after the address swap because both phases edit property.rs, error.rs, commands/properties.rs and tests/commands.rs.",
+      "filesAffected": [
+        "crates/rentbook-core/src/properties/domain/property.rs",
+        "crates/rentbook-core/src/properties/domain/errors.rs",
+        "crates/rentbook-core/tests/unit_specs_properties.rs",
+        "src-tauri/src/commands/properties.rs",
+        "src-tauri/src/error.rs",
+        "src-tauri/tests/property_refusals.rs",
+        "src-tauri/tests/commands.rs",
+        "ui/src/ipc/contract.ts",
+        "ui/src/screens/PropertiesScreen.tsx",
+        "ui/src/screens/PropertiesScreen.test.tsx",
+        "crates/rentbook-store/tests/property_repository.rs (only if the store-level test of a stored out-of-range unit is written)"
+      ],
+      "changes": [
+        "In property.rs: add the range constants (beds 0..=50, baths 0..=50, area_sqm 1..=100000) and a check that returns PropertiesError::BedsOutOfRange, BathsOutOfRange or AreaOutOfRange (new variants in errors.rs). Move the INV-P1 label and id logic into a private place_unit helper. add_unit and edit_unit run the range check and then place_unit. Property::restore calls place_unit directly, so stored specs are never range-checked. Core UnitSpecs keeps u8/u8/u32, and the stored format does not change.",
+        "Create crates/rentbook-core/tests/unit_specs_properties.rs with INV-P3 tests (new id for unit-spec ranges): each field's bounds accepted and rejected through add_unit and edit_unit, a proptest over the allowed ranges, and inv_p3_restore_loads_a_unit_with_out_of_range_specs (for example beds 200), which must succeed.",
+        "In src-tauri/src/commands/properties.rs: add an input-only `UnitSpecsInput { beds: Option<f64>, baths: Option<f64>, area_sqm: Option<f64>, notes }` (Deserialize, camelCase) for add_unit and edit_unit, and keep UnitSpecsDto (Serialize) for output. Convert it with a fallible function: a value that is fractional, negative or too large for u8/u32 returns the same ErrorKind as the core range refusal. Parameter names (`specs`) stay unchanged.",
+        "In src-tauri/src/error.rs: append the ErrorKinds InvalidBeds, InvalidBaths and InvalidArea to the end of the enum, each with a trailing comma. Add properties_refusal arms with id-free messages: 'beds must be a whole number from 0 to 50', 'baths must be a whole number from 0 to 50', 'area must be between 1 and 100000 m²'.",
+        "Create src-tauri/tests/property_refusals.rs and copy the small session/set_up helper pattern from tests/commands.rs (~lines 46–66) into it. Add command tests for beds 51, baths 2.5, area 0 and beds 300 (which used to fail in serde), each giving its specific ErrorKind and an id-free message. Update unit_specs_arrive_from_camel_case_json_with_missing_fields_as_none in tests/commands.rs (~line 839) to use UnitSpecsInput.",
+        "In ui/src/ipc/contract.ts, append InvalidBeds, InvalidBaths and InvalidArea to ERROR_KINDS in the same position as in Rust. In PropertiesScreen.tsx, replace the single DuplicateUnitLabel special case in refusalText with a `REFUSALS: Partial<Record<ErrorKind, string>>` map (the same pattern as LeasesScreen), add entries for the three new kinds, and set the UnitForm inputs to beds and baths min 0, max 50, step 1, and area min 1, max 100000. Add Vitest cases in PropertiesScreen.test.tsx where add_unit is mocked to reject with each kind and the specific text is shown."
+      ],
+      "boundedContext": "Properties",
+      "layer": "cross-cutting",
+      "blastRadius": "medium",
+      "inputs": [
+        "crates/rentbook-core/src/properties/domain/property.rs restore/add_unit path",
+        "src-tauri/src/commands/properties.rs UnitSpecsDto",
+        "ui/src/screens/LeasesScreen.tsx REFUSALS pattern"
+      ],
+      "expectedResult": "Adding or editing a unit with out-of-range beds, baths or area is refused with InvalidBeds, InvalidBaths or InvalidArea and its clear message, proven by the command tests in src-tauri/tests/property_refusals.rs.",
+      "dependsOn": [
+        "store-structured-property-address"
+      ],
+      "guardNotes": [
+        "g15: the three ErrorKinds are added to error.rs and to ERROR_KINDS in contract.ts in the same order in this phase, and the command parameter names do not change.",
+        "g4: place_unit is a private helper with non-test callers (add_unit, edit_unit, restore). The new test file defines only helpers it uses itself, because a shared tests/common module used by only part of the test crates would trip dead_code under -D warnings.",
+        "g10: tests are named with INV-P3 and use invented fixtures.",
+        "g14: strict tsc passes because REFUSALS is typed by ErrorKind.",
+        "g1: no new rentbook-core dependency; checks are hand-written.",
+        "g2: no unsafe code; #![forbid(unsafe_code)] stays in every touched crate.",
+        "g5: the UI only collects input and displays Rust refusals; no logic or keys in the UI; no new Tauri plugins.",
+        "g6: commands stay thin handlers over core use cases; no network calls; no remote URLs.",
+        "g7: lock and activity wiring is untouched; new inputs use the existing screen activity handling.",
+        "g8: no SQL outside crates/rentbook-store; core gains no store or vault dependency.",
+        "g9: no vault open path changes; only rentbook-store's MIGRATIONS array may grow.",
+        "g10: new test files that open vaults use Argon2Params::insecure_for_tests()."
+      ],
+      "rubric": [
+        {
+          "id": "range-bounds-on-save",
+          "label": "add_unit and edit_unit enforce each spec's bounds with its own error",
+          "ruleStatement": "Core refuses beds or baths outside 0–50 with BedsOutOfRange / BathsOutOfRange and area outside 1–100000 m² with AreaOutOfRange, on both add_unit and edit_unit, while None (not given) stays allowed. 10 = every edge value below is tested on both paths and a proptest covers the allowed ranges; 8 = edges tested on add_unit and at least one edge on edit_unit.",
+          "passCriteria": [
+            "`cargo test -p rentbook-core --test unit_specs_properties` passes and every test is named inv_p3_*.",
+            "Tests show beds 0 and 50 accepted and 51 refused with PropertiesError::BedsOutOfRange; baths 0 and 50 accepted and 51 refused with BathsOutOfRange; area_sqm 1 and 100000 accepted and 0 and 100001 refused with AreaOutOfRange.",
+            "A test shows a unit with beds, baths and area all None is accepted.",
+            "A test shows edit_unit refusing an out-of-range value leaves the unit's previous specs unchanged.",
+            "When two fields are out of range at once, the returned error is deterministic (a test pins which)."
+          ],
+          "failureExamples": [
+            "Area 0 is treated as 'not given' and accepted because the check uses `if let Some(a) = area && a > 0`.",
+            "The check runs in add_unit only, so edit_unit still stores beds 200.",
+            "edit_unit mutates the unit before the range check and leaves a half-edited unit on refusal."
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "restore-skips-ranges",
+          "label": "Stored out-of-range units still load",
+          "ruleStatement": "Today Property::restore re-runs add_unit for each stored unit; after this phase restore goes through the private place_unit helper so range limits (a save-time rule) never refuse stored data, while INV-P1 label checks still run on restore. 10 = a store-level test loads a SQLite row with beds 200; 8 = the core restore test exists and passes.",
+          "passCriteria": [
+            "inv_p3_restore_loads_a_unit_with_out_of_range_specs restores a unit with beds 200 (or area 0) and gets Ok with the value unchanged.",
+            "The existing test inv_p1_restore_refuses_two_units_with_the_same_label still passes.",
+            "Property::restore does not call add_unit or the range-check function (inspect the restore body in property.rs).",
+            "UnitSpecs in core still uses Option<u8>/Option<u8>/Option<u32> and no migration is added in this phase (MIGRATIONS length unchanged).",
+            "For a 10: a store test inserts a properties_unit row with beds 200 via raw SQL and SqlitePropertyRepository::all() returns it."
+          ],
+          "failureExamples": [
+            "The range check is added to the shared helper that restore also calls, so a vault with a 60-bed unit stops unlocking its property list.",
+            "place_unit is made pub(crate) with only test callers and clippy -D warnings fails."
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "ipc-input-conversion",
+          "label": "Bad numbers from the webview get the specific kind, not a serde failure",
+          "ruleStatement": "add_unit / edit_unit deserialize specs into UnitSpecsInput (Option<f64>) and convert fallibly, so fractional, negative or too-large values return InvalidBeds / InvalidBaths / InvalidArea instead of the generic 'the request could not be completed'; the parameter name stays `specs`. 10 = values beyond u32 and non-finite-looking inputs are covered too; 8 = the four planned command tests pass.",
+          "passCriteria": [
+            "`cargo test -p rentbook-app --test property_refusals` passes, with tests for beds 51, baths 2.5, area 0 and beds 300 each returning the matching ErrorKind (InvalidBeds, InvalidBaths, InvalidArea, InvalidBeds).",
+            "A test shows beds -1 returns ErrorKind::InvalidBeds and area 5000000000 returns ErrorKind::InvalidArea.",
+            "Each refusal's message is exactly 'beds must be a whole number from 0 to 50', 'baths must be a whole number from 0 to 50' or 'area must be between 1 and 100000 m²' and contains no id.",
+            "The add_unit and edit_unit command functions still name their parameter `specs` (ui/src/ipc/contract.test.ts argument-key test passes).",
+            "unit_specs_arrive_from_camel_case_json_with_missing_fields_as_none deserializes UnitSpecsInput and still asserts missing fields become None."
+          ],
+          "failureExamples": [
+            "Conversion uses `as u8`, so 300.0 silently becomes 255 or 44 and is stored instead of refused.",
+            "Fractions are rounded (2.5 → 2) instead of refused.",
+            "A conversion failure is mapped to CommandError::internal(), so the UI still shows the generic message."
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "properties-screen-refusals",
+          "label": "Properties screen shows each specific refusal and matching input limits",
+          "ruleStatement": "ERROR_KINDS gains InvalidBeds, InvalidBaths, InvalidArea in the Rust order; PropertiesScreen.tsx replaces its single DuplicateUnitLabel special case with a typed REFUSALS map (the LeasesScreen pattern) and sets the inputs to the new limits (they are max 255 today). 10 = Vitest covers all three new kinds plus the old DuplicateUnitLabel text; 8 = the three new kinds are tested.",
+          "passCriteria": [
+            "`cd ui && npm test` passes, including PropertiesScreen.test.tsx cases where add_unit rejects with InvalidBeds, InvalidBaths and InvalidArea and the screen shows each kind's own text.",
+            "PropertiesScreen.tsx declares `const REFUSALS: Partial<Record<ErrorKind, string>>` and refusalText looks the kind up in it, falling back to the Rust message.",
+            "The existing DuplicateUnitLabel text 'Another unit in this property already has that label. Choose a different one.' still shows (existing test passes).",
+            "The beds and baths inputs have min={0} max={50} step={1}; the area input has min={1} max={100000}; no input still says max={255}.",
+            "The screen does not check the ranges itself before calling add_unit (no comparison against 50 or 100000 in PropertiesScreen.tsx outside input attributes)."
+          ],
+          "failureExamples": [
+            "The UI adds its own range check and never calls Rust, so the Vitest cases pass by accident and the Rust refusal text is never shown.",
+            "The three kinds are appended to ERROR_KINDS in a different order than error.rs and the sync test fails."
+          ],
+          "minScore": 7
+        }
+      ],
+      "healerHint": "If a stored vault or a restore test breaks, the range check leaked into the restore path — keep it only in add_unit/edit_unit before calling place_unit, and never convert specs with `as` casts in the command."
+    },
+    {
+      "id": "add-lease-tenant-and-email-rules",
+      "name": "Refuse tenantless leases and malformed tenant emails",
+      "goal": "Lease tenants become a domain rule: Lease::draft and Lease::draft_renewal refuse a lease with no tenants (LeasingError::NoTenants), while Lease::restore still loads stored zero-tenant leases. The refusal reaches the Leases screen as its own ErrorKind. When a tenant email is given, adding or editing the tenant runs a light format check: no whitespace, exactly one '@', a non-empty local part, and a domain containing a dot that is not at either end. A failure is refused with LeasingError::InvalidTenantEmail, while Tenant::restore still loads stored malformed emails. The Tenants screen shows the specific error.",
+      "rationale": "One small slice across layers in the Leasing area (about 270 lines, 10 files) that no other phase consumes; the tenant rule and the email check edit the same error, contract and refusal-test files, so they ship as one phase. Today only the Leases screen stops a zero-tenant draft. The core use case would insert one, and draft_renewal has no check at all. Putting the rule in the private Lease::build covers both drafting paths in one place and leaves restore untouched, so existing vault data keeps loading (a save-time rule). Tenant::restore currently calls Tenant::new, and both run normalized(), so the check must be added only on the new/edit path to stay a save-time rule. The Tenants screen maps every Validation error to the tenant-name message, so the email refusal needs its own ErrorKind.",
+      "filesAffected": [
+        "crates/rentbook-core/src/leasing/domain/lease.rs",
+        "crates/rentbook-core/src/leasing/domain/errors.rs",
+        "crates/rentbook-core/tests/lease_tenants.rs",
+        "src-tauri/src/error.rs",
+        "src-tauri/tests/leasing_refusals.rs",
+        "ui/src/ipc/contract.ts",
+        "ui/src/screens/LeasesScreen.tsx",
+        "ui/src/screens/LeasesScreen.test.tsx",
+        "crates/rentbook-core/src/leasing/domain/tenant.rs",
+        "ui/src/screens/TenantsScreen.tsx",
+        "ui/src/screens/TenantsScreen.test.tsx"
+      ],
+      "changes": [
+        "Add LeasingError::NoTenants to leasing/domain/errors.rs. At the top of the private Lease::build in lease.rs, return it when new.tenant_ids is empty. Do not touch Lease::restore. Do not add unit or tenant existence checks to draft_renewal; leave its doc comment in leasing/application/use_cases.rs as it is.",
+        "Keep lease.rs (1299 lines) from growing: create crates/rentbook-core/tests/lease_tenants.rs with INV-L7 tests (new id, lease tenants) through the public API: inv_l7_draft_refuses_a_lease_with_no_tenants, inv_l7_draft_renewal_refuses_a_lease_with_no_tenants, and inv_l7_restore_loads_a_stored_lease_with_no_tenants (LeaseParts.tenant_ids = vec![]).",
+        "In src-tauri/src/error.rs: append ErrorKind::NoTenants at the end of the enum with a trailing comma. Add an explicit leasing_refusal arm above the `_ =>` Domain catch-all with the message 'a lease needs at least one tenant'.",
+        "Create src-tauri/tests/leasing_refusals.rs with its own minimal session/set_up helpers copied from tests/commands.rs. Add a test that draft_lease_in with an empty tenant list returns ErrorKind::NoTenants and an id-free message.",
+        "Append NoTenants to ERROR_KINDS in ui/src/ipc/contract.ts in the matching position. Add a NoTenants entry to the REFUSALS map in LeasesScreen.tsx ('A lease needs at least one tenant.') and keep the existing client-side precheck. Add a Vitest case in LeasesScreen.test.tsx where draft_lease is mocked to reject with NoTenants and the specific text appears.",
+        "Add LeasingError::InvalidTenantEmail to leasing/domain/errors.rs. In tenant.rs, write a hand-made check_email(&Option<String>) that runs after normalized() in Tenant::new and Tenant::edit only. Change Tenant::restore to build from normalized() without check_email, so restore keeps only the EmptyTenantName check. An empty or blank email still means no email.",
+        "Add INV-L8 tests (new id, tenant email) in tenant.rs's test module: accepted examples (name@example.test, a.b+tag@sub.example.test), refused examples (no @, two @, empty local part, domain without a dot, embedded space), and inv_l8_restore_loads_a_stored_tenant_with_a_malformed_email. Add a small proptest showing that any local@label.tld built from safe characters is accepted. Use invented addresses only.",
+        "In src-tauri/src/error.rs: append ErrorKind::InvalidEmail at the end of the enum with a trailing comma. Add an explicit leasing_refusal arm with the message 'that email address does not look right'.",
+        "Add a test to src-tauri/tests/leasing_refusals.rs: add_tenant_in and edit_tenant_in with 'invented-at-example' return ErrorKind::InvalidEmail.",
+        "Append InvalidEmail to ERROR_KINDS in ui/src/ipc/contract.ts in the matching position. In TenantsScreen.tsx, add a branch to refusalText for InvalidEmail ('Check the email — it needs one @ and a domain like example.com.') and keep the existing Validation → name message. Add a Vitest case in TenantsScreen.test.tsx where add_tenant is mocked to reject with InvalidEmail; the existing name test at ~line 113 must still pass."
+      ],
+      "boundedContext": "Leasing",
+      "layer": "cross-cutting",
+      "blastRadius": "medium",
+      "inputs": [
+        "crates/rentbook-core/src/leasing/domain/lease.rs build()",
+        "crates/rentbook-core/src/leasing/domain/tenant.rs normalized()/restore",
+        "src-tauri/src/error.rs leasing_refusal",
+        "ui/src/screens/LeasesScreen.tsx REFUSALS and TenantsScreen.tsx refusalText"
+      ],
+      "expectedResult": "src-tauri/tests/leasing_refusals.rs proves that draft_lease with no tenants is refused as ErrorKind::NoTenants and that a malformed tenant email is refused as ErrorKind::InvalidEmail; crates/rentbook-core/tests/lease_tenants.rs proves Lease::draft_renewal also refuses no tenants (INV-L7); the INV-L7 and INV-L8 restore load-tolerance tests pass.",
+      "dependsOn": [],
+      "guardNotes": [
+        "g15: NoTenants is added to error.rs and contract.ts ERROR_KINDS in the same order, with a trailing comma in Rust.",
+        "g10: tests are named with INV-L7, and the fixtures use invented ids and dates.",
+        "g11: only drafting is checked, and nothing ends or expires a lease.",
+        "g1: no new rentbook-core dependency; checks are hand-written.",
+        "g14: the phase ends with npm run typecheck, npm test and npm run build green.",
+        "g2: no unsafe code; #![forbid(unsafe_code)] stays in every touched crate.",
+        "g5: the UI only collects input and displays Rust refusals; no logic or keys in the UI; no new Tauri plugins.",
+        "g6: commands stay thin handlers over core use cases; no network calls; no remote URLs.",
+        "g7: lock and activity wiring is untouched; new inputs use the existing screen activity handling.",
+        "g8: no SQL outside crates/rentbook-store; core gains no store or vault dependency.",
+        "g9: no vault open path changes; only rentbook-store's MIGRATIONS array may grow.",
+        "g1: the email check is written by hand, with no regex or validation crate.",
+        "g15: InvalidEmail is added to error.rs and contract.ts ERROR_KINDS in the same order, and the add_tenant/edit_tenant parameters are unchanged.",
+        "g10: tests are named with INV-L8 and use invented emails.",
+        "g6: the check runs in Rust and the UI only displays the refusal.",
+        "g10: new test files that open vaults use Argon2Params::insecure_for_tests()."
+      ],
+      "order": 3,
+      "rubric": [
+        {
+          "id": "no-tenants-rule-in-domain",
+          "label": "Both drafting paths refuse a lease with no tenants; restore still loads it",
+          "ruleStatement": "Lease::build (shared by draft and draft_renewal) returns LeasingError::NoTenants when tenant_ids is empty, the check lives in the domain (not in the use case, command or UI), and Lease::restore loads a stored zero-tenant lease. 10 = the three INV-L7 tests plus a use-case-level test via draft_lease; 8 = the three INV-L7 tests pass.",
+          "passCriteria": [
+            "`cargo test -p rentbook-core --test lease_tenants` passes with inv_l7_draft_refuses_a_lease_with_no_tenants, inv_l7_draft_renewal_refuses_a_lease_with_no_tenants and inv_l7_restore_loads_a_stored_lease_with_no_tenants.",
+            "The empty-tenant check appears in lease.rs inside fn build, and grep for 'NoTenants' in crates/rentbook-core/src/leasing/application finds nothing.",
+            "Lease::restore's body in lease.rs is unchanged by the diff.",
+            "The existing proptest in crates/rentbook-core/tests/lease_restore_properties.rs (tenant vectors of size 1..4) still passes.",
+            "lease.rs grows by no more than ~10 lines (tests live in tests/lease_tenants.rs)."
+          ],
+          "failureExamples": [
+            "The check is put in the draft_lease use case, so Lease::draft_renewal called directly still accepts an empty tenant list.",
+            "The check is placed after check_terms, so a tenantless lease with a bad due day reports InvalidDueDay — acceptable only if a test pins the order; unpinned it is a plausible ambiguity."
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "email-format-check",
+          "label": "Light email check on create and edit, with the planned rules",
+          "ruleStatement": "Tenant::new and Tenant::edit run a hand-written check after normalisation: no whitespace, exactly one '@', non-empty local part, domain containing a dot not at either end; blank email still means no email. 10 = refused/accepted tables plus a proptest and the edge cases below; 8 = the planned accepted/refused examples are tested.",
+          "passCriteria": [
+            "`cargo test -p rentbook-core inv_l8` passes.",
+            "Tests accept name@example.test and a.b+tag@sub.example.test, and refuse 'invented-at-example' (no @), 'a@b@example.test' (two @), '@example.test' (empty local), 'a@example' (no dot), 'a@.example' and 'a@example.' (dot at an end), and 'a b@example.test' (space) — each with LeasingError::InvalidTenantEmail.",
+            "A test shows email \"   \" on Tenant::new gives a tenant with email() == None and no error.",
+            "A test shows ' name@example.test ' (padded) is accepted and stored trimmed.",
+            "No regex crate or validation crate is added (crates/rentbook-core/Cargo.toml unchanged)."
+          ],
+          "failureExamples": [
+            "The dot rule checks the whole address, so 'a.b@example' is accepted because the local part has a dot.",
+            "The check runs before trimming, so a padded valid email is refused for whitespace.",
+            "Tenant::edit is forgotten, so editing a tenant can store 'nope'."
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "tenant-restore-tolerance",
+          "label": "Tenant::restore no longer runs the email check",
+          "ruleStatement": "Today Tenant::restore calls Tenant::new; after this phase restore builds from normalized() only, so a stored malformed email still loads while a blank name is still refused on restore. 10 = a store-level load of a malformed email row is tested too; 8 = the core INV-L8 restore test passes.",
+          "passCriteria": [
+            "inv_l8_restore_loads_a_stored_tenant_with_a_malformed_email restores TenantParts with email 'not-an-email' and gets Ok with email() == Some(\"not-an-email\").",
+            "The existing test a_blank_or_whitespace_name_is_refused_on_create_edit_and_restore still passes.",
+            "Tenant::restore in tenant.rs does not call Tenant::new or the email check function."
+          ],
+          "failureExamples": [
+            "check_email is added inside normalized(), which restore also uses, so old vault tenants with a typo email fail to load.",
+            "restore is changed to skip normalized() entirely and loses the EmptyTenantName check."
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "error-kinds-and-commands",
+          "label": "NoTenants and InvalidEmail reach the IPC as their own kinds",
+          "ruleStatement": "ErrorKind gains NoTenants and InvalidEmail appended at the end with trailing commas; leasing_refusal has explicit arms for both above the `_ =>` Domain catch-all; command tests prove the kinds and id-free messages. 10 = the tests also prove edit_tenant_in and draft through draft_lease_in with an otherwise valid lease; 8 = the planned command tests pass.",
+          "passCriteria": [
+            "`cargo test -p rentbook-app --test leasing_refusals` passes.",
+            "draft_lease_in with an empty tenant list returns ErrorKind::NoTenants with message 'a lease needs at least one tenant'.",
+            "add_tenant_in and edit_tenant_in with email 'invented-at-example' return ErrorKind::InvalidEmail with message 'that email address does not look right'.",
+            "In error.rs the two new leasing_refusal arms appear before the `_ =>` line; EmptyTenantName still maps to Validation (the existing commands.rs test passes).",
+            "`cd ui && npm test` passes the 'error kinds match the ErrorKind enum in error.rs' test."
+          ],
+          "failureExamples": [
+            "InvalidTenantEmail is mapped to CommandError::validation, so the Tenants screen shows the tenant-name message for a bad email.",
+            "The arms are added after the catch-all and never match (compiler warns; clippy fails)."
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "screens-show-specific-text",
+          "label": "Leases and Tenants screens show the specific refusals",
+          "ruleStatement": "LeasesScreen REFUSALS gains a NoTenants entry while keeping its client-side precheck; TenantsScreen refusalText gains an InvalidEmail branch while Validation still shows the tenant-name message (it maps every Validation error to that text today). 10 = Vitest asserts both new texts and that the old ones still show; 8 = both new texts tested.",
+          "passCriteria": [
+            "A LeasesScreen.test.tsx case mocks draft_lease to reject with kind NoTenants and asserts 'A lease needs at least one tenant.' is shown.",
+            "LeasesScreen.tsx still contains the precheck message 'Choose a unit and at least one tenant.'.",
+            "A TenantsScreen.test.tsx case mocks add_tenant to reject with kind InvalidEmail and asserts the email message is shown (not the name message).",
+            "The existing TenantsScreen name-refusal test still passes.",
+            "Neither screen validates email format itself (no '@' test in TenantsScreen.tsx)."
+          ],
+          "failureExamples": [
+            "The TenantsScreen branch checks InvalidEmail after the Validation ternary in a way that never runs.",
+            "The developer removes the Leases precheck because Rust now refuses, changing existing UI behaviour and its test."
+          ],
+          "minScore": 7
+        }
+      ],
+      "healerHint": "If old vault data stops loading, the email check leaked into normalized() or restore — move it to a separate check_email called only from Tenant::new and Tenant::edit."
+    },
+    {
+      "id": "add-supported-country-list",
+      "order": 4,
+      "name": "Add supported country list mirrored in the UI",
+      "goal": "src-tauri holds the fixed list of supported country codes (ISO 3166-1 alpha-2) as a const, the same way it holds SUPPORTED_CURRENCIES. The UI holds a mirrored list with English display names for the country picker, and a contract test keeps the two code lists identical.",
+      "rationale": "The Property address stores only a country code, and the user chose a fixed list kept in the app, following the currency precedent (a static mirror checked by a sync test, with no command). A separate phase keeps the next screen phase smaller. Putting the roughly 250-entry list in its own files on both sides stops contract.ts (186 lines) and an existing Rust module from becoming one ever-growing constants file.",
+      "filesAffected": [
+        "src-tauri/src/countries.rs",
+        "src-tauri/src/lib.rs",
+        "ui/src/ipc/countries.ts",
+        "ui/src/ipc/contract.test.ts"
+      ],
+      "changes": [
+        "Create src-tauri/src/countries.rs with `pub const SUPPORTED_COUNTRIES: [&str; N] = [\"AD\", …];` (ISO 3166-1 alpha-2 codes in alphabetical order, on one regex-friendly declaration like SUPPORTED_CURRENCIES), plus `pub fn is_supported_country(code: &str) -> bool`. Declare `pub mod countries;` in src-tauri/src/lib.rs.",
+        "Add a Rust unit test in countries.rs: every code is two uppercase ASCII letters, the list is sorted and has no duplicates, and is_supported_country accepts 'IL' and refuses 'XX'.",
+        "Create ui/src/ipc/countries.ts exporting `SUPPORTED_COUNTRIES` as a readonly array of { code, name } in the same order, with English names only and no localisation.",
+        "In ui/src/ipc/contract.test.ts, import countries.rs with ?raw and add a test 'countries match SUPPORTED_COUNTRIES in countries.rs' that extracts the codes with the same regex style as the currency test and compares them to the TS codes in order."
+      ],
+      "boundedContext": "Properties",
+      "layer": "interface",
+      "blastRadius": "small",
+      "inputs": [
+        "src-tauri/src/session.rs SUPPORTED_CURRENCIES precedent",
+        "ui/src/ipc/contract.test.ts currency sync test"
+      ],
+      "expectedResult": "The country-list sync test in ui/src/ipc/contract.test.ts passes, proving that ui/src/ipc/countries.ts and src-tauri/src/countries.rs list the same country codes in the same order.",
+      "dependsOn": [],
+      "guardNotes": [
+        "g13: no command is added, so build.rs, the lib.rs handler list and capabilities/default.json do not change.",
+        "g15: the new sync test follows the SUPPORTED_CURRENCIES pattern and reads the Rust file as raw text.",
+        "g4: SUPPORTED_COUNTRIES and is_supported_country are pub in a pub module, so they raise no dead-code warning before the screen phase uses them.",
+        "g5/g6: the list is static and bundled, and nothing is fetched over the network.",
+        "g14: the phase ends with npm run typecheck, npm test and npm run build green.",
+        "g2: no unsafe code; #![forbid(unsafe_code)] stays in every touched crate.",
+        "g7: lock and activity wiring is untouched; new inputs use the existing screen activity handling.",
+        "g8: no SQL outside crates/rentbook-store; core gains no store or vault dependency.",
+        "g9: no vault open path changes; only rentbook-store's MIGRATIONS array may grow."
+      ],
+      "rubric": [
+        {
+          "id": "country-list-integrity",
+          "label": "Rust list is valid, sorted and unique",
+          "ruleStatement": "src-tauri/src/countries.rs holds SUPPORTED_COUNTRIES as ISO 3166-1 alpha-2 codes, each two uppercase ASCII letters, sorted, without duplicates, plus is_supported_country. 10 = the list matches the current official assigned set (249 codes) and the test proves sort/unique/format; 8 = the test passes and common codes are present.",
+          "passCriteria": [
+            "`cargo test -p rentbook-app countries` passes, with a test asserting every code is two ASCII uppercase letters, the list is strictly ascending, and is_supported_country(\"IL\") is true and is_supported_country(\"XX\") is false.",
+            "The list contains IL, US, GB, DE and FR, and does not contain user-assigned codes such as XX, ZZ or the non-ISO 'UK' / 'EU'.",
+            "SUPPORTED_COUNTRIES is declared as `pub const SUPPORTED_COUNTRIES: [&str; N] = [...]` in a single declaration.",
+            "is_supported_country matches exact uppercase codes only (it does not trim or uppercase itself — that is documented in a doc comment or a test shows 'il' is false).",
+            "For a 10: N is 249."
+          ],
+          "failureExamples": [
+            "The list includes 'UK' (not ISO) and omits 'GB', so British addresses later fail.",
+            "is_supported_country lowercases internally in one place but the caller also uppercases, hiding a case bug that the test does not pin."
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "ui-mirror-and-sync-test",
+          "label": "UI mirror with names is kept identical by a raw-file sync test",
+          "ruleStatement": "ui/src/ipc/countries.ts exports SUPPORTED_COUNTRIES as a readonly { code, name } array in the same order, and ui/src/ipc/contract.test.ts reads countries.rs with ?raw and compares codes in order, the same way the currency test reads session.rs. 10 = the test demonstrably fails on drift (order and membership); 8 = the test exists and passes.",
+          "passCriteria": [
+            "`cd ui && npm test` passes a test named 'countries match SUPPORTED_COUNTRIES in countries.rs'.",
+            "The test throws a clear error if the SUPPORTED_COUNTRIES declaration is not found in countries.rs (same guard style as the currency test).",
+            "Temporarily swapping two entries in ui/src/ipc/countries.ts makes that test fail (order is compared, not a sorted set).",
+            "Spot check: IL → 'Israel', GB → 'United Kingdom', US → 'United States' in countries.ts.",
+            "countries.ts is typed `readonly`/`as const` so `npm run typecheck` rejects mutation."
+          ],
+          "failureExamples": [
+            "The test compares sets or sorted arrays, so an order mismatch with the picker goes unnoticed.",
+            "The regex is written for one-line arrays but rustfmt wraps the 249 codes across lines, so it matches nothing and the test compares two empty arrays and passes."
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "static-no-new-surface",
+          "label": "Static bundled list with no new command or network use",
+          "ruleStatement": "The country list is a static mirror (user-confirmed): no Tauri command, capability or plugin is added and nothing is fetched. 10 = diff touches only the four planned files; 8 = no command surface change.",
+          "passCriteria": [
+            "git diff of src-tauri/build.rs and src-tauri/capabilities/default.json is empty, and the generate_handler! list in src-tauri/src/lib.rs is unchanged (only `pub mod countries;` is added).",
+            "`cargo test -p rentbook-app` passes registered_declared_and_permitted_commands_are_the_same_list.",
+            "No fetch(, http or https URL appears in ui/src/ipc/countries.ts.",
+            "rentbook-core is not touched (git diff crates/ is empty)."
+          ],
+          "failureExamples": [
+            "A list_countries command is added for the picker, requiring build.rs/capability changes the user ruled out.",
+            "The country names are generated with Intl.DisplayNames at runtime, which differs by platform locale and breaks the 'English names only' choice."
+          ],
+          "minScore": 8
+        }
+      ],
+      "healerHint": "If the sync test passes with empty arrays or fails after rustfmt, make its regex span newlines (`[^\\]]*` across lines) and assert the extracted list is non-empty."
+    },
+    {
+      "id": "edit-structured-address-on-screens",
+      "order": 5,
+      "name": "Change Properties screen to edit structured addresses",
+      "goal": "The add_property and edit_property commands take a structured Property address and check the country code against the supported list. List_properties returns the structured address with its needs-review flag and preserved lines. The Properties screen edits the address with a country picker and shows needs-review properties with their preserved old lines, and the Leases screen labels units from the structured address.",
+      "rationale": "The IPC shape, contract.ts and both screens must change in one commit: contract.test.ts compares command parameter names with Rust, and strict tsc fails as soon as addressLines leaves the DTO. This phase also removes the temporary address_lines adapter from the migration phase and gives the address refusals their own ErrorKinds in place of the Domain catch-all. It is the last UI phase, so it ends with the manual tauri:dev run, which also covers the Leases check still owed from horizon 10. Its 12 files are held together by the contract sync test (g15) and strict type checking (g14).",
+      "filesAffected": [
+        "src-tauri/src/commands/properties.rs",
+        "src-tauri/src/error.rs",
+        "src-tauri/tests/property_refusals.rs",
+        "src-tauri/tests/commands.rs",
+        "ui/src/ipc/contract.ts",
+        "ui/src/screens/AddressForm.tsx",
+        "ui/src/screens/address.ts",
+        "ui/src/screens/PropertiesScreen.tsx",
+        "ui/src/screens/PropertiesScreen.test.tsx",
+        "ui/src/screens/LeasesScreen.tsx",
+        "ui/src/screens/LeasesScreen.test.tsx",
+        "ui/src/styles/screens/properties.css (The plan puts the needs-review badge styling in this existing stylesheet.)"
+      ],
+      "changes": [
+        "In src-tauri/src/commands/properties.rs: remove the temporary address_lines adapter. add_property(session, address: AddressInput) and edit_property(session, property_id, address: AddressInput), where AddressInput is { street, houseNumber?, city, postalCode?, country } in camelCase. Refuse a country that countries::is_supported_country rejects (after trimming and uppercasing) with ErrorKind::InvalidCountry before calling core, then build PropertyAddress::new. PropertyDto replaces addressLines with `address: { street, houseNumber, city, postalCode, country, needsReview, preservedLines }`.",
+        "In src-tauri/src/error.rs: append ErrorKind MissingStreet, MissingCity and InvalidCountry with trailing commas. Point the properties_refusal arms for PropertiesError::MissingStreet, MissingCity and InvalidCountryCode at them, replacing the Domain mapping from the first phase, with id-free messages.",
+        "Add command tests to src-tauri/tests/property_refusals.rs: a missing street, a missing city, an unknown code 'XX' and a malformed code each give their kind. Editing a migrated needs-review property with a complete address clears needsReview and preservedLines in list_properties. Update the addressLines JSON and DTO fixtures in src-tauri/tests/commands.rs (~lines 691–831).",
+        "In ui/src/ipc/contract.ts: change PropertyDto, the add_property/edit_property Commands args and COMMAND_ARG_KEYS to `address`, and append the three ErrorKinds to ERROR_KINDS in the Rust order.",
+        "Create ui/src/screens/AddressForm.tsx, extracted from PropertiesScreen.tsx: inputs for street, house number, city and postal code, and a country <select> fed by ui/src/ipc/countries.ts, used for both add and edit. Create ui/src/screens/address.ts with formatAddress(address) (street + house number, postal code + city, country), shared by both screens so the label logic is not duplicated.",
+        "In PropertiesScreen.tsx: use AddressForm and formatAddress in the property header and the units aria-label (in place of addressLines[0]). Show a 'Needs review' badge and the preserved old lines for needs-review properties, opening the edit form pre-filled with the street. Add REFUSALS entries for MissingStreet, MissingCity and InvalidCountry. Add any badge styling to the existing ui/src/styles/screens/properties.css, not to a new monolithic file.",
+        "In LeasesScreen.tsx: unitName() uses formatAddress(property.address) and the unit label. Update the fixtures in PropertiesScreen.test.tsx and LeasesScreen.test.tsx to the structured address. Add Vitest cases (invoke mocked) for saving a structured address, showing needs-review with preserved lines, clearing it after a complete save, and each new refusal text. Remove the old EmptyAddress Domain-message test.",
+        "Manual check with npm run tauri:dev on a vault with old-shape properties: the migrated property shows needs-review and its old lines, saving a complete address clears it, the new unit-spec, tenant and email error messages appear, and the horizon-10 Leases flow (draft, sign, cancel, unit labels) works.",
+        "Once the temporary adapter is removed, check that no non-test code outside Property::restore and crates/rentbook-store calls PropertyAddress::restore, so new and edited addresses always pass through PropertyAddress::new."
+      ],
+      "boundedContext": "Properties",
+      "layer": "interface",
+      "blastRadius": "medium",
+      "inputs": [
+        "PropertyAddress and the needs-review state from store-structured-property-address",
+        "src-tauri/src/countries.rs and ui/src/ipc/countries.ts from add-supported-country-list",
+        "PropertiesScreen REFUSALS map from add-unit-spec-range-checks; NoTenants/InvalidEmail ErrorKinds from add-lease-tenant-and-email-rules (ERROR_KINDS order and the manual check)"
+      ],
+      "expectedResult": "The Properties screen saves a structured Property address chosen with the country picker and clears needs-review on a complete save, proven by the Vitest cases in ui/src/screens/PropertiesScreen.test.tsx with every Rust and UI gate green and the manual tauri:dev check done.",
+      "dependsOn": [
+        "store-structured-property-address",
+        "add-unit-spec-range-checks",
+        "add-supported-country-list",
+        "add-lease-tenant-and-email-rules"
+      ],
+      "guardNotes": [
+        "g15: the add_property/edit_property parameter change (`address`), PropertyDto and the three new ErrorKinds are mirrored in ui/src/ipc/contract.ts (Commands, COMMAND_ARG_KEYS, ERROR_KINDS in Rust order) in this same phase.",
+        "g13: no command is added or removed, only parameters change, so the command-list test is unaffected.",
+        "g14: addressLines is removed from contract.ts together with every use (both screens and their fixtures), so strict tsc with noUnusedLocals passes.",
+        "g5/g6: the country check and completeness checks run in Rust, and the UI only collects input and displays refusals. The picker list is bundled, with no network call.",
+        "g7: AddressForm inputs go through the existing screen activity wiring, so record_activity still fires on real input.",
+        "g2: no unsafe code; #![forbid(unsafe_code)] stays in every touched crate.",
+        "g8: no SQL outside crates/rentbook-store; core gains no store or vault dependency.",
+        "g9: no vault open path changes; only rentbook-store's MIGRATIONS array may grow.",
+        "g10: new test files that open vaults use Argon2Params::insecure_for_tests()."
+      ],
+      "compensation": "This phase changes the published IPC contract (the add_property/edit_property parameters and PropertyDto). Reverting the commit restores the address_lines adapter from the migration phase and the old UI form together. Stored data is unaffected because the schema does not change in this phase.",
+      "rubric": [
+        {
+          "id": "structured-ipc-contract",
+          "label": "Commands and DTO carry the structured address; adapter removed",
+          "ruleStatement": "add_property/edit_property take `address: AddressInput` (camelCase street, houseNumber?, city, postalCode?, country), PropertyDto returns `address: { street, houseNumber, city, postalCode, country, needsReview, preservedLines }`, the temporary address_lines adapter is gone, and contract.ts mirrors all of it. 10 = no trace of addressLines/address_lines remains anywhere in src-tauri/src, src-tauri/tests or ui/src; 8 = gates green with the new shape.",
+          "passCriteria": [
+            "`grep -rn 'address_lines\\|addressLines' src-tauri/src src-tauri/tests ui/src` returns nothing.",
+            "COMMAND_ARG_KEYS in contract.ts lists add_property: [\"address\"] and edit_property: [\"propertyId\", \"address\"], and the contract.test.ts argument-key test passes.",
+            "A command test calls add_property_in with an AddressInput whose houseNumber and postalCode are absent and list_properties_in returns them as None/null.",
+            "PropertyDto serializes needsReview and preservedLines in camelCase (a serde_json test or a Vitest fixture typed as PropertyDto proves it compiles)."
+          ],
+          "failureExamples": [
+            "The adapter is left in place alongside the new params, so two save paths exist and the old one can still mark new addresses needs-review.",
+            "AddressInput lacks #[serde(rename_all = \"camelCase\")], so houseNumber from the UI is silently dropped."
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "country-and-completeness-refusals",
+          "label": "Rust refuses bad addresses with the three new kinds",
+          "ruleStatement": "The command trims and uppercases the country and refuses codes not in SUPPORTED_COUNTRIES with InvalidCountry before calling core; PropertiesError::MissingStreet / MissingCity / InvalidCountryCode now map to ErrorKind MissingStreet / MissingCity / InvalidCountry (no longer Domain), appended in Rust order. 10 = lowercase/padded valid codes are proven accepted; 8 = the four planned refusal tests pass.",
+          "passCriteria": [
+            "`cargo test -p rentbook-app --test property_refusals` passes with tests where a blank street gives MissingStreet, a blank city gives MissingCity, country 'XX' gives InvalidCountry and a malformed country (e.g. 'ISR' or '1') gives InvalidCountry.",
+            "A test shows country ' il ' is accepted and list_properties returns country 'IL'.",
+            "ErrorKind in error.rs ends with the three new variants after the ones added by earlier phases, each with a trailing comma, and ERROR_KINDS in contract.ts matches (sync test passes).",
+            "The UI submits whatever the user picked; no country or completeness check exists in PropertiesScreen.tsx or AddressForm.tsx other than the required attribute on inputs."
+          ],
+          "failureExamples": [
+            "The supported-list check runs before trimming/uppercasing, so a correct code with stray whitespace is refused as unknown.",
+            "properties_refusal still maps MissingStreet to Domain, so the new REFUSALS entry never matches and the screen shows the raw Rust message."
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "needs-review-flow",
+          "label": "Needs-review properties are visible and cleared by a complete save",
+          "ruleStatement": "list_properties returns needsReview and preservedLines; the Properties screen shows a 'Needs review' badge with the old lines and opens the edit form pre-filled with the street; saving a complete address clears both. 10 = proven end to end in a Rust command test and in Vitest; 8 = Vitest covers display and clearing.",
+          "passCriteria": [
+            "A src-tauri/tests/property_refusals.rs test brings a property into the needs-review state (migrated rows or restore), edits it with a complete address, and asserts list_properties_in returns needs_review false and empty preserved_lines.",
+            "A PropertiesScreen.test.tsx case renders a fixture with needsReview: true and two preservedLines and asserts the text 'Needs review' and both lines are visible.",
+            "A Vitest case opens the edit form for that property and asserts the street input is pre-filled with the stored street.",
+            "A Vitest case asserts the edit_property call payload is { propertyId, address: { street, houseNumber, city, postalCode, country } } with the picked country code."
+          ],
+          "failureExamples": [
+            "The badge is shown but preserved lines are not, so the user cannot see which city to enter.",
+            "The edit form starts blank for needs-review properties, losing the migrated street."
+          ],
+          "minScore": 7
+        },
+        {
+          "id": "shared-address-ui",
+          "label": "One AddressForm and one formatAddress serve both screens",
+          "ruleStatement": "AddressForm.tsx (with a country <select> fed by ui/src/ipc/countries.ts) is used for add and edit, and address.ts formatAddress is the single label builder for the Properties header, the units aria-label and LeasesScreen unitName (which reads property.addressLines[0] today). 10 = formatAddress is unit-tested for missing optional parts and empty needs-review addresses; 8 = both screens use it and tests pass.",
+          "passCriteria": [
+            "grep shows formatAddress imported in both PropertiesScreen.tsx and LeasesScreen.tsx, and no other address-joining template literal in either screen.",
+            "The country <select> options come from SUPPORTED_COUNTRIES in ui/src/ipc/countries.ts (no hard-coded option list).",
+            "formatAddress on an address without house number and postal code produces no 'undefined', 'null', double spaces or dangling commas (a Vitest assertion proves it).",
+            "formatAddress on a needs-review address with empty city and country returns the street alone and no trailing separator.",
+            "LeasesScreen.test.tsx fixtures use the structured address and the unit labels in the draft form still render; `cd ui && npm run typecheck && npm test && npm run build` passes."
+          ],
+          "failureExamples": [
+            "LeasesScreen keeps its own `${street} ${houseNumber}` label and shows 'undefined' for a missing house number.",
+            "The select's first option is a real country, so a needs-review address saves with an unintended country instead of the user being forced to choose."
+          ],
+          "minScore": 7
+        },
+        {
+          "id": "interface-layer-purity",
+          "label": "Interface phase changes no domain rules or stored schema",
+          "ruleStatement": "This phase lives in the interface layer: the command handler stays thin (trim/uppercase, list check, then PropertyAddress::new and the use case), core and store are untouched, and record_activity wiring still fires on the new inputs. 10 = diff touches no file under crates/; 8 = only fixture-level changes outside src-tauri and ui.",
+          "passCriteria": [
+            "git diff --stat for this phase shows no file under crates/ (and no new migration).",
+            "add_property_in / edit_property_in contain no SQL and call use_cases::add_property / edit_property with a PropertyAddress::new value.",
+            "AddressForm inputs are rendered inside the existing Properties screen container so the existing activity listener records input (an existing activity test, if any, still passes; no new window-level listeners are added).",
+            "Badge styling, if any, is added to ui/src/styles/screens/properties.css, not a new global stylesheet."
+          ],
+          "failureExamples": [
+            "The developer adds a core-side supported-country check, duplicating the list into rentbook-core.",
+            "AddressForm is rendered through a portal outside the screen container, so typing in it no longer counts as activity and the vault auto-locks mid-edit."
+          ],
+          "minScore": 7
+        }
+      ],
+      "healerHint": "If contract.test.ts or tsc fails, a leftover addressLines use or a param-name mismatch remains — grep for addressLines/address_lines across src-tauri and ui/src and make COMMAND_ARG_KEYS say `address`."
+    }
+  ],
+  "successCriteria": [
+    "Done means all of these hold: (1) rentbook-core holds the structured Address with country as a country code. Street, city and country are required; house number and postal code are optional. Unit-spec ranges, the at-least-one-tenant rule (Lease::draft and Lease::draft_renewal) and the light tenant email format check are domain rules. Each refused input gives its own module-local error variant (PropertiesError / LeasingError), and each rule has an INV-id-named unit test plus a proptest where meaningful, with invented fixtures only. (2) These new rules run only on the save path: add/edit property, add/edit unit, add/edit tenant, draft lease, draft renewal. The restore constructors (Property/Tenant/Lease::restore) keep re-checking only the invariants they already check. A test proves that a stored legacy record still loads: a zero-tenant lease, a malformed email, or an incomplete or needs-review address. (3) Store migration 0006 converts every existing property. Address line 1 goes into street. The remaining lines are kept unchanged in a preserved field, nothing is lost, and the property is flagged needs-review. No city or country is guessed. The migration is idempotent (INV-S5 style test), does not collide with vault migration numbers, and also converts the old address rows of an imported older export when that profile is unlocked. (4) The SQLite and in-memory unit of work both pass the shared unit-of-work contract suite with the new Property shape, and next_id semantics are unchanged. (5) The Tauri DTOs no longer fail at deserialization on out-of-range beds, baths or area. Out-of-range values reach Rust validation and come back as specific ErrorKinds with clear, id-free messages, not the Domain catch-all, and Rust command tests cover this. The country list lives in src-tauri, like the currency list, and is exposed to the UI. (6) The Properties screen edits the structured address with a country picker, shows the needs-review flag and the preserved old lines, and clears the flag when the user saves a complete address. The Leases screen labels a property from its structured address, not addressLines[0], and refuses a draft with no tenant using the specific error. The Tenants screen shows the email-format error. Vitest covers each with invoke mocked. (7) Repo gates g4 and g14 pass: cargo build, test --workspace, clippy -D warnings, fmt --check; npm typecheck, test, build. The g13 command-list test passes if a command (such as a country list) is added. A manual tauri:dev run confirms that a migrated property, a needs-review edit and the new error messages work.",
+    "Add property address value with completeness rules: crates/rentbook-core/src/properties/domain/address.rs defines PropertyAddress with its validated and restore constructors, and the INV-P2 tests and proptest pass with every workspace gate green.",
+    "Change Property to structured address with migration 0006: Store migration 0006 converts old address lines into the structured Property address with needs-review set, and the INV-S17 upgrade and import tests in crates/rentbook-store/tests/address_migration.rs pass with the shared unit-of-work contract suite green on SQLite and in memory.",
+    "Add unit spec range checks with clear errors: Adding or editing a unit with out-of-range beds, baths or area is refused with InvalidBeds, InvalidBaths or InvalidArea and its clear message, proven by the command tests in src-tauri/tests/property_refusals.rs.",
+    "Refuse tenantless leases and malformed tenant emails: src-tauri/tests/leasing_refusals.rs proves that draft_lease with no tenants is refused as ErrorKind::NoTenants and that a malformed tenant email is refused as ErrorKind::InvalidEmail; crates/rentbook-core/tests/lease_tenants.rs proves Lease::draft_renewal also refuses no tenants (INV-L7); the INV-L7 and INV-L8 restore load-tolerance tests pass.",
+    "Add supported country list mirrored in the UI: The country-list sync test in ui/src/ipc/contract.test.ts passes, proving that ui/src/ipc/countries.ts and src-tauri/src/countries.rs list the same country codes in the same order.",
+    "Change Properties screen to edit structured addresses: The Properties screen saves a structured Property address chosen with the country picker and clears needs-review on a complete save, proven by the Vitest cases in ui/src/screens/PropertiesScreen.test.tsx with every Rust and UI gate green and the manual tauri:dev check done."
+  ],
+  "deferred": [
+    "A list_countries Tauri command to serve the country list: fails gate 4 (ceremony). The currency precedent is a static mirror checked by a sync test, and a command would touch build.rs, lib.rs, capabilities and contract.ts for no gain.",
+    "Unknown-unit and unknown-tenant existence checks in draft_renewal: fails gate 1 (not asked). The user confirmed that only the at-least-one-tenant rule reaches draft_renewal; the rest remains a known deferred gap.",
+    "Checking the new rules on restore/load (address completeness, unit-spec ranges, tenant count, email format): fails gate 1. The user confirmed save-time only, so old vaults keep loading.",
+    "Parsing old address lines into city, postal code or country during migration 0006: fails gate 1. The user ruled out best-guess parsing, and a person completes these on the Properties screen.",
+    "A bulk 'fix all needs-review properties' wizard or CSV address import: fails gate 1. Properties are fixed one at a time on the existing screen.",
+    "Per-country postal-code or street validation and localised country names: fails gate 1. Only completeness plus a code from the fixed list was asked for, and real validation would need external data.",
+    "Full RFC 5322 email validation or mailbox verification: fails gate 1. Only a light format check was asked for, and the app makes no network calls.",
+    "A shared src-tauri tests/common helper module and moving existing refusal tests out of tests/commands.rs: fails gate 2 (not needed now). New refusal tests go in new small files with their own helpers, and a partly used shared module would trip clippy -D warnings dead_code.",
+    "Changing ui/src/ipc/invoke.ts generic-error handling for serde failures: fails gate 2. Widening the unit-spec input DTO lets out-of-range values reach Rust validation, which fixes the symptom.",
+    "Extending the INV-S14 export/import round-trip test to seed properties and tenants: fails gate 2. Migrating old imports is covered by the dedicated INV-S17 import test in crates/rentbook-store/tests/address_migration.rs.",
+    "Half baths or any change to the stored beds/baths format: fails gate 1. The user confirmed whole numbers and no format change.",
+    "Moving the LeaseTermsQuery/LastPostedRentPeriodQuery ports to module-local errors, and generic in-memory fakes: fails gate 2. These refactors do not depend on this work.",
+    "Ending a lease, changing rent and the renewal UI: these are the next horizon. This work only prepares the data shapes for them.",
+    "Localising country names, or a country list kept in core or the UI: the list lives in src-tauri like currencies, and core stores only the code.",
+    "Deleting properties, units or tenants, and discarding Draft leases on screen: the add/edit-only scope from horizon 10 is unchanged.",
+    "Resolving older horizon blockers (activation skipping on one_active_lease_per_unit, horizon 5/6 open questions): not data-shape work."
+  ]
+}

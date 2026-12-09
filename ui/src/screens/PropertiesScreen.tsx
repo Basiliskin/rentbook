@@ -2,11 +2,15 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import {
   errorKind,
   errorMessage,
+  type AddressDto,
+  type ErrorKind,
   type PropertyDto,
   type UnitDto,
   type UnitSpecs,
 } from "../ipc/contract";
 import type { Call } from "../ipc/invoke";
+import { formatAddress } from "./address";
+import { AddressForm } from "./AddressForm";
 
 interface PropertiesScreenProps {
   call: Call;
@@ -20,10 +24,18 @@ type Editing =
 
 const NOT_EDITING: Editing = { kind: "none" };
 
+const REFUSALS: Partial<Record<ErrorKind, string>> = {
+  DuplicateUnitLabel: "Another unit in this property already has that label. Choose a different one.",
+  InvalidBeds: "Beds must be a whole number from 0 to 50.",
+  InvalidBaths: "Baths must be a whole number from 0 to 50.",
+  InvalidArea: "Area must be a whole number of m² from 1 to 100000.",
+  MissingStreet: "Enter the street.",
+  MissingCity: "Enter the city.",
+  InvalidCountry: "Choose a country from the list.",
+};
+
 function refusalText(failure: unknown): string {
-  return errorKind(failure) === "DuplicateUnitLabel"
-    ? "Another unit in this property already has that label. Choose a different one."
-    : errorMessage(failure);
+  return REFUSALS[errorKind(failure)] ?? errorMessage(failure);
 }
 
 export function PropertiesScreen({ call }: PropertiesScreenProps) {
@@ -78,21 +90,26 @@ export function PropertiesScreen({ call }: PropertiesScreenProps) {
             {properties.map((property) => (
               <li key={property.id} className="property">
                 {editing.kind === "address" && editing.propertyId === property.id ? (
-                  <AddressForm
-                    title="Edit address"
-                    initial={property.addressLines}
-                    busy={busy}
-                    onCancel={() => startEditing(NOT_EDITING)}
-                    onSubmit={(addressLines) =>
-                      save(() => call("edit_property", { propertyId: property.id, addressLines }))
-                    }
-                  />
+                  <>
+                    <PreservedLines address={property.address} />
+                    <AddressForm
+                      title="Edit address"
+                      initial={property.address}
+                      busy={busy}
+                      onCancel={() => startEditing(NOT_EDITING)}
+                      onSubmit={(address) =>
+                        save(() => call("edit_property", { propertyId: property.id, address }))
+                      }
+                    />
+                  </>
                 ) : (
                   <div className="property-header">
                     <address>
-                      {property.addressLines.map((line, index) => (
-                        <span key={index}>{line}</span>
-                      ))}
+                      <span>{formatAddress(property.address)}</span>
+                      {property.address.needsReview && (
+                        <span className="needs-review-badge">Needs review</span>
+                      )}
+                      <PreservedLines address={property.address} />
                     </address>
                     <button
                       type="button"
@@ -102,7 +119,7 @@ export function PropertiesScreen({ call }: PropertiesScreenProps) {
                     </button>
                   </div>
                 )}
-                <ul className="units-list" aria-label={`Units at ${property.addressLines[0]}`}>
+                <ul className="units-list" aria-label={`Units at ${formatAddress(property.address)}`}>
                   {property.units.map((unit) => (
                     <li key={unit.id} className="unit">
                       {editing.kind === "unit" && editing.unitId === unit.id ? (
@@ -153,9 +170,9 @@ export function PropertiesScreen({ call }: PropertiesScreenProps) {
           </ul>
           <AddressForm
             title="Add property"
-            initial={[]}
+            initial={null}
             busy={busy}
-            onSubmit={(addressLines) => save(() => call("add_property", { addressLines }))}
+            onSubmit={(address) => save(() => call("add_property", { address }))}
           />
         </>
       )}
@@ -174,41 +191,16 @@ function describeSpecs({ beds, baths, areaSqm, notes }: UnitSpecs): string {
     .join(" · ");
 }
 
-interface AddressFormProps {
-  title: string;
-  initial: string[];
-  busy: boolean;
-  onSubmit: (addressLines: string[]) => Promise<boolean>;
-  onCancel?: () => void;
-}
-
-function AddressForm({ title, initial, busy, onSubmit, onCancel }: AddressFormProps) {
-  const [text, setText] = useState(initial.join("\n"));
-
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    if (await onSubmit(text.split("\n"))) {
-      setText("");
-    }
-  };
-
+function PreservedLines({ address }: { address: AddressDto }) {
+  if (!address.needsReview || address.preservedLines.length === 0) {
+    return null;
+  }
   return (
-    <form className="properties-form" aria-label={title} onSubmit={submit}>
-      <label>
-        Address (one line per row)
-        <textarea rows={3} value={text} onChange={(event) => setText(event.target.value)} />
-      </label>
-      <div className="properties-form-actions">
-        <button type="submit" disabled={busy}>
-          {title}
-        </button>
-        {onCancel && (
-          <button type="button" onClick={onCancel} disabled={busy}>
-            Cancel
-          </button>
-        )}
-      </div>
-    </form>
+    <ul className="preserved-lines" aria-label="Old address lines">
+      {address.preservedLines.map((line, index) => (
+        <li key={index}>{line}</li>
+      ))}
+    </ul>
   );
 }
 
@@ -254,7 +246,7 @@ function UnitForm({ title, initial, busy, onSubmit, onCancel }: UnitFormProps) {
           <input
             type="number"
             min={0}
-            max={255}
+            max={50}
             step={1}
             value={beds}
             onChange={(event) => setBeds(event.target.value)}
@@ -265,7 +257,7 @@ function UnitForm({ title, initial, busy, onSubmit, onCancel }: UnitFormProps) {
           <input
             type="number"
             min={0}
-            max={255}
+            max={50}
             step={1}
             value={baths}
             onChange={(event) => setBaths(event.target.value)}
@@ -275,7 +267,8 @@ function UnitForm({ title, initial, busy, onSubmit, onCancel }: UnitFormProps) {
           Area (m²)
           <input
             type="number"
-            min={0}
+            min={1}
+            max={100000}
             step={1}
             value={areaSqm}
             onChange={(event) => setAreaSqm(event.target.value)}

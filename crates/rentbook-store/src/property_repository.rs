@@ -1,6 +1,6 @@
 use rentbook_core::properties::application::{PropertyRepository, PropertyRepositoryError};
 use rentbook_core::properties::domain::{
-    PropertiesError, Property, PropertyParts, UnitParts, UnitSpecs,
+    PropertiesError, Property, PropertyAddressParts, PropertyParts, UnitParts, UnitSpecs,
 };
 use rentbook_core::shared::{PropertyId, UnitId};
 use rusqlite::{params, Connection, OptionalExtension, Row};
@@ -88,15 +88,36 @@ impl<'c> SqlitePropertyRepository<'c> {
     fn rebuild(&self, id: i64) -> Result<Property, StoreError> {
         let parts = PropertyParts {
             id: PropertyId::from_raw(id_from_sql(id)?),
-            address_lines: self.address_lines(id)?,
+            address: self.address(id)?,
             units: self.units(id)?,
         };
         Ok(Property::restore(parts)?)
     }
 
-    fn address_lines(&self, property_id: i64) -> Result<Vec<String>, StoreError> {
+    fn address(&self, property_id: i64) -> Result<PropertyAddressParts, StoreError> {
+        let preserved_lines = self.preserved_lines(property_id)?;
+        Ok(self.conn.query_row(
+            "SELECT street, house_number, city, postal_code, country, needs_review \
+             FROM properties_property WHERE id = ?1",
+            [property_id],
+            |row| {
+                Ok(PropertyAddressParts {
+                    street: row.get(0)?,
+                    house_number: row.get(1)?,
+                    city: row.get(2)?,
+                    postal_code: row.get(3)?,
+                    country: row.get(4)?,
+                    needs_review: row.get(5)?,
+                    preserved_lines,
+                })
+            },
+        )?)
+    }
+
+    fn preserved_lines(&self, property_id: i64) -> Result<Vec<String>, StoreError> {
         let mut stmt = self.conn.prepare_cached(
-            "SELECT line FROM properties_address_line WHERE property_id = ?1 ORDER BY position",
+            "SELECT line FROM properties_preserved_address_line WHERE property_id = ?1 \
+             ORDER BY position",
         )?;
         let lines = stmt
             .query_map([property_id], |row| row.get(0))?
@@ -137,19 +158,34 @@ impl<'c> SqlitePropertyRepository<'c> {
 
     fn write(&self, property: &Property) -> Result<(), StoreError> {
         let id = id_to_sql(property.id().raw())?;
+        let address = property.address();
         self.conn.execute(
-            "INSERT INTO properties_property (id) VALUES (?1) ON CONFLICT (id) DO NOTHING",
-            [id],
+            "INSERT INTO properties_property \
+             (id, street, house_number, city, postal_code, country, needs_review) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
+             ON CONFLICT (id) DO UPDATE SET street = excluded.street, \
+             house_number = excluded.house_number, city = excluded.city, \
+             postal_code = excluded.postal_code, country = excluded.country, \
+             needs_review = excluded.needs_review",
+            params![
+                id,
+                address.street(),
+                address.house_number(),
+                address.city(),
+                address.postal_code(),
+                address.country(),
+                address.needs_review(),
+            ],
         )?;
         self.conn.execute(
-            "DELETE FROM properties_address_line WHERE property_id = ?1",
+            "DELETE FROM properties_preserved_address_line WHERE property_id = ?1",
             [id],
         )?;
         self.conn
             .execute("DELETE FROM properties_unit WHERE property_id = ?1", [id])?;
-        for (position, line) in property.address().lines().iter().enumerate() {
+        for (position, line) in address.preserved_lines().iter().enumerate() {
             self.conn.execute(
-                "INSERT INTO properties_address_line (property_id, position, line) \
+                "INSERT INTO properties_preserved_address_line (property_id, position, line) \
                  VALUES (?1, ?2, ?3)",
                 params![id, position_to_sql(position)?, line],
             )?;

@@ -1,15 +1,24 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { errorKind, errorMessage, type TenantDto, type TenantFields } from "../ipc/contract";
+import {
+  errorKind,
+  errorMessage,
+  type ErrorKind,
+  type TenantDto,
+  type TenantFields,
+} from "../ipc/contract";
 import type { Call } from "../ipc/invoke";
 
 interface TenantsScreenProps {
   call: Call;
 }
 
+const REFUSALS: Partial<Record<ErrorKind, string>> = {
+  Validation: "A tenant needs a name. Enter at least one non-blank character.",
+  InvalidEmail: "Check the email — it needs one @ and a domain like example.com.",
+};
+
 function refusalText(failure: unknown): string {
-  return errorKind(failure) === "Validation"
-    ? "A tenant needs a name. Enter at least one non-blank character."
-    : errorMessage(failure);
+  return REFUSALS[errorKind(failure)] ?? errorMessage(failure);
 }
 
 export function TenantsScreen({ call }: TenantsScreenProps) {

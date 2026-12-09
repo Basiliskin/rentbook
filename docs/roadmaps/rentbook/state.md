@@ -21,3 +21,6 @@
 - 2026-12-08 | horizon 9 | completed | 6 phases done (profile state, recovery new password, desktop shell, session commands, setup/unlock/lock screens, recovery screen); 0 amendments, 0 overrides
 - 2026-12-08 | horizon 10 | planned | 7 phases (data-screens); gate passed after heal: 1 blocker (error-kind mapping moved to properties-screen) + 1 major (time dep) fixed directly, 2 minors accepted
 - 2026-12-08 | horizon 10 | completed | 7 phases done (properties, tenants, unit of work, date clock+activation, properties/tenants/leases screens); 0 amendments, 0 overrides; manual tauri:dev check of leases still owed
+- 2026-12-09 | horizon 11 | planned | 6 phases (structured-records); gate passed after direct fixes: 0 blockers, 2 majors fixed (renewal proof moved to core test, screen phase now depends on tenant/email phase), 2 minors accepted
+- 2026-12-09 | horizon 11 | completed | 6 phases, 0 amendments, 0 overrides; manual tauri:dev check (needs-review flow, new refusals, h10 Leases flow) still owed by the user
+- 2026-12-09 | horizon 12 | planned | 4 phases (sidebar-dashboard); gate passed after direct fixes: 0 blockers, 1 major fixed (summary phase marked one small cross-cutting slice), 0 minors left

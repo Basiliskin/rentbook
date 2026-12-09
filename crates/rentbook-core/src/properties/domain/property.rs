@@ -1,31 +1,9 @@
+use std::ops::RangeInclusive;
+
 use crate::shared::{PropertyId, UnitId};
 
+use super::address::{PropertyAddress, PropertyAddressParts};
 use super::errors::PropertiesError;
-
-/// Free-text address lines, each trimmed; blank lines are dropped.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Address {
-    lines: Vec<String>,
-}
-
-impl Address {
-    pub fn new(lines: Vec<String>) -> Result<Self, PropertiesError> {
-        let lines: Vec<String> = lines
-            .iter()
-            .map(|line| line.trim())
-            .filter(|line| !line.is_empty())
-            .map(str::to_owned)
-            .collect();
-        if lines.is_empty() {
-            return Err(PropertiesError::EmptyAddress);
-        }
-        Ok(Self { lines })
-    }
-
-    pub fn lines(&self) -> &[String] {
-        &self.lines
-    }
-}
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct UnitSpecs {
@@ -68,19 +46,19 @@ pub struct UnitParts {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PropertyParts {
     pub id: PropertyId,
-    pub address_lines: Vec<String>,
+    pub address: PropertyAddressParts,
     pub units: Vec<UnitParts>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Property {
     id: PropertyId,
-    address: Address,
+    address: PropertyAddress,
     units: Vec<Unit>,
 }
 
 impl Property {
-    pub fn new(id: PropertyId, address: Address) -> Self {
+    pub fn new(id: PropertyId, address: PropertyAddress) -> Self {
         Self {
             id,
             address,
@@ -88,11 +66,12 @@ impl Property {
         }
     }
 
-    /// Rebuilds a stored property, re-checking every unit through the same path `add_unit` uses.
+    /// Rebuilds a stored property. The address and unit specs load as stored, even when they
+    /// would be refused today; unit labels and ids are still checked (INV-P1).
     pub fn restore(parts: PropertyParts) -> Result<Self, PropertiesError> {
-        let mut property = Self::new(parts.id, Address::new(parts.address_lines)?);
+        let mut property = Self::new(parts.id, PropertyAddress::restore(parts.address));
         for unit in parts.units {
-            property.add_unit(unit.id, &unit.label, unit.specs)?;
+            property.place_unit(unit.id, &unit.label, unit.specs)?;
         }
         Ok(property)
     }
@@ -101,7 +80,7 @@ impl Property {
         self.id
     }
 
-    pub fn address(&self) -> &Address {
+    pub fn address(&self) -> &PropertyAddress {
         &self.address
     }
 
@@ -113,12 +92,24 @@ impl Property {
         self.units.iter().find(|unit| unit.id == unit_id)
     }
 
-    pub fn edit_address(&mut self, address: Address) {
+    /// Replaces the whole address, so a complete one also clears any review flag and old lines.
+    pub fn edit_address(&mut self, address: PropertyAddress) {
         self.address = address;
     }
 
     /// INV-P1: the label must not already be used by another unit of this property.
+    /// INV-P3: the specs must be within range.
     pub fn add_unit(
+        &mut self,
+        id: UnitId,
+        label: &str,
+        specs: UnitSpecs,
+    ) -> Result<(), PropertiesError> {
+        check_spec_ranges(&specs)?;
+        self.place_unit(id, label, specs)
+    }
+
+    fn place_unit(
         &mut self,
         id: UnitId,
         label: &str,
@@ -133,12 +124,14 @@ impl Property {
     }
 
     /// INV-P1: a unit may keep its own label, but not take another unit's.
+    /// INV-P3: the specs must be within range.
     pub fn edit_unit(
         &mut self,
         id: UnitId,
         label: &str,
         specs: UnitSpecs,
     ) -> Result<(), PropertiesError> {
+        check_spec_ranges(&specs)?;
         let index = self
             .units
             .iter()
@@ -165,6 +158,27 @@ impl Property {
     }
 }
 
+const MAX_BEDS: u8 = 50;
+const MAX_BATHS: u8 = 50;
+const AREA_SQM_RANGE: RangeInclusive<u32> = 1..=100_000;
+
+/// Fields are checked in a fixed order — beds, baths, area — so the first one out of range wins.
+fn check_spec_ranges(specs: &UnitSpecs) -> Result<(), PropertiesError> {
+    if specs.beds.is_some_and(|beds| beds > MAX_BEDS) {
+        return Err(PropertiesError::BedsOutOfRange);
+    }
+    if specs.baths.is_some_and(|baths| baths > MAX_BATHS) {
+        return Err(PropertiesError::BathsOutOfRange);
+    }
+    if specs
+        .area_sqm
+        .is_some_and(|area| !AREA_SQM_RANGE.contains(&area))
+    {
+        return Err(PropertiesError::AreaOutOfRange);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -173,8 +187,32 @@ mod tests {
         UnitId::from_raw(raw)
     }
 
-    fn address() -> Address {
-        Address::new(vec!["12 Invented Street".into(), "Springfield".into()]).unwrap()
+    fn address() -> PropertyAddress {
+        PropertyAddress::new("Invented Street", Some("12"), "Springfield", None, "ZZ").unwrap()
+    }
+
+    fn address_parts() -> PropertyAddressParts {
+        PropertyAddressParts {
+            street: "Invented Street".into(),
+            house_number: Some("12".into()),
+            city: "Springfield".into(),
+            postal_code: Some("00000".into()),
+            country: "ZZ".into(),
+            needs_review: false,
+            preserved_lines: Vec::new(),
+        }
+    }
+
+    fn needs_review_parts() -> PropertyAddressParts {
+        PropertyAddressParts {
+            street: "12 Invented Street".into(),
+            house_number: None,
+            city: String::new(),
+            postal_code: None,
+            country: String::new(),
+            needs_review: true,
+            preserved_lines: vec!["Flat 2".into(), "Springfield".into()],
+        }
     }
 
     fn property_with(labels: &[&str]) -> Property {
@@ -250,7 +288,7 @@ mod tests {
     fn inv_p1_restore_refuses_two_units_with_the_same_label() {
         let parts = PropertyParts {
             id: PropertyId::from_raw(1),
-            address_lines: vec!["12 Invented Street".into()],
+            address: address_parts(),
             units: vec![unit_parts(1, "Apt 1"), unit_parts(2, "Apt 1")],
         };
 
@@ -261,7 +299,7 @@ mod tests {
     fn restore_refuses_a_unit_id_listed_twice() {
         let parts = PropertyParts {
             id: PropertyId::from_raw(1),
-            address_lines: vec!["12 Invented Street".into()],
+            address: address_parts(),
             units: vec![unit_parts(1, "A"), unit_parts(1, "B")],
         };
 
@@ -281,7 +319,7 @@ mod tests {
         };
         let parts = PropertyParts {
             id: PropertyId::from_raw(4),
-            address_lines: vec!["12 Invented Street".into(), "Springfield".into()],
+            address: address_parts(),
             units: vec![
                 UnitParts {
                     id: unit_id(7),
@@ -296,8 +334,8 @@ mod tests {
 
         assert_eq!(property.id(), PropertyId::from_raw(4));
         assert_eq!(
-            property.address().lines(),
-            ["12 Invented Street", "Springfield"]
+            property.address(),
+            &PropertyAddress::restore(address_parts())
         );
         let unit = property.unit(unit_id(7)).unwrap();
         assert_eq!(unit.label(), "Ground floor");
@@ -320,22 +358,6 @@ mod tests {
     }
 
     #[test]
-    fn address_with_only_blank_lines_is_refused() {
-        assert_eq!(Address::new(vec![]), Err(PropertiesError::EmptyAddress));
-        assert_eq!(
-            Address::new(vec!["  ".into(), "".into()]),
-            Err(PropertiesError::EmptyAddress)
-        );
-    }
-
-    #[test]
-    fn address_lines_are_trimmed_and_blank_lines_dropped() {
-        let address = Address::new(vec![" 12 Invented Street ".into(), " ".into()]).unwrap();
-
-        assert_eq!(address.lines(), ["12 Invented Street"]);
-    }
-
-    #[test]
     fn editing_an_unknown_unit_is_refused() {
         let mut property = property_with(&["A"]);
 
@@ -348,10 +370,44 @@ mod tests {
     #[test]
     fn edit_address_replaces_the_address() {
         let mut property = property_with(&[]);
-        let moved = Address::new(vec!["3 Other Road".into()]).unwrap();
+        let moved = PropertyAddress::new("Other Road", Some("3"), "Testville", None, "ZZ").unwrap();
 
         property.edit_address(moved.clone());
 
         assert_eq!(property.address(), &moved);
+    }
+
+    #[test]
+    fn inv_p2_restore_loads_a_needs_review_address_without_city_or_country() {
+        let parts = PropertyParts {
+            id: PropertyId::from_raw(3),
+            address: needs_review_parts(),
+            units: vec![unit_parts(1, "A")],
+        };
+
+        let property = Property::restore(parts).unwrap();
+
+        let address = property.address();
+        assert_eq!(address.street(), "12 Invented Street");
+        assert_eq!(address.city(), "");
+        assert_eq!(address.country(), "");
+        assert!(address.needs_review());
+        assert_eq!(address.preserved_lines(), ["Flat 2", "Springfield"]);
+    }
+
+    #[test]
+    fn inv_p2_editing_to_a_complete_address_clears_review_and_old_lines() {
+        let mut property = Property::restore(PropertyParts {
+            id: PropertyId::from_raw(3),
+            address: needs_review_parts(),
+            units: Vec::new(),
+        })
+        .unwrap();
+
+        property.edit_address(address());
+
+        assert!(!property.address().needs_review());
+        assert!(property.address().preserved_lines().is_empty());
+        assert_eq!(property.address().city(), "Springfield");
     }
 }

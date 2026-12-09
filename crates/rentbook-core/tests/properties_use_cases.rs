@@ -5,7 +5,7 @@ use rentbook_core::properties::application::{
     add_property, add_unit, edit_property, edit_unit, PropertyRepository, PropertyRepositoryError,
     RepositoryUnitLookup, UnitLookup,
 };
-use rentbook_core::properties::domain::{Address, PropertiesError, Property, UnitSpecs};
+use rentbook_core::properties::domain::{PropertiesError, Property, PropertyAddress, UnitSpecs};
 use rentbook_core::shared::{PropertyId, UnitId};
 
 #[derive(Default)]
@@ -89,8 +89,8 @@ fn fault() -> PropertyRepositoryError {
     PropertyRepositoryError::Storage("disk unplugged".into())
 }
 
-fn address(line: &str) -> Address {
-    Address::new(vec![line.into()]).unwrap()
+fn address(street: &str) -> PropertyAddress {
+    PropertyAddress::new(street, None, "Testville", None, "ZZ").unwrap()
 }
 
 fn no_specs() -> UnitSpecs {

@@ -33,6 +33,14 @@ pub enum ErrorKind {
     InvalidDueDay,
     InvalidTerm,
     InvalidTransition,
+    InvalidBeds,
+    InvalidBaths,
+    InvalidArea,
+    NoTenants,
+    InvalidEmail,
+    MissingStreet,
+    MissingCity,
+    InvalidCountry,
 }
 
 /// What the webview sees of a failure: a stable kind to branch on and text to show.
@@ -63,6 +71,10 @@ impl CommandError {
             ErrorKind::InvalidCurrency,
             "choose one of the supported currencies",
         )
+    }
+
+    pub fn invalid_country() -> Self {
+        Self::new(ErrorKind::InvalidCountry, "choose a country from the list")
     }
 
     pub fn internal() -> Self {
@@ -149,6 +161,13 @@ impl From<AppError> for CommandError {
 fn leasing_refusal(error: LeasingError) -> CommandError {
     match error {
         LeasingError::EmptyTenantName => CommandError::validation("a tenant needs a name"),
+        LeasingError::NoTenants => {
+            CommandError::new(ErrorKind::NoTenants, "a lease needs at least one tenant")
+        }
+        LeasingError::InvalidTenantEmail => CommandError::new(
+            ErrorKind::InvalidEmail,
+            "that email address does not look right",
+        ),
         LeasingError::NonPositiveRent(_) => CommandError::validation("rent must be more than zero"),
         LeasingError::NegativeDeposit(_) => {
             CommandError::validation("a deposit cannot be negative")
@@ -193,9 +212,13 @@ fn properties_refusal(error: PropertiesError) -> CommandError {
             ErrorKind::DuplicateUnitLabel,
             format!("this property already has a unit labelled \"{label}\""),
         ),
-        PropertiesError::EmptyAddress => {
-            CommandError::domain("an address needs at least one non-blank line")
+        PropertiesError::MissingStreet => {
+            CommandError::new(ErrorKind::MissingStreet, "an address needs a street")
         }
+        PropertiesError::MissingCity => {
+            CommandError::new(ErrorKind::MissingCity, "an address needs a city")
+        }
+        PropertiesError::InvalidCountryCode => CommandError::invalid_country(),
         PropertiesError::EmptyUnitLabel => CommandError::domain("a unit needs a label"),
         PropertiesError::DuplicateUnitId(_) => {
             CommandError::domain("a unit appears twice in this property")
@@ -203,5 +226,17 @@ fn properties_refusal(error: PropertiesError) -> CommandError {
         PropertiesError::UnknownUnit(_) => {
             CommandError::domain("that unit is not in this property")
         }
+        PropertiesError::BedsOutOfRange => CommandError::new(
+            ErrorKind::InvalidBeds,
+            "beds must be a whole number from 0 to 50",
+        ),
+        PropertiesError::BathsOutOfRange => CommandError::new(
+            ErrorKind::InvalidBaths,
+            "baths must be a whole number from 0 to 50",
+        ),
+        PropertiesError::AreaOutOfRange => CommandError::new(
+            ErrorKind::InvalidArea,
+            "area must be between 1 and 100000 m²",
+        ),
     }
 }

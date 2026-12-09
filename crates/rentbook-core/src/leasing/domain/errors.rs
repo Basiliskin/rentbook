@@ -45,8 +45,12 @@ pub enum LeasingError {
         lease_id: LeaseId,
         renewal_id: LeaseId,
     },
+    #[error("a lease needs at least one tenant")]
+    NoTenants,
     #[error("a tenant needs a display name")]
     EmptyTenantName,
+    #[error("the tenant email address is not well formed")]
+    InvalidTenantEmail,
     #[error("unit {0:?} is not on record")]
     UnknownUnit(UnitId),
     #[error("tenant {0:?} is not on record")]

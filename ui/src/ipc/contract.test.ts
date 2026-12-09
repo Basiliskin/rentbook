@@ -2,11 +2,13 @@ import { expect, test } from "vitest";
 import libRs from "../../../src-tauri/src/lib.rs?raw";
 import errorRs from "../../../src-tauri/src/error.rs?raw";
 import sessionRs from "../../../src-tauri/src/session.rs?raw";
+import countriesRs from "../../../src-tauri/src/countries.rs?raw";
 import {
   COMMAND_ARG_KEYS,
   ERROR_KINDS,
   SUPPORTED_CURRENCIES,
 } from "./contract";
+import { SUPPORTED_COUNTRIES } from "./countries";
 
 const commandSources = Object.values(
   import.meta.glob<string>("../../../src-tauri/src/commands/*.rs", {
@@ -59,4 +61,12 @@ test("currencies match SUPPORTED_CURRENCIES in session.rs", () => {
   if (!list) throw new Error("SUPPORTED_CURRENCIES not found in session.rs");
   const codes = [...list[1].matchAll(/"(\w+)"/g)].map((m) => m[1]);
   expect([...SUPPORTED_CURRENCIES]).toEqual(codes);
+});
+
+test("countries match SUPPORTED_COUNTRIES in countries.rs", () => {
+  const list = countriesRs.match(/SUPPORTED_COUNTRIES: \[&str; \d+\] = \[([^\]]*)\]/);
+  if (!list) throw new Error("SUPPORTED_COUNTRIES not found in countries.rs");
+  const codes = [...list[1].matchAll(/"(\w+)"/g)].map((m) => m[1]);
+  expect(codes.length).toBeGreaterThan(0);
+  expect(SUPPORTED_COUNTRIES.map((country) => country.code)).toEqual(codes);
 });

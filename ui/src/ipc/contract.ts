@@ -36,6 +36,14 @@ export const ERROR_KINDS = [
   "InvalidDueDay",
   "InvalidTerm",
   "InvalidTransition",
+  "InvalidBeds",
+  "InvalidBaths",
+  "InvalidArea",
+  "NoTenants",
+  "InvalidEmail",
+  "MissingStreet",
+  "MissingCity",
+  "InvalidCountry",
 ] as const;
 export type ErrorKind = (typeof ERROR_KINDS)[number];
 
@@ -63,9 +71,22 @@ export interface UnitDto {
   specs: UnitSpecs;
 }
 
+export interface AddressInput {
+  street: string;
+  houseNumber: string | null;
+  city: string;
+  postalCode: string | null;
+  country: string;
+}
+
+export interface AddressDto extends AddressInput {
+  needsReview: boolean;
+  preservedLines: string[];
+}
+
 export interface PropertyDto {
   id: number;
-  addressLines: string[];
+  address: AddressDto;
   units: UnitDto[];
 }
 
@@ -122,8 +143,8 @@ export interface Commands {
   lock: { args: NoArgs; result: void };
   record_activity: { args: NoArgs; result: void };
   list_properties: { args: NoArgs; result: PropertyDto[] };
-  add_property: { args: { addressLines: string[] }; result: number };
-  edit_property: { args: { propertyId: number; addressLines: string[] }; result: void };
+  add_property: { args: { address: AddressInput }; result: number };
+  edit_property: { args: { propertyId: number; address: AddressInput }; result: void };
   add_unit: { args: { propertyId: number; label: string; specs: UnitSpecs }; result: number };
   edit_unit: { args: { unitId: number; label: string; specs: UnitSpecs }; result: void };
   list_tenants: { args: NoArgs; result: TenantDto[] };
@@ -151,8 +172,8 @@ export const COMMAND_ARG_KEYS: {
   lock: [],
   record_activity: [],
   list_properties: [],
-  add_property: ["addressLines"],
-  edit_property: ["propertyId", "addressLines"],
+  add_property: ["address"],
+  edit_property: ["propertyId", "address"],
   add_unit: ["propertyId", "label", "specs"],
   edit_unit: ["unitId", "label", "specs"],
   list_tenants: [],

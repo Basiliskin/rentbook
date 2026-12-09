@@ -11,8 +11,8 @@ use rentbook_app_lib::commands::leases::{
     LeaseRowDto, LeaseTerms,
 };
 use rentbook_app_lib::commands::properties::{
-    add_property_in, add_unit_in, edit_property_in, edit_unit_in, list_properties_in, PropertyDto,
-    UnitDto, UnitSpecsDto,
+    add_property_in, add_unit_in, edit_property_in, edit_unit_in, list_properties_in, AddressDto,
+    AddressInput, PropertyDto, UnitDto, UnitSpecsDto, UnitSpecsInput,
 };
 use rentbook_app_lib::commands::tenants::{
     add_tenant_in, edit_tenant_in, list_tenants_in, TenantDto,
@@ -24,7 +24,7 @@ use rentbook_core::leasing::application::{add_tenant, draft_lease, sign_lease, L
 use rentbook_core::leasing::domain::{Lease, LeaseStatus, LeasingError, NewLease, TenantDetails};
 use rentbook_core::properties::application::{add_property, add_unit, RepositoryUnitLookup};
 use rentbook_core::properties::domain::PropertiesError;
-use rentbook_core::properties::domain::{Address, UnitSpecs};
+use rentbook_core::properties::domain::{PropertyAddress, UnitSpecs};
 use rentbook_core::shared::{Currency, DateRange, FixedClock, LeaseId, Money, PropertyId, UnitId};
 use rentbook_vault::{Argon2Params, FakeActivityClock, DEFAULT_INACTIVITY_TIMEOUT};
 use tempfile::TempDir;
@@ -104,7 +104,13 @@ fn sign_leases_on_one_unit(session: &Session, terms: &[(Date, Date)]) -> Vec<Lea
             store
                 .run(
                     |tx| {
-                        let address = Address::new(vec!["1 Invented St".into()])?;
+                        let address = PropertyAddress::new(
+                            "Invented St",
+                            Some("1"),
+                            "Testville",
+                            None,
+                            "ZZ",
+                        )?;
                         let property_id = add_property(tx.properties(), address)?;
                         let unit_id: UnitId =
                             add_unit(tx.properties(), property_id, "A", UnitSpecs::default())?;
@@ -661,8 +667,35 @@ fn registered_declared_and_permitted_commands_are_the_same_list() {
     assert_eq!(permitted, expected);
 }
 
-fn lines(text: &[&str]) -> Vec<String> {
-    text.iter().map(|line| (*line).to_owned()).collect()
+fn address(street: &str) -> AddressInput {
+    AddressInput {
+        street: street.into(),
+        house_number: None,
+        city: "Haifa".into(),
+        postal_code: None,
+        country: "IL".into(),
+    }
+}
+
+fn haifa(street: &str, house_number: Option<&str>) -> AddressDto {
+    AddressDto {
+        street: street.into(),
+        house_number: house_number.map(str::to_owned),
+        city: "Haifa".into(),
+        postal_code: None,
+        country: "IL".into(),
+        needs_review: false,
+        preserved_lines: Vec::new(),
+    }
+}
+
+fn two_bedroom_input() -> UnitSpecsInput {
+    UnitSpecsInput {
+        beds: Some(2.0),
+        baths: Some(1.0),
+        area_sqm: Some(70.0),
+        notes: Some("north facing".into()),
+    }
 }
 
 fn two_bedroom() -> UnitSpecsDto {
@@ -680,15 +713,24 @@ fn a_property_with_two_units_lists_with_its_units() {
     let session = session(dir.path());
     set_up(&session);
 
-    let property = add_property_in(&session, lines(&["  12 Invented St ", "", "Haifa"])).unwrap();
-    let flat_a = add_unit_in(&session, property, "Flat A", two_bedroom()).unwrap();
-    let flat_b = add_unit_in(&session, property, "Flat B", UnitSpecsDto::default()).unwrap();
+    let property = add_property_in(
+        &session,
+        AddressInput {
+            street: "  Invented St ".into(),
+            house_number: Some("12".into()),
+            city: " Haifa ".into(),
+            ..address("")
+        },
+    )
+    .unwrap();
+    let flat_a = add_unit_in(&session, property, "Flat A", two_bedroom_input()).unwrap();
+    let flat_b = add_unit_in(&session, property, "Flat B", UnitSpecsInput::default()).unwrap();
 
     assert_eq!(
         list_properties_in(&session).unwrap(),
         vec![PropertyDto {
             id: property,
-            address_lines: lines(&["12 Invented St", "Haifa"]),
+            address: haifa("Invented St", Some("12")),
             units: vec![
                 UnitDto {
                     id: flat_a,
@@ -710,14 +752,14 @@ fn editing_an_address_and_a_unit_shows_in_the_list() {
     let dir = TempDir::new().unwrap();
     let session = session(dir.path());
     set_up(&session);
-    let property = add_property_in(&session, lines(&["1 Old Rd"])).unwrap();
-    let unit = add_unit_in(&session, property, "Flat A", UnitSpecsDto::default()).unwrap();
+    let property = add_property_in(&session, address("1 Old Rd")).unwrap();
+    let unit = add_unit_in(&session, property, "Flat A", UnitSpecsInput::default()).unwrap();
 
-    edit_property_in(&session, property, lines(&["2 New Rd"])).unwrap();
-    edit_unit_in(&session, unit, "Flat 1", two_bedroom()).unwrap();
+    edit_property_in(&session, property, address("2 New Rd")).unwrap();
+    edit_unit_in(&session, unit, "Flat 1", two_bedroom_input()).unwrap();
 
     let listed = list_properties_in(&session).unwrap();
-    assert_eq!(listed[0].address_lines, lines(&["2 New Rd"]));
+    assert_eq!(listed[0].address, haifa("2 New Rd", None));
     assert_eq!(listed[0].units[0].label, "Flat 1");
     assert_eq!(listed[0].units[0].specs, two_bedroom());
 }
@@ -727,11 +769,11 @@ fn properties_list_in_id_order_and_unit_ids_span_properties() {
     let dir = TempDir::new().unwrap();
     let session = session(dir.path());
     set_up(&session);
-    let first = add_property_in(&session, lines(&["1 First St"])).unwrap();
-    let second = add_property_in(&session, lines(&["2 Second St"])).unwrap();
-    let third = add_property_in(&session, lines(&["3 Third St"])).unwrap();
-    let on_third = add_unit_in(&session, third, "A", UnitSpecsDto::default()).unwrap();
-    let on_first = add_unit_in(&session, first, "A", UnitSpecsDto::default()).unwrap();
+    let first = add_property_in(&session, address("1 First St")).unwrap();
+    let second = add_property_in(&session, address("2 Second St")).unwrap();
+    let third = add_property_in(&session, address("3 Third St")).unwrap();
+    let on_third = add_unit_in(&session, third, "A", UnitSpecsInput::default()).unwrap();
+    let on_first = add_unit_in(&session, first, "A", UnitSpecsInput::default()).unwrap();
 
     let ids: Vec<u64> = list_properties_in(&session)
         .unwrap()
@@ -748,11 +790,11 @@ fn renaming_a_unit_to_another_units_label_is_refused_by_core() {
     let dir = TempDir::new().unwrap();
     let session = session(dir.path());
     set_up(&session);
-    let property = add_property_in(&session, lines(&["12 Invented St"])).unwrap();
-    add_unit_in(&session, property, "Flat A", UnitSpecsDto::default()).unwrap();
-    let flat_b = add_unit_in(&session, property, "Flat B", UnitSpecsDto::default()).unwrap();
+    let property = add_property_in(&session, address("12 Invented St")).unwrap();
+    add_unit_in(&session, property, "Flat A", UnitSpecsInput::default()).unwrap();
+    let flat_b = add_unit_in(&session, property, "Flat B", UnitSpecsInput::default()).unwrap();
 
-    let refused = edit_unit_in(&session, flat_b, "Flat A", UnitSpecsDto::default()).unwrap_err();
+    let refused = edit_unit_in(&session, flat_b, "Flat A", UnitSpecsInput::default()).unwrap_err();
 
     assert_eq!(refused.kind, ErrorKind::DuplicateUnitLabel);
     assert!(refused.message.contains("Flat A"));
@@ -763,15 +805,14 @@ fn renaming_a_unit_to_another_units_label_is_refused_by_core() {
 }
 
 #[test]
-fn a_blank_address_is_a_domain_refusal() {
+fn a_blank_street_is_refused_as_missing_street() {
     let dir = TempDir::new().unwrap();
     let session = session(dir.path());
     set_up(&session);
 
-    assert_eq!(
-        kind(add_property_in(&session, lines(&["  ", ""]))),
-        ErrorKind::Domain
-    );
+    let refusal = add_property_in(&session, address("  ")).unwrap_err();
+    assert_eq!(refusal.kind, ErrorKind::MissingStreet);
+    assert_eq!(refusal.message, "an address needs a street");
     assert!(list_properties_in(&session).unwrap().is_empty());
 }
 
@@ -783,11 +824,11 @@ fn inv_s10_property_commands_report_locked_after_lock() {
 
     assert_eq!(kind(list_properties_in(&session)), ErrorKind::Locked);
     assert_eq!(
-        kind(add_property_in(&session, lines(&["1 First St"]))),
+        kind(add_property_in(&session, address("1 First St"))),
         ErrorKind::Locked
     );
     assert_eq!(
-        kind(add_unit_in(&session, 1, "A", UnitSpecsDto::default())),
+        kind(add_unit_in(&session, 1, "A", UnitSpecsInput::default())),
         ErrorKind::Locked
     );
 }
@@ -801,7 +842,7 @@ fn property_commands_are_refused_in_a_recovered_session() {
 
     assert_eq!(kind(list_properties_in(&session)), ErrorKind::WrongState);
     assert_eq!(
-        kind(edit_unit_in(&session, 1, "A", UnitSpecsDto::default())),
+        kind(edit_unit_in(&session, 1, "A", UnitSpecsInput::default())),
         ErrorKind::WrongState
     );
 }
@@ -810,7 +851,12 @@ fn property_commands_are_refused_in_a_recovered_session() {
 fn property_dto_serializes_camel_case_with_null_specs() {
     let property = PropertyDto {
         id: 1,
-        address_lines: lines(&["12 Invented St", "Haifa"]),
+        address: AddressDto {
+            postal_code: Some("3303000".into()),
+            needs_review: true,
+            preserved_lines: vec!["Flat 2".into()],
+            ..haifa("Invented St", Some("12"))
+        },
         units: vec![
             UnitDto {
                 id: 3,
@@ -828,7 +874,9 @@ fn property_dto_serializes_camel_case_with_null_specs() {
     assert_eq!(
         serde_json::to_string(&property).unwrap(),
         concat!(
-            r#"{"id":1,"addressLines":["12 Invented St","Haifa"],"units":["#,
+            r#"{"id":1,"address":{"street":"Invented St","houseNumber":"12","city":"Haifa","#,
+            r#""postalCode":"3303000","country":"IL","needsReview":true,"preservedLines":["Flat 2"]},"#,
+            r#""units":["#,
             r#"{"id":3,"label":"Flat A","specs":{"beds":2,"baths":1,"areaSqm":70,"notes":"north facing"}},"#,
             r#"{"id":4,"label":"Flat B","specs":{"beds":null,"baths":null,"areaSqm":null,"notes":null}}]}"#
         )
@@ -837,14 +885,14 @@ fn property_dto_serializes_camel_case_with_null_specs() {
 
 #[test]
 fn unit_specs_arrive_from_camel_case_json_with_missing_fields_as_none() {
-    let specs: UnitSpecsDto = serde_json::from_str(r#"{"beds":2,"areaSqm":70}"#).unwrap();
+    let specs: UnitSpecsInput = serde_json::from_str(r#"{"beds":2,"areaSqm":70}"#).unwrap();
 
     assert_eq!(
         specs,
-        UnitSpecsDto {
-            beds: Some(2),
-            area_sqm: Some(70),
-            ..UnitSpecsDto::default()
+        UnitSpecsInput {
+            beds: Some(2.0),
+            area_sqm: Some(70.0),
+            ..UnitSpecsInput::default()
         }
     );
 }
@@ -878,6 +926,33 @@ fn app_error_messages_name_no_debug_ids() {
         assert_eq!(error.kind, ErrorKind::Domain, "{refusal:?}");
         assert!(!error.message.contains("Id("), "{}", error.message);
         assert!(!error.message.contains('3'), "{}", error.message);
+    }
+}
+
+#[test]
+fn address_refusals_have_their_own_kinds_and_plain_messages() {
+    let refusals = [
+        (
+            PropertiesError::MissingStreet,
+            ErrorKind::MissingStreet,
+            "an address needs a street",
+        ),
+        (
+            PropertiesError::MissingCity,
+            ErrorKind::MissingCity,
+            "an address needs a city",
+        ),
+        (
+            PropertiesError::InvalidCountryCode,
+            ErrorKind::InvalidCountry,
+            "choose a country from the list",
+        ),
+    ];
+
+    for (refusal, kind, message) in refusals {
+        let error = CommandError::from(AppError::Properties(refusal));
+        assert_eq!(error.kind, kind);
+        assert_eq!(error.message, message);
     }
 }
 
@@ -1079,8 +1154,8 @@ fn session_on(dir: &Path, date: Date) -> Session {
 
 /// Records one property with one unit and one tenant through the commands; returns their ids.
 fn a_unit_and_a_tenant(session: &Session) -> (u64, u64) {
-    let property_id = add_property_in(session, vec!["1 Invented St".into()]).unwrap();
-    let unit_id = add_unit_in(session, property_id, "A", UnitSpecsDto::default()).unwrap();
+    let property_id = add_property_in(session, address("1 Invented St")).unwrap();
+    let unit_id = add_unit_in(session, property_id, "A", UnitSpecsInput::default()).unwrap();
     let tenant_id = add_tenant_in(
         session,
         TenantDetails {

@@ -70,3 +70,18 @@
 - 2026-12-08 | horizon 10 | The app's local date comes from chrono (=0.4.45, clock feature) in src-tauri, converted to time::Date; time's local-offset is not used (fails in multi-threaded processes); UTC fallback is logged
 - 2026-12-08 | horizon 10 | UnitOfWorkTransaction grows through separate accessors (properties(), tenants()), not by widening parts(); Stage becomes generic over the key type — user-confirmed
 - 2026-12-08 | horizon 10 | Tauri ErrorKinds are added per screen as first used; From<AppError> maps the rest to a Domain catch-all with redacted, id-free messages
+- 2026-12-09 | horizon 11 | Horizon 11 (structured records) runs before end/rent change/renewal UI, which moves to horizon 12 — user-confirmed
+- 2026-12-09 | horizon 11 | The at-least-one-tenant rule applies to Lease::draft and draft_renewal (inside build()); supersedes h10's 'draft_renewal unchanged' for this rule only; unit/tenant existence checks in — see horizon-11 roadmap.md
+- 2026-12-09 | horizon 11 | Address completeness, unit-spec ranges, ≥1 tenant and email format are save-time rules (add/edit/draft); restore never checks them, so old records always load; restore keeps its — see horizon-11 roadmap.md
+- 2026-12-09 | horizon 11 | Property address = street, city, country required; house number, postal code optional; core stores a two-letter country code, format-checked only — user-confirmed
+- 2026-12-09 | horizon 11 | Migration 0006 moves old address line 1 to street, keeps the other lines as preserved lines, sets needs_review; never parses city/country; a complete save clears the flag — user-confirmed
+- 2026-12-09 | horizon 11 | Country list = fixed ISO alpha-2 const in src-tauri, mirrored in ui/src/ipc/countries.ts with a contract sync test, like SUPPORTED_CURRENCIES; no list_countries command — user-confirmed
+- 2026-12-09 | horizon 11 | Unit spec limits: beds 0–50 and baths 0–50 (whole numbers, stored as before), area 1–100000 m²; out-of-range input reaches Rust via a widened input DTO and returns its own ErrorKind — user-confirmed
+- 2026-12-09 | horizon 11 | New INV ids: INV-P2 address completeness, INV-P3 unit-spec ranges, INV-L7 lease needs a tenant, INV-L8 tenant email format, INV-S17 address migration idempotent and applied to imports
+- 2026-12-09 | horizon 11 | UI direction: sidebar dashboard (prototype variant A, branch prototype/ui-shell-variants) — user-chosen; built as its own planned horizon
+- 2026-12-09 | horizon 11 | Dashboard Overview totals (monthly rent, occupancy) and attention items come from a new read-only Rust summary command; the UI only displays them — user-confirmed
+- 2026-12-09 | horizon 12 | Horizon order: 12 = sidebar shell + Overview summary; 13 = slide-over panel and Properties/Tenants/Leases restyles; 14 = lease end, rent change, renewal UI — user-confirmed (supersede… — see horizon-12 roadmap.md
+- 2026-12-09 | horizon 12 | Every add and edit form (property/address, unit, tenant, draft lease) moves into a right-hand slide-over panel (horizon 13) — user-confirmed
+- 2026-12-09 | horizon 12 | Lease::rent_on(day) in rentbook-core is the one rule for a lease's current rent; list_leases and the Overview summary both use it — user-confirmed with the plan
+- 2026-12-09 | horizon 12 | Overview summary = rentbook-core application/overview.rs plain fn over Property/Tenant/Lease ports + today; counts only Active leases (holdover included); ending soon = 0..=60 days, display-only
+- 2026-12-09 | horizon 12 | Leases 'Ended' filter also shows Cancelled; unit status pill precedence Active (Holdover) > Signed > Draft > Vacant — user-confirmed at preview

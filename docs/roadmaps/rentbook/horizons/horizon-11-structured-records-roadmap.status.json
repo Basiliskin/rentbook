@@ -1,0 +1,351 @@
+{
+  "roadmapFile": "docs/roadmaps/rentbook/horizons/horizon-11-structured-records-roadmap.json",
+  "roadmapTask": "Fix stored data shapes before lease end/renewal: structured property address (street, house number, city, postal code, country) in core, a store migration for existing address lines, and the Properties and Leases screens; unit specs (beds, baths, area) validated in Rust with clear error messages instead of a generic failure; a lease must have at least one tenant (core rule); light email format check for tenants",
+  "createdAt": "2026-12-09T06:37:34Z",
+  "updatedAt": "2026-12-09T10:56:56Z",
+  "roadmapRevision": 0,
+  "phases": [
+    {
+      "phaseId": "add-property-address-value",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-09T06:37:34Z",
+      "baseRef": "12165edd101286304d36c9d167bf7439cfddaab3",
+      "baseDirty": true,
+      "notes": "Already dirty at start: docs/roadmaps/rentbook/{decisions,discoveries,state}.md, horizon-11 roadmap .json/.md (PLAN output). Changed: crates/rentbook-core/src/properties/domain/address.rs (new), properties/domain/mod.rs, properties/domain/errors.rs, src-tauri/src/error.rs, src-tauri/tests/commands.rs. Adds PropertyAddress/PropertyAddressParts (validated new + lenient restore), MissingStreet/MissingCity/InvalidCountryCode mapped to Domain, INV-P2 tests + 2 proptests; commands.rs gains address_refusals_are_domain_errors_with_plain_messages.",
+      "unplannedFiles": [
+        "src-tauri/tests/commands.rs"
+      ],
+      "completedAt": "2026-12-09T06:40:23Z",
+      "gateRun": "cargo-build: pass; cargo-test-workspace: pass; cargo-clippy: pass; cargo-fmt: pass; ui-gates: pass",
+      "gradeResult": {
+        "phaseId": "add-property-address-value",
+        "overallPass": true,
+        "dimensionScores": [
+          {
+            "dimensionId": "address-save-rules",
+            "score": 10,
+            "pass": true,
+            "evidence": "order pinned by inv_p2_refusals_come_in_street_city_country_order and documented on new(); all boundaries tested"
+          },
+          {
+            "dimensionId": "lenient-restore",
+            "score": 10,
+            "pass": true,
+            "evidence": "proptest inv_p2_restored_parts_read_back_unchanged round-trips arbitrary parts"
+          },
+          {
+            "dimensionId": "domain-layer-purity",
+            "score": 9,
+            "pass": true,
+            "evidence": "additive, pure; one unplanned test-only file (src-tauri/tests/commands.rs)"
+          },
+          {
+            "dimensionId": "refusal-mapping-no-new-kind",
+            "score": 10,
+            "pass": true,
+            "evidence": "address_refusals_are_domain_errors_with_plain_messages asserts kind and exact message for all three"
+          },
+          {
+            "dimensionId": "inv-p2-tests",
+            "score": 10,
+            "pass": true,
+            "evidence": "padded() strategy adds whitespace and mixed-case codes; asserts trimmed + uppercased"
+          }
+        ]
+      }
+    },
+    {
+      "phaseId": "store-structured-property-address",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-09T06:51:08Z",
+      "baseRef": "12165edd101286304d36c9d167bf7439cfddaab3",
+      "baseDirty": true,
+      "notes": "Already dirty at start (phase add-property-address-value, uncommitted): crates/rentbook-core/src/properties/domain/{errors.rs,mod.rs,address.rs}, src-tauri/src/error.rs, src-tauri/tests/commands.rs, docs/roadmaps/rentbook/{decisions,discoveries,state}.md, horizon-11 roadmap files. Changed: core property.rs, properties/domain/{errors.rs,mod.rs}, properties/application/use_cases.rs, application/contract.rs, tests/properties_use_cases.rs; store migrations/0006_property_address.sql (new), migrations/mod.rs, property_repository.rs, tests/address_migration.rs (new), tests/property_repository.rs, tests/lease_repository.rs, tests/ledger_repository.rs; src-tauri commands/properties.rs, error.rs, tests/commands.rs. Property now holds PropertyAddress (restore lenient, edit replaces whole address); old Address + EmptyAddress deleted; 0006 adds address columns + needs_review, moves first line (by position order) to street, copies the rest densely renumbered (ROW_NUMBER) into properties_preserved_address_line, drops properties_address_line; repository upserts and reloads every field; app keeps address_lines IPC via a marked temporary adapter. Unplanned: lease_repository.rs/ledger_repository.rs only extend hard-coded schema version lists to include 6. Compensation known: back up via app export before first unlock; revert commit, or reverse SQL (recreate properties_address_line from street + preserved lines, drop new table/columns, delete schema_migrations row 6).",
+      "unplannedFiles": [
+        "crates/rentbook-store/tests/lease_repository.rs",
+        "crates/rentbook-store/tests/ledger_repository.rs"
+      ],
+      "completedAt": "2026-12-09T06:56:40Z",
+      "gateRun": "cargo-build: pass; cargo-test-workspace: pass; cargo-clippy: pass; cargo-fmt: pass; ui-gates: pass",
+      "gradeResult": {
+        "phaseId": "store-structured-property-address",
+        "overallPass": true,
+        "dimensionScores": [
+          {
+            "dimensionId": "migration-0006-conversion",
+            "score": 10,
+            "pass": true,
+            "evidence": "gapped positions 5,0,2 seeded out of order; asserts preserved order; no-lines case and old table dropped asserted"
+          },
+          {
+            "dimensionId": "migration-runs-once-and-on-import",
+            "score": 8,
+            "pass": true,
+            "evidence": "both tests seed raw old-shape rows; version 6 recorded once; import test does not re-unlock"
+          },
+          {
+            "dimensionId": "repository-round-trip",
+            "score": 10,
+            "pass": true,
+            "evidence": "contract suite has both shapes; edit-to-complete save asserts 0 preserved-line rows"
+          },
+          {
+            "dimensionId": "restore-and-edit-semantics",
+            "score": 9,
+            "pass": true,
+            "evidence": "inv_p2 restore and edit tests pass; EmptyAddress gone; adapter still builds via restore (allowed for now)"
+          },
+          {
+            "dimensionId": "temporary-ipc-adapter",
+            "score": 9,
+            "pass": true,
+            "evidence": "ui untouched, existing expectations unchanged; removal comment does not name the screen step; blank refusal is an edited test"
+          }
+        ]
+      }
+    },
+    {
+      "phaseId": "add-unit-spec-range-checks",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-09T07:09:02Z",
+      "baseRef": "12165edd101286304d36c9d167bf7439cfddaab3",
+      "baseDirty": true,
+      "notes": "Already dirty at start (horizon-11 phases 1-2, uncommitted): crates/rentbook-core/src/application/contract.rs,crates/rentbook-core/src/properties/application/use_cases.rs,crates/rentbook-core/src/properties/domain/errors.rs,crates/rentbook-core/src/properties/domain/mod.rs,crates/rentbook-core/src/properties/domain/property.rs,crates/rentbook-core/tests/properties_use_cases.rs,crates/rentbook-store/src/migrations/mod.rs,crates/rentbook-store/src/property_repository.rs,crates/rentbook-store/tests/lease_repository.rs,crates/rentbook-store/tests/ledger_repository.rs,crates/rentbook-store/tests/property_repository.rs,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/state.md,src-tauri/src/commands/properties.rs,src-tauri/src/error.rs,src-tauri/tests/commands.rs,crates/rentbook-core/src/properties/domain/address.rs,crates/rentbook-store/src/migrations/0006_property_address.sql,crates/rentbook-store/tests/address_migration.rs,docs/roadmaps/rentbook/horizons/horizon-11-structured-records-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-11-structured-records-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-11-structured-records-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-11-structured-records-roadmap.status.last_good.json | Files changed this phase: crates/rentbook-core/src/properties/domain/property.rs, crates/rentbook-core/src/properties/domain/errors.rs, crates/rentbook-core/tests/unit_specs_properties.rs (new), src-tauri/src/commands/properties.rs, src-tauri/src/error.rs, src-tauri/tests/property_refusals.rs (new), src-tauri/tests/commands.rs, crates/rentbook-store/tests/property_repository.rs, ui/src/ipc/contract.ts, ui/src/screens/PropertiesScreen.tsx, ui/src/screens/PropertiesScreen.test.tsx. Change: add_unit/edit_unit check beds/baths 0-50 and area 1-100000 before placing the unit (Beds/Baths/AreaOutOfRange); restore goes through private place_unit with no range check; commands take UnitSpecsInput (Option<f64>) and convert fallibly to InvalidBeds/InvalidBaths/InvalidArea; UI gets the three kinds, a REFUSALS map and input limits 0-50 / 1-100000. edit_unit runs the range check then its own label logic (it replaces in place, so it does not call place_unit, which pushes).",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-09T07:14:36Z",
+      "gateRun": [
+        {
+          "name": "cargo-build",
+          "command": "cargo build",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "cargo-test-workspace",
+          "command": "cargo test --workspace",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "cargo-clippy",
+          "command": "cargo clippy --workspace --all-targets -- -D warnings",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "cargo-fmt",
+          "command": "cargo fmt --check",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "ui-typecheck",
+          "command": "cd ui && npm run typecheck",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "ui-test",
+          "command": "cd ui && npm test",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "ui-build",
+          "command": "cd ui && npm run build",
+          "exit": 0,
+          "pass": true
+        }
+      ],
+      "gradeResult": {
+        "phaseId": "add-unit-spec-range-checks",
+        "dimensionScores": [
+          {
+            "dimensionId": "range-bounds-on-save",
+            "score": 10,
+            "pass": true,
+            "evidence": "All edges on add_unit and edit_unit via both(); None accepted; refused edit keeps specs; deterministic order pinned; proptests over allowed ranges and 51..=255 refusal. Beyond 9: rubric's 10 bar met plus refused-add-stores-nothing test."
+          },
+          {
+            "dimensionId": "restore-skips-ranges",
+            "score": 10,
+            "pass": true,
+            "evidence": "restore calls only private place_unit; inv_p3 restore test with beds 200 passes; INV-P1 restore test passes; no migration added. Beyond 9: store-level raw-SQL beds-200 row loads through SqlitePropertyRepository::all()."
+          },
+          {
+            "dimensionId": "ipc-input-conversion",
+            "score": 9,
+            "pass": true,
+            "evidence": "property_refusals: 9 tests, exact id-free messages for beds 51, baths 2.5, area 0, beds 300, beds -1, area 5e9; fallible whole() never rounds/truncates; param stays specs. Not 10: no test of non-finite input."
+          },
+          {
+            "dimensionId": "properties-screen-refusals",
+            "score": 9,
+            "pass": true,
+            "evidence": "ERROR_KINDS order matches; typed REFUSALS map; inputs 0-50 / 1-100000; Vitest covers 3 kinds plus DuplicateUnitLabel. Not 10: UI area text adds a whole-number claim the Rust message does not."
+          }
+        ],
+        "overallPass": true
+      }
+    },
+    {
+      "phaseId": "add-lease-tenant-and-email-rules",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-09T07:20:10+00:00",
+      "baseRef": "12165edd101286304d36c9d167bf7439cfddaab3",
+      "baseDirty": true,
+      "notes": "dirty at start (earlier horizon-11 phases, uncommitted): crates/rentbook-core/src/application/contract.rs crates/rentbook-core/src/properties/application/use_cases.rs crates/rentbook-core/src/properties/domain/errors.rs crates/rentbook-core/src/properties/domain/mod.rs crates/rentbook-core/src/properties/domain/property.rs crates/rentbook-core/tests/properties_use_cases.rs crates/rentbook-store/src/migrations/mod.rs crates/rentbook-store/src/property_repository.rs crates/rentbook-store/tests/lease_repository.rs crates/rentbook-store/tests/ledger_repository.rs crates/rentbook-store/tests/property_repository.rs docs/roadmaps/rentbook/decisions.md docs/roadmaps/rentbook/discoveries.md docs/roadmaps/rentbook/state.md src-tauri/src/commands/properties.rs src-tauri/src/error.rs src-tauri/tests/commands.rs ui/src/ipc/contract.ts ui/src/screens/PropertiesScreen.test.tsx ui/src/screens/PropertiesScreen.tsx crates/rentbook-core/src/properties/domain/address.rs crates/rentbook-core/tests/unit_specs_properties.rs crates/rentbook-store/src/migrations/0006_property_address.sql crates/rentbook-store/tests/address_migration.rs docs/roadmaps/rentbook/horizons/horizon-11-structured-records-roadmap.json docs/roadmaps/rentbook/horizons/horizon-11-structured-records-roadmap.md docs/roadmaps/rentbook/horizons/horizon-11-structured-records-roadmap.status.json docs/roadmaps/rentbook/horizons/horizon-11-structured-records-roadmap.status.last_good.json src-tauri/tests/property_refusals.rs | phaseStartSnapshot 6ffb3268f20c293e7aa5d1dca12ca2c91db891f5 (commit of the dirty tree at start; diff this phase with git diff 6ffb3268f20c293e7aa5d1dca12ca2c91db891f5 plus the working tree). | Changed: leasing/domain/errors.rs, lease.rs, tenant.rs, tests/lease_tenants.rs, src-tauri/src/error.rs, src-tauri/tests/leasing_refusals.rs, ui/src/ipc/contract.ts, LeasesScreen.tsx(+test), TenantsScreen.tsx(+test). Change: Lease::build refuses empty tenant_ids (NoTenants) before check_terms; Tenant::new/edit run check_email after normalized(), restore builds from normalized() only; ErrorKind NoTenants/InvalidEmail appended with explicit leasing_refusal arms; screens map both kinds to specific text. | Gate fix (user-chosen 'add a small fix step'): keyfile.rs from_parts refuses p_cost > argon2 MAX_P_COST before Params::new (argon2 0.5.3 overflows on p_cost*8); test inv_s12_from_parts_rejects_parallelism_large_enough_to_overflow_argon2; proptest regression seed file kept. | Graded pass: 10/10/9/10/10. Payload ~330 diff lines.",
+      "unplannedFiles": [
+        "crates/rentbook-vault/src/keyfile.rs",
+        "crates/rentbook-vault/proptest-regressions/snapshot.txt"
+      ],
+      "gateRun": "cargo build; cargo test --workspace; cargo clippy --workspace --all-targets -- -D warnings; cargo fmt --check; cd ui && npm run typecheck && npm test && npm run build — all green on second pass",
+      "failures": [
+        {
+          "kind": "gate",
+          "at": "2026-12-09T07:24:45+00:00",
+          "gate": "cargo test --workspace",
+          "detail": "rentbook-vault snapshot::tests::inv_s12_any_single_byte_change_is_a_typed_error panics: argon2 params.rs:119 multiply overflow on a flipped header byte (proptest seed; crate untouched by this phase). All other tests green.",
+          "by": "execute",
+          "attempt": 1,
+          "resolvedBy": "gate-fix",
+          "resolution": "Keyfile::from_parts refuses p_cost > argon2 MAX_P_COST before Params::new; new test; proptest seed kept (user chose the inline fix)."
+        }
+      ],
+      "completedAt": "2026-12-09T07:28:01+00:00",
+      "gradeResult": {
+        "phaseId": "add-lease-tenant-and-email-rules",
+        "dimensionScores": [
+          {
+            "dimensionId": "no-tenants-rule-in-domain",
+            "score": 10,
+            "pass": true,
+            "evidence": "Check first in fn build; restore untouched; 3 INV-L7 tests plus a draft_lease use-case test and an order-pinning test."
+          },
+          {
+            "dimensionId": "email-format-check",
+            "score": 10,
+            "pass": true,
+            "evidence": "Hand-written check after normalized() in new and edit; all refused/accepted tables, a.b@example, padded, blank, and a proptest."
+          },
+          {
+            "dimensionId": "tenant-restore-tolerance",
+            "score": 9,
+            "pass": true,
+            "evidence": "restore uses normalized() only; INV-L8 restore test passes; no store-level malformed-email load test (needed for 10)."
+          },
+          {
+            "dimensionId": "error-kinds-and-commands",
+            "score": 10,
+            "pass": true,
+            "evidence": "Kinds appended in matching order with explicit arms; command tests assert exact CommandError for draft with a valid lease, add and edit."
+          },
+          {
+            "dimensionId": "screens-show-specific-text",
+            "score": 10,
+            "pass": true,
+            "evidence": "Both texts asserted exactly, old texts and Leases precheck kept, name message asserted absent for email refusal."
+          }
+        ],
+        "overallPass": true
+      }
+    },
+    {
+      "phaseId": "add-supported-country-list",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-09T10:46:38Z",
+      "baseRef": "12165edd101286304d36c9d167bf7439cfddaab3",
+      "baseDirty": true,
+      "notes": "Already dirty at start: crates/rentbook-core/src/application/contract.rs,crates/rentbook-core/src/leasing/domain/errors.rs,crates/rentbook-core/src/leasing/domain/lease.rs,crates/rentbook-core/src/leasing/domain/tenant.rs,crates/rentbook-core/src/properties/application/use_cases.rs,crates/rentbook-core/src/properties/domain/errors.rs,crates/rentbook-core/src/properties/domain/mod.rs,crates/rentbook-core/src/properties/domain/property.rs,crates/rentbook-core/tests/properties_use_cases.rs,crates/rentbook-store/src/migrations/mod.rs,crates/rentbook-store/src/property_repository.rs,crates/rentbook-store/tests/lease_repository.rs,crates/rentbook-store/tests/ledger_repository.rs,crates/rentbook-store/tests/property_repository.rs,crates/rentbook-vault/src/keyfile.rs,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/state.md,src-tauri/src/commands/properties.rs,src-tauri/src/error.rs,src-tauri/tests/commands.rs,ui/src/ipc/contract.ts,ui/src/screens/LeasesScreen.test.tsx,ui/src/screens/LeasesScreen.tsx,ui/src/screens/PropertiesScreen.test.tsx,ui/src/screens/PropertiesScreen.tsx,ui/src/screens/TenantsScreen.test.tsx,ui/src/screens/TenantsScreen.tsx,crates/rentbook-core/src/properties/domain/address.rs,crates/rentbook-core/tests/lease_tenants.rs,crates/rentbook-core/tests/unit_specs_properties.rs,crates/rentbook-store/src/migrations/0006_property_address.sql,crates/rentbook-store/tests/address_migration.rs,crates/rentbook-vault/proptest-regressions/,docs/roadmaps/rentbook/horizons/horizon-11-structured-records-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-11-structured-records-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-11-structured-records-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-11-structured-records-roadmap.status.last_good.json,src-tauri/tests/leasing_refusals.rs,src-tauri/tests/property_refusals.rs\nChanged by this phase: src-tauri/src/countries.rs (new: SUPPORTED_COUNTRIES [&str; 249] ISO 3166-1 alpha-2, is_supported_country via binary_search, 3 unit tests), src-tauri/src/lib.rs (pub mod countries; only), ui/src/ipc/countries.ts (new: readonly { code, name } list, English names, as const), ui/src/ipc/contract.test.ts (raw-file sync test \"countries match SUPPORTED_COUNTRIES in countries.rs\", non-empty assert). crates/, contract.ts, error.rs, commands/ diffs come from earlier phases of this horizon (baseDirty), not this one. Manual drift check: swapping AD/AE in countries.ts failed the sync test.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-09T10:49:20Z",
+      "gateRun": "g4-cargo: pass; g14-ui: pass",
+      "gradeResult": {
+        "phaseId": "add-supported-country-list",
+        "dimensionScores": [
+          {
+            "dimensionId": "country-list-integrity",
+            "score": 10,
+            "pass": true,
+            "evidence": "249 codes in a single pub const; tests pin format, strict ascending order, IL/US/GB/DE/FR accepted and XX/ZZ/UK/EU/il refused; doc comment states exact matching."
+          },
+          {
+            "dimensionId": "ui-mirror-and-sync-test",
+            "score": 10,
+            "pass": true,
+            "evidence": "as const {code,name} mirror; raw-file sync test with not-found guard and non-empty assert; independent AD/AE swap made it fail, file restored."
+          },
+          {
+            "dimensionId": "static-no-new-surface",
+            "score": 10,
+            "pass": true,
+            "evidence": "build.rs, capabilities and generate_handler! unchanged; only pub mod countries; added; no fetch/URL/Intl; diff limited to the 4 planned files."
+          }
+        ],
+        "overallPass": true
+      }
+    },
+    {
+      "phaseId": "edit-structured-address-on-screens",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-09T10:50:23Z",
+      "baseRef": "12165edd101286304d36c9d167bf7439cfddaab3",
+      "baseDirty": true,
+      "notes": "Already dirty at start: crates/rentbook-core/src/application/contract.rs,crates/rentbook-core/src/leasing/domain/errors.rs,crates/rentbook-core/src/leasing/domain/lease.rs,crates/rentbook-core/src/leasing/domain/tenant.rs,crates/rentbook-core/src/properties/application/use_cases.rs,crates/rentbook-core/src/properties/domain/errors.rs,crates/rentbook-core/src/properties/domain/mod.rs,crates/rentbook-core/src/properties/domain/property.rs,crates/rentbook-core/tests/properties_use_cases.rs,crates/rentbook-store/src/migrations/mod.rs,crates/rentbook-store/src/property_repository.rs,crates/rentbook-store/tests/lease_repository.rs,crates/rentbook-store/tests/ledger_repository.rs,crates/rentbook-store/tests/property_repository.rs,crates/rentbook-vault/src/keyfile.rs,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/state.md,src-tauri/src/commands/properties.rs,src-tauri/src/error.rs,src-tauri/src/lib.rs,src-tauri/tests/commands.rs,ui/src/ipc/contract.test.ts,ui/src/ipc/contract.ts,ui/src/screens/LeasesScreen.test.tsx,ui/src/screens/LeasesScreen.tsx,ui/src/screens/PropertiesScreen.test.tsx,ui/src/screens/PropertiesScreen.tsx,ui/src/screens/TenantsScreen.test.tsx,ui/src/screens/TenantsScreen.tsx,crates/rentbook-core/src/properties/domain/address.rs,crates/rentbook-core/tests/lease_tenants.rs,crates/rentbook-core/tests/unit_specs_properties.rs,crates/rentbook-store/src/migrations/0006_property_address.sql,crates/rentbook-store/tests/address_migration.rs,crates/rentbook-vault/proptest-regressions/,docs/roadmaps/rentbook/horizons/horizon-11-structured-records-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-11-structured-records-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-11-structured-records-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-11-structured-records-roadmap.status.last_good.json,src-tauri/src/countries.rs,src-tauri/tests/leasing_refusals.rs,src-tauri/tests/property_refusals.rs,ui/src/ipc/countries.ts\nChanged by this phase (files were already dirty from earlier phases, so listed from the edits, not git): src-tauri/src/commands/properties.rs (address_lines adapter and line formatter removed; AddressInput camelCase with optional houseNumber/postalCode; AddressDto with needsReview/preservedLines; country trimmed+uppercased and checked against countries::is_supported_country before the use case, then PropertyAddress::new via TryFrom), src-tauri/src/error.rs (ErrorKind MissingStreet, MissingCity, InvalidCountry appended; properties_refusal arms point at them; pub invalid_country()), src-tauri/tests/property_refusals.rs (missing street/city, XX, malformed ISR/1/blank, padded lowercase il stored IL, optional parts absent from JSON list as None, refused edit keeps address, needs-review property seeded through SqlitePropertyRepository + PropertyAddress::restore then edit clears it), src-tauri/tests/commands.rs (fixtures to AddressInput/AddressDto, serde test for camelCase needsReview/preservedLines, refusal-kind test), src-tauri/tests/leasing_refusals.rs (fixture only), ui/src/ipc/contract.ts (AddressInput/AddressDto, args, COMMAND_ARG_KEYS, 3 ERROR_KINDS), new ui/src/screens/AddressForm.tsx, new ui/src/screens/address.ts + address.test.ts, PropertiesScreen.tsx (+tests), LeasesScreen.tsx (+tests), ui/src/styles/screens/properties.css (badge, preserved lines, address grid). Gates run by orchestrator: g4 cargo all pass, g14 ui pass. Manual tauri:dev check NOT run: needs the user at the desktop app.\nCompensation: revert this phase's edits to the listed files (restores the address_lines adapter and old form together); no schema change. Manual tauri:dev check still owed by the user.",
+      "unplannedFiles": [
+        "src-tauri/tests/leasing_refusals.rs",
+        "ui/src/screens/address.test.ts"
+      ],
+      "completedAt": "2026-12-09T10:56:56Z",
+      "gateRun": "g4-cargo: pass; g14-ui (incl. g15 sync): pass",
+      "gradeResult": {
+        "phaseId": "edit-structured-address-on-screens",
+        "dimensionScores": [
+          {
+            "dimensionId": "structured-ipc-contract",
+            "score": 10,
+            "pass": true,
+            "evidence": "grep for address_lines/addressLines across src-tauri/src, src-tauri/tests, ui/src is empty (the stated 10 bar); camelCase AddressInput/AddressDto with serde test; COMMAND_ARG_KEYS synced; absent optional parts list as None."
+          },
+          {
+            "dimensionId": "country-and-completeness-refusals",
+            "score": 9,
+            "pass": true,
+            "evidence": "Trim+uppercase before is_supported_country, InvalidCountry before core; 3 ErrorKinds appended in order and mirrored; tests for blank street/city, XX, ISR/1/blank, ' il ' stored IL; no UI checks beyond required."
+          },
+          {
+            "dimensionId": "needs-review-flow",
+            "score": 10,
+            "pass": true,
+            "evidence": "Proven end to end in both a Rust command test (seeded needs-review vault, complete edit clears flag and lines) and Vitest (badge, both lines, pre-filled street, exact payload, cleared after reload) — the stated 10 bar."
+          },
+          {
+            "dimensionId": "shared-address-ui",
+            "score": 10,
+            "pass": true,
+            "evidence": "formatAddress used by both screens, no other joiners; select fed by SUPPORTED_COUNTRIES with disabled blank first option; address.test.ts covers missing parts and empty needs-review address — the stated 10 bar."
+          },
+          {
+            "dimensionId": "interface-layer-purity",
+            "score": 9,
+            "pass": true,
+            "evidence": "Thin handler, no SQL, inline form in the screen section, styles in properties.css, no migration; 10 not provable mechanically because crates/ was dirty from earlier phases."
+          }
+        ],
+        "overallPass": true
+      }
+    }
+  ]
+}

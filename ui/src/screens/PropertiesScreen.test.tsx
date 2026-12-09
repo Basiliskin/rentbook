@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { CommandName, PropertyDto } from "../ipc/contract";
+import { SUPPORTED_COUNTRIES } from "../ipc/countries";
 import type { Call } from "../ipc/invoke";
 import { PropertiesScreen } from "./PropertiesScreen";
 
@@ -8,13 +9,35 @@ afterEach(cleanup);
 
 const NO_SPECS = { beds: null, baths: null, areaSqm: null, notes: null };
 
+const HAIFA_ADDRESS = {
+  street: "Invented St",
+  houseNumber: "12",
+  city: "Haifa",
+  postalCode: null,
+  country: "IL",
+};
+
 const HAIFA: PropertyDto = {
   id: 1,
-  addressLines: ["12 Invented St", "Haifa"],
+  address: { ...HAIFA_ADDRESS, needsReview: false, preservedLines: [] },
   units: [
     { id: 3, label: "Flat A", specs: { beds: 2, baths: 1, areaSqm: 70, notes: null } },
     { id: 4, label: "Flat B", specs: NO_SPECS },
   ],
+};
+
+const MIGRATED: PropertyDto = {
+  id: 2,
+  address: {
+    street: "7 Invented Lane",
+    houseNumber: null,
+    city: "",
+    postalCode: null,
+    country: "",
+    needsReview: true,
+    preservedLines: ["Flat 3", "Invented Town 0000"],
+  },
+  units: [],
 };
 
 type Answer = (args: unknown) => Promise<unknown>;
@@ -35,10 +58,16 @@ function type(field: HTMLElement, value: string) {
   fireEvent.change(field, { target: { value } });
 }
 
+function fillAddress(form: HTMLElement, fields: Record<string, string>) {
+  for (const [label, value] of Object.entries(fields)) {
+    type(within(form).getByLabelText(label), value);
+  }
+}
+
 test("lists each property with its units and specs", async () => {
   renderProperties([[HAIFA]]);
-  expect(await screen.findByText("12 Invented St")).not.toBeNull();
-  const units = screen.getByRole("list", { name: "Units at 12 Invented St" });
+  expect(await screen.findByText("Invented St 12, Haifa, IL")).not.toBeNull();
+  const units = screen.getByRole("list", { name: "Units at Invented St 12, Haifa, IL" });
   expect(within(units).getByText("Flat A")).not.toBeNull();
   expect(within(units).getByText("2 bed · 1 bath · 70 m²")).not.toBeNull();
   expect(within(units).getByText("Flat B")).not.toBeNull();
@@ -49,14 +78,14 @@ test("an empty list says there are no properties yet", async () => {
   expect(await screen.findByText("No properties yet.")).not.toBeNull();
 });
 
-test("adding a property sends its address lines and shows the refreshed list", async () => {
+test("adding a property sends the structured address with the picked country", async () => {
   const call = renderProperties([[], [HAIFA]], { add_property: () => Promise.resolve(1) });
   const form = await screen.findByRole("form", { name: "Add property" });
-  type(within(form).getByLabelText(/Address/), "12 Invented St\nHaifa");
+  fillAddress(form, { Street: "Invented St", "House number": "12", City: "Haifa", Country: "IL" });
   fireEvent.submit(form);
 
-  expect(await screen.findByText("12 Invented St")).not.toBeNull();
-  expect(call).toHaveBeenCalledWith("add_property", { addressLines: ["12 Invented St", "Haifa"] });
+  expect(await screen.findByText("Invented St 12, Haifa, IL")).not.toBeNull();
+  expect(call).toHaveBeenCalledWith("add_property", { address: HAIFA_ADDRESS });
   expect(call.mock.calls.filter(([command]) => command === "list_properties")).toHaveLength(2);
 });
 
@@ -80,21 +109,85 @@ test("adding a unit sends its label and specs, with blank specs as null", async 
   });
 });
 
-test("editing an address starts from the current lines", async () => {
-  const moved: PropertyDto = { ...HAIFA, addressLines: ["14 Invented St", "Haifa"] };
+test("the country picker offers the supported countries after a blank prompt", async () => {
+  renderProperties([[]]);
+  const form = await screen.findByRole("form", { name: "Add property" });
+  const country = within(form).getByLabelText("Country") as HTMLSelectElement;
+
+  expect(country.value).toBe("");
+  expect(country.options[0].textContent).toBe("Choose a country");
+  expect(country.options[0].disabled).toBe(true);
+  expect(country.options).toHaveLength(SUPPORTED_COUNTRIES.length + 1);
+  expect(within(country).getByRole("option", { name: "Israel" })).toHaveProperty("value", "IL");
+});
+
+test("editing an address starts from the current fields", async () => {
+  const moved: PropertyDto = { ...HAIFA, address: { ...HAIFA.address, houseNumber: "14" } };
   const call = renderProperties([[HAIFA], [moved]]);
   fireEvent.click(await screen.findByRole("button", { name: "Edit address" }));
   const form = screen.getByRole("form", { name: "Edit address" });
-  const address = within(form).getByLabelText(/Address/) as HTMLTextAreaElement;
-  expect(address.value).toBe("12 Invented St\nHaifa");
-  type(address, "14 Invented St\nHaifa");
+  expect((within(form).getByLabelText("Street") as HTMLInputElement).value).toBe("Invented St");
+  expect((within(form).getByLabelText("Country") as HTMLSelectElement).value).toBe("IL");
+  fillAddress(form, { "House number": "14" });
   fireEvent.submit(form);
 
-  expect(await screen.findByText("14 Invented St")).not.toBeNull();
+  expect(await screen.findByText("Invented St 14, Haifa, IL")).not.toBeNull();
   expect(call).toHaveBeenCalledWith("edit_property", {
     propertyId: 1,
-    addressLines: ["14 Invented St", "Haifa"],
+    address: { ...HAIFA_ADDRESS, houseNumber: "14" },
   });
+});
+
+test("a property awaiting review shows a badge and its old address lines", async () => {
+  renderProperties([[MIGRATED]]);
+
+  expect(await screen.findByText("Needs review")).not.toBeNull();
+  const lines = screen.getByRole("list", { name: "Old address lines" });
+  expect(within(lines).getByText("Flat 3")).not.toBeNull();
+  expect(within(lines).getByText("Invented Town 0000")).not.toBeNull();
+});
+
+test("saving a complete address for a property awaiting review clears the badge", async () => {
+  const reviewed: PropertyDto = {
+    ...MIGRATED,
+    address: {
+      street: "Invented Lane",
+      houseNumber: "7",
+      city: "Invented Town",
+      postalCode: "0000",
+      country: "IL",
+      needsReview: false,
+      preservedLines: [],
+    },
+  };
+  const call = renderProperties([[MIGRATED], [reviewed]]);
+  fireEvent.click(await screen.findByRole("button", { name: "Edit address" }));
+  const form = screen.getByRole("form", { name: "Edit address" });
+  expect((within(form).getByLabelText("Street") as HTMLInputElement).value).toBe("7 Invented Lane");
+  expect((within(form).getByLabelText("Country") as HTMLSelectElement).value).toBe("");
+  expect(screen.getByRole("list", { name: "Old address lines" })).not.toBeNull();
+  fillAddress(form, {
+    Street: "Invented Lane",
+    "House number": "7",
+    City: "Invented Town",
+    "Postal code": "0000",
+    Country: "IL",
+  });
+  fireEvent.submit(form);
+
+  expect(await screen.findByText("Invented Lane 7, 0000 Invented Town, IL")).not.toBeNull();
+  expect(call).toHaveBeenCalledWith("edit_property", {
+    propertyId: 2,
+    address: {
+      street: "Invented Lane",
+      houseNumber: "7",
+      city: "Invented Town",
+      postalCode: "0000",
+      country: "IL",
+    },
+  });
+  expect(screen.queryByText("Needs review")).toBeNull();
+  expect(screen.queryByRole("list", { name: "Old address lines" })).toBeNull();
 });
 
 test("editing a unit sends its id with the changed label and kept specs", async () => {
@@ -133,16 +226,75 @@ test("a duplicate unit label is reported as an alert and the form stays open", a
   expect(screen.getByRole("form", { name: "Edit unit Flat B" })).not.toBeNull();
 });
 
-test("other refusals show the message the app sent", async () => {
-  renderProperties([[]], {
-    add_property: () =>
-      Promise.reject({ kind: "Domain", message: "an address needs at least one non-blank line" }),
-  });
-  fireEvent.submit(await screen.findByRole("form", { name: "Add property" }));
+const SPEC_REFUSALS = [
+  {
+    kind: "InvalidBeds",
+    field: "Beds",
+    value: "51",
+    message: "beds must be a whole number from 0 to 50",
+    shown: "Beds must be a whole number from 0 to 50.",
+  },
+  {
+    kind: "InvalidBaths",
+    field: "Baths",
+    value: "2.5",
+    message: "baths must be a whole number from 0 to 50",
+    shown: "Baths must be a whole number from 0 to 50.",
+  },
+  {
+    kind: "InvalidArea",
+    field: "Area (m²)",
+    value: "0",
+    message: "area must be between 1 and 100000 m²",
+    shown: "Area must be a whole number of m² from 1 to 100000.",
+  },
+];
 
-  expect((await screen.findByRole("alert")).textContent).toBe(
-    "an address needs at least one non-blank line",
-  );
+test.each(SPEC_REFUSALS)("an $kind refusal from add_unit shows its own text", async ({ kind, field, value, message, shown }) => {
+  const call = renderProperties([[HAIFA]], {
+    add_unit: () => Promise.reject({ kind, message }),
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Add unit" }));
+  const form = screen.getByRole("form", { name: "Add unit" });
+  type(within(form).getByLabelText("Label"), "Flat C");
+  type(within(form).getByLabelText(field), value);
+  fireEvent.submit(form);
+
+  expect((await screen.findByRole("alert")).textContent).toBe(shown);
+  expect(call).toHaveBeenCalledWith("add_unit", expect.anything());
+  expect(screen.getByRole("form", { name: "Add unit" })).not.toBeNull();
+});
+
+const ADDRESS_REFUSALS = [
+  { kind: "MissingStreet", message: "an address needs a street", shown: "Enter the street." },
+  { kind: "MissingCity", message: "an address needs a city", shown: "Enter the city." },
+  {
+    kind: "InvalidCountry",
+    message: "choose a country from the list",
+    shown: "Choose a country from the list.",
+  },
+];
+
+test.each(ADDRESS_REFUSALS)("an $kind refusal from add_property shows its own text", async ({ kind, message, shown }) => {
+  renderProperties([[]], { add_property: () => Promise.reject({ kind, message }) });
+  const form = await screen.findByRole("form", { name: "Add property" });
+  fillAddress(form, { Street: "Invented St", City: "Haifa", Country: "IL" });
+  fireEvent.submit(form);
+
+  expect((await screen.findByRole("alert")).textContent).toBe(shown);
+  expect((within(form).getByLabelText("Street") as HTMLInputElement).value).toBe("Invented St");
+});
+
+test("other refusals show the message the app sent", async () => {
+  renderProperties([[HAIFA]], {
+    add_unit: () => Promise.reject({ kind: "Domain", message: "that property is not on record" }),
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Add unit" }));
+  const form = screen.getByRole("form", { name: "Add unit" });
+  type(within(form).getByLabelText("Label"), "Flat C");
+  fireEvent.submit(form);
+
+  expect((await screen.findByRole("alert")).textContent).toBe("that property is not on record");
 });
 
 test("a failed load is reported instead of an empty list", async () => {

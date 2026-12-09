@@ -1,12 +1,12 @@
 use crate::application::AppError;
-use crate::properties::domain::{Address, Property, UnitSpecs};
+use crate::properties::domain::{Property, PropertyAddress, UnitSpecs};
 use crate::shared::{PropertyId, UnitId};
 
 use super::ports::PropertyRepository;
 
 pub fn add_property(
     properties: &mut dyn PropertyRepository,
-    address: Address,
+    address: PropertyAddress,
 ) -> Result<PropertyId, AppError> {
     let id = properties.next_property_id()?;
     properties.insert(Property::new(id, address))?;
@@ -16,7 +16,7 @@ pub fn add_property(
 pub fn edit_property(
     properties: &mut dyn PropertyRepository,
     property_id: PropertyId,
-    address: Address,
+    address: PropertyAddress,
 ) -> Result<(), AppError> {
     let mut property = load(properties, property_id)?;
     property.edit_address(address);

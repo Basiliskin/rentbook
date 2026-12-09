@@ -61,6 +61,9 @@ impl Lease {
     }
 
     fn build(new: NewLease, renewed_from_id: Option<LeaseId>) -> Result<Self, LeasingError> {
+        if new.tenant_ids.is_empty() {
+            return Err(LeasingError::NoTenants);
+        }
         check_terms(new.term, new.due_day, new.deposit)?;
         let rent_schedule = RentSchedule::new(RentPeriod::of(new.term.start())?, new.rent)?;
         Ok(Self {

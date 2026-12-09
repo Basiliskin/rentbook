@@ -1,5 +1,7 @@
 use rentbook_core::properties::application::{PropertyRepository, PropertyRepositoryError};
-use rentbook_core::properties::domain::{Address, Property, PropertyParts, UnitParts, UnitSpecs};
+use rentbook_core::properties::domain::{
+    Property, PropertyAddress, PropertyAddressParts, PropertyParts, UnitParts, UnitSpecs,
+};
 use rentbook_core::shared::{Currency, PropertyId, UnitId};
 use rentbook_store::{migrations, SqlitePropertyRepository};
 use rentbook_vault::{
@@ -41,11 +43,15 @@ fn unit(id: u64, label: &str, specs: UnitSpecs) -> UnitParts {
 fn property(id: u64, units: Vec<UnitParts>) -> Property {
     Property::restore(PropertyParts {
         id: PropertyId::from_raw(id),
-        address_lines: vec![
-            "12 Herzl St".into(),
-            "Apt building B".into(),
-            "Haifa".into(),
-        ],
+        address: PropertyAddressParts {
+            street: "12 Herzl St".into(),
+            house_number: None,
+            city: String::new(),
+            postal_code: None,
+            country: String::new(),
+            needs_review: true,
+            preserved_lines: vec!["Apt building B".into(), "Haifa".into()],
+        },
         units,
     })
     .unwrap()
@@ -105,7 +111,9 @@ fn saving_an_edited_property_replaces_its_address_and_units() {
         .unwrap();
 
     let mut edited = repo.get(PropertyId::from_raw(1)).unwrap().unwrap();
-    edited.edit_address(Address::new(vec!["3 Allenby St".into()]).unwrap());
+    edited.edit_address(
+        PropertyAddress::new("Allenby St", Some("3"), "Tel Aviv", Some("6100000"), "IL").unwrap(),
+    );
     edited
         .edit_unit(UnitId::from_raw(10), "B", UnitSpecs::default())
         .unwrap();
@@ -115,6 +123,18 @@ fn saving_an_edited_property_replaces_its_address_and_units() {
     repo.save(edited.clone()).unwrap();
 
     assert_eq!(repo.get(PropertyId::from_raw(1)), Ok(Some(edited)));
+    let preserved: i64 = vault
+        .connection()
+        .query_row(
+            "SELECT COUNT(*) FROM properties_preserved_address_line WHERE property_id = ?1",
+            [1],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        preserved, 0,
+        "no stale preserved lines after a complete save"
+    );
 }
 
 #[test]
@@ -209,7 +229,7 @@ fn a_vault_at_version_three_gains_the_property_and_tenant_tables_on_unlock() {
 
     for table in [
         "properties_property",
-        "properties_address_line",
+        "properties_preserved_address_line",
         "properties_unit",
         "leasing_tenant",
     ] {
@@ -219,4 +239,27 @@ fn a_vault_at_version_three_gains_the_property_and_tenant_tables_on_unlock() {
     repo.insert(property(1, vec![unit(10, "A", full_specs())]))
         .unwrap();
     assert_eq!(repo.all().unwrap().len(), 1);
+}
+
+#[test]
+fn inv_p3_a_stored_unit_with_out_of_range_specs_still_loads() {
+    let (_dir, vault) = open_vault();
+    let conn = vault.connection();
+    SqlitePropertyRepository::new(conn)
+        .insert(property(1, vec![]))
+        .unwrap();
+    conn.execute(
+        "INSERT INTO properties_unit (id, property_id, position, label, beds, baths, area_sqm) \
+         VALUES (10, 1, 0, 'Old loft', 200, 120, 0)",
+        [],
+    )
+    .unwrap();
+
+    let loaded = SqlitePropertyRepository::new(conn).all().unwrap();
+
+    let specs = loaded[0].unit(UnitId::from_raw(10)).unwrap().specs();
+    assert_eq!(
+        (specs.beds, specs.baths, specs.area_sqm),
+        (Some(200), Some(120), Some(0))
+    );
 }

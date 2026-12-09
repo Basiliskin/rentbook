@@ -8,7 +8,15 @@ afterEach(cleanup);
 
 const PROPERTY: PropertyDto = {
   id: 1,
-  addressLines: ["1 Invented St"],
+  address: {
+    street: "Invented St",
+    houseNumber: "1",
+    city: "Haifa",
+    postalCode: null,
+    country: "IL",
+    needsReview: false,
+    preservedLines: [],
+  },
   units: [
     { id: 10, label: "A", specs: { beds: null, baths: null, areaSqm: null, notes: null } },
     { id: 11, label: "B", specs: { beds: null, baths: null, areaSqm: null, notes: null } },
@@ -82,10 +90,10 @@ test("lists each lease with its unit, tenants, Rust-given status and a holdover 
     ],
   ]);
 
-  expect(await screen.findByText("Lease 4: 1 Invented St — A")).not.toBeNull();
+  expect(await screen.findByText("Lease 4: Invented St 1, Haifa, IL — A")).not.toBeNull();
   expect(screen.getByText("Active")).not.toBeNull();
   expect(screen.getByText("Holdover")).not.toBeNull();
-  expect(screen.getByText("Lease 5: 1 Invented St — B")).not.toBeNull();
+  expect(screen.getByText("Lease 5: Invented St 1, Haifa, IL — B")).not.toBeNull();
   expect(screen.getByText("Cancelled")).not.toBeNull();
   expect(screen.getByText("Dana Levi, Omer Cohen")).not.toBeNull();
   expect(screen.getAllByText(/rent 4500\.50 ILS due on day 1 · deposit 9000\.00 ILS/)).toHaveLength(2);
@@ -105,8 +113,8 @@ test("the draft form offers units from list_properties and tenants from list_ten
   const options = within(within(form).getByLabelText("Unit")).getAllByRole("option");
   expect(options.map((option) => option.textContent)).toEqual([
     "Choose a unit",
-    "1 Invented St — A",
-    "1 Invented St — B",
+    "Invented St 1, Haifa, IL — A",
+    "Invented St 1, Haifa, IL — B",
   ]);
   expect(within(form).getByLabelText("Dana Levi")).not.toBeNull();
   expect(within(form).getByLabelText("Omer Cohen")).not.toBeNull();
@@ -119,7 +127,7 @@ test("drafting sends typed amounts as integer minor units and shows the refreshe
   const form = await fillDraft("4500.50");
   fireEvent.submit(form);
 
-  expect(await screen.findByText("Lease 1: 1 Invented St — B")).not.toBeNull();
+  expect(await screen.findByText("Lease 1: Invented St 1, Haifa, IL — B")).not.toBeNull();
   expect(call).toHaveBeenCalledWith("draft_lease", {
     terms: {
       unitId: 11,
@@ -168,6 +176,7 @@ test.each([
   ["UnknownTenant", /tenants is no longer on record/],
   ["InvalidDueDay", /between 1 and 28/],
   ["InvalidTerm", /must end after it starts/],
+  ["NoTenants", /^A lease needs at least one tenant\.$/],
 ] as const)("a %s refusal shows its own message", async (kind, text) => {
   renderLeases([[]], {
     draft_lease: () => Promise.reject({ kind, message: "raw text from Rust" }),

@@ -121,6 +121,22 @@ test("a blank name refused as Validation is explained in an alert and keeps the 
   expect((within(form).getByLabelText("Phone") as HTMLInputElement).value).toBe("050-0000000");
 });
 
+test("a malformed email refused as InvalidEmail shows the email message, not the name message", async () => {
+  renderTenants([[]], {
+    add_tenant: () =>
+      Promise.reject({ kind: "InvalidEmail", message: "that email address does not look right" }),
+  });
+  const form = await screen.findByRole("form", { name: "Add tenant" });
+  type(within(form).getByLabelText("Display name"), "Dana Levi");
+  type(within(form).getByLabelText("Email"), "invented-at-example");
+  fireEvent.submit(form);
+
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toBe("Check the email — it needs one @ and a domain like example.com.");
+  expect(alert.textContent).not.toMatch(/needs a name/);
+  expect((within(form).getByLabelText("Email") as HTMLInputElement).value).toBe("invented-at-example");
+});
+
 test("other refusals show the message from the app", async () => {
   renderTenants([[DANA]], {
     edit_tenant: () => Promise.reject({ kind: "Domain", message: "that tenant is not on record" }),

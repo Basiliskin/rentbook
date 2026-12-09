@@ -130,6 +130,11 @@ impl Keyfile {
         password_wrap: WrappedKey,
         recovery_wrap: WrappedKey,
     ) -> Result<Self, VaultError> {
+        // argon2 0.5.3 computes `p_cost * 8` before its own range check and overflows on
+        // large values, so out-of-range parallelism is refused here first.
+        if argon2_params.p_cost > argon2::Params::MAX_P_COST {
+            return Err(VaultError::MalformedKeyfile);
+        }
         argon2::Params::new(
             argon2_params.m_cost_kib,
             argon2_params.t_cost,
@@ -375,6 +380,23 @@ mod tests {
             keyfile.recovery_wrap.clone(),
         );
         assert!(matches!(result, Err(VaultError::MalformedKeyfile)));
+    }
+
+    #[test]
+    fn inv_s12_from_parts_rejects_parallelism_large_enough_to_overflow_argon2() {
+        let keyfile = sealed(&MasterKey::generate(), &RecoveryKey::generate());
+        for p_cost in [argon2::Params::MAX_P_COST + 1, 1 << 29, u32::MAX] {
+            let result = Keyfile::from_parts(
+                keyfile.salt,
+                Argon2Params {
+                    p_cost,
+                    ..keyfile.argon2_params
+                },
+                keyfile.password_wrap.clone(),
+                keyfile.recovery_wrap.clone(),
+            );
+            assert!(matches!(result, Err(VaultError::MalformedKeyfile)));
+        }
     }
 
     proptest! {
