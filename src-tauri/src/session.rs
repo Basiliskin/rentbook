@@ -3,8 +3,9 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use rentbook_core::leasing::application::activate_due_leases;
-use rentbook_core::shared::{Clock, Currency};
+use rentbook_core::application::{AppError, UnitOfWorkTransaction};
+use rentbook_core::leasing::application::{activate_due_leases, LeaseRepository};
+use rentbook_core::shared::{Clock, Currency, LeaseId};
 use rentbook_store::SqliteUnitOfWork;
 use rentbook_vault::{
     ActivityClock, Argon2Params, LockOutcome, PendingSetup, ProfileState, RecoveredLockOutcome,
@@ -267,26 +268,92 @@ impl Session {
     fn open(&self, state: &mut SessionState, vault: UnlockedVault) -> Opened {
         *state = SessionState::Unlocked(vault);
         let activation_warning = match state {
-            SessionState::Unlocked(vault) => self.activate_due_leases(vault).err(),
+            SessionState::Unlocked(vault) => self.activate_due_leases(vault),
             _ => None,
         };
         Opened { activation_warning }
     }
 
-    fn activate_due_leases(&self, vault: &mut UnlockedVault) -> Result<(), String> {
+    fn activate_due_leases(&self, vault: &mut UnlockedVault) -> Option<String> {
         let clock = &*self.date_clock;
-        self.lend_store(vault, |store, _| {
-            store
-                .run(
-                    |tx| Ok(((), activate_due_leases(tx.parts().0, clock)?)),
-                    &[],
-                )
-                .map_err(|error| {
-                    eprintln!("rentbook: lease activation failed: {error}");
-                    CommandError::internal()
-                })
-        })
-        .map_err(|_| ACTIVATION_WARNING.to_owned())
+        let currency = vault.installation_currency();
+        let mut store = SqliteUnitOfWork::new(vault.connection_mut(), currency);
+        let run = store.run(
+            |tx| {
+                let outcome = activate_due_leases(tx.parts().0, clock)?;
+                let skipped = describe_skipped(tx, &outcome.skipped)?;
+                Ok((skipped, outcome.events))
+            },
+            &[],
+        );
+        activation_warning(run)
+    }
+}
+
+/// A due lease activation left Signed, as the landlord knows it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct SkippedLease {
+    unit_label: Option<String>,
+    tenant_names: Vec<String>,
+}
+
+fn describe_skipped(
+    tx: &mut dyn UnitOfWorkTransaction,
+    skipped: &[LeaseId],
+) -> Result<Vec<SkippedLease>, AppError> {
+    let mut described = Vec::new();
+    for &lease_id in skipped {
+        let Some(lease) = LeaseRepository::get(tx, lease_id)? else {
+            continue;
+        };
+        let unit_id = lease.unit_id();
+        let unit_label = tx
+            .properties()
+            .property_with_unit(unit_id)?
+            .and_then(|property| property.unit(unit_id).map(|unit| unit.label().to_owned()));
+        let mut tenant_names = Vec::new();
+        for &tenant_id in lease.tenant_ids() {
+            if let Some(tenant) = tx.tenants().get(tenant_id)? {
+                tenant_names.push(tenant.display_name().to_owned());
+            }
+        }
+        described.push(SkippedLease {
+            unit_label,
+            tenant_names,
+        });
+    }
+    Ok(described)
+}
+
+fn activation_warning(run: Result<Vec<SkippedLease>, AppError>) -> Option<String> {
+    match run {
+        Err(error) => {
+            eprintln!("rentbook: lease activation failed: {error}");
+            Some(ACTIVATION_WARNING.to_owned())
+        }
+        Ok(skipped) if skipped.is_empty() => None,
+        Ok(skipped) => Some(skipped_warning(&skipped)),
+    }
+}
+
+fn skipped_warning(skipped: &[SkippedLease]) -> String {
+    let leases: Vec<String> = skipped.iter().map(describe_lease).collect();
+    format!(
+        "These leases could not start because their unit still has an active lease: {}. \
+         Use End lease on the old lease; the new one starts the next time you unlock.",
+        leases.join("; ")
+    )
+}
+
+fn describe_lease(lease: &SkippedLease) -> String {
+    let unit = match &lease.unit_label {
+        Some(label) => format!("unit {label}"),
+        None => "a unit no longer on record".to_owned(),
+    };
+    if lease.tenant_names.is_empty() {
+        unit
+    } else {
+        format!("{unit} ({})", lease.tenant_names.join(", "))
     }
 }
 
@@ -305,4 +372,50 @@ fn supported_currency(code: &str) -> Result<Currency, CommandError> {
         return Err(CommandError::invalid_currency());
     }
     Currency::new(code).map_err(|_| CommandError::invalid_currency())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn skipped(unit_label: Option<&str>, tenant_names: &[&str]) -> SkippedLease {
+        SkippedLease {
+            unit_label: unit_label.map(str::to_owned),
+            tenant_names: tenant_names.iter().map(|name| (*name).to_owned()).collect(),
+        }
+    }
+
+    #[test]
+    fn a_failed_activation_run_maps_to_the_fixed_warning() {
+        let warning = activation_warning(Err(AppError::HandlerFailed("disk gone".into())));
+
+        assert_eq!(warning.as_deref(), Some(ACTIVATION_WARNING));
+        assert!(ACTIVATION_WARNING.starts_with("Leases due to start could not be marked active"));
+    }
+
+    #[test]
+    fn a_run_that_skipped_nothing_has_no_warning() {
+        assert_eq!(activation_warning(Ok(Vec::new())), None);
+    }
+
+    #[test]
+    fn every_skipped_lease_is_named_by_unit_and_tenants() {
+        let warning = activation_warning(Ok(vec![
+            skipped(Some("Garden flat"), &["Invented Tenant", "Second Invented"]),
+            skipped(Some("Rooftop"), &["Third Invented"]),
+        ]))
+        .unwrap();
+
+        assert!(warning.contains("unit Garden flat (Invented Tenant, Second Invented)"));
+        assert!(warning.contains("unit Rooftop (Third Invented)"));
+        assert!(warning.contains("End lease"));
+    }
+
+    #[test]
+    fn a_skipped_lease_with_missing_unit_and_tenants_is_described_without_ids() {
+        let warning = activation_warning(Ok(vec![skipped(None, &[])])).unwrap();
+
+        assert!(warning.contains("a unit no longer on record"));
+        assert!(!warning.chars().any(|c| c.is_ascii_digit()));
+    }
 }

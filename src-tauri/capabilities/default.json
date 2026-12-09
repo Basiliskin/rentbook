@@ -24,6 +24,8 @@
     "allow-draft-lease",
     "allow-sign-lease",
     "allow-cancel-lease",
+    "allow-end-lease",
+    "allow-change-rent",
     "allow-get-overview-summary"
   ]
 }

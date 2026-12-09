@@ -90,3 +90,10 @@
 - 2026-12-09 | horizon 13 | Activation should skip a lease whose unit still has an Active lease and report it, not fail the batch; built in a later horizon, not h13 — user-confirmed
 - 2026-12-09 | horizon 13 | Each page owns its slide-over panel state; ShellScreen only passes an openRequest from the header '+ Add' action; no central panel controller — user-confirmed at preview
 - 2026-12-09 | horizon 13 | Tenant notes show only in the edit panel (not a table column); the typed lease-cancel confirmation stays inline in the Leases row — user-confirmed at preview
+- 2026-12-09 | horizon 14 | Horizon order: 14 = activation skip-and-report + End lease + Change rent; 15 = Renew (core rule, draft_renewal command, panel) — user-confirmed at preview
+- 2026-12-09 | horizon 14 | End lease, Change rent and Renew each open the Leases page-owned slide-over panel from the lease row — user-confirmed
+- 2026-12-09 | horizon 14 | End lease has no typed confirmation: date + Save with a can't-be-undone warning naming the lease; future end dates allowed; the core picks the end reason — user-confirmed
+- 2026-12-09 | horizon 14 | Renewals only from an Active lease on the same unit (domain rule, INV test); Renew is hidden once a Draft/Signed renewal exists (Rust-computed flag) — user-confirmed, built in h15
+- 2026-12-09 | horizon 14 | The activation skip-and-report fix is built in h14: skip a Signed lease whose unit has an Active lease other than its renewal predecessor; name it id-free in activationWarning
+- 2026-12-09 | horizon 14 | change_rent reads the last posted period only through the core LedgerLastPostedRentPeriod over tx.parts().1 — never a stub
+- 2026-12-09 | horizon 14 | INV-L15 = activation skips a due lease whose unit still has another Active lease (not its renewal predecessor) — user-confirmed; next free leasing id is INV-L16

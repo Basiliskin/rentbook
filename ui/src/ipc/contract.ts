@@ -44,6 +44,10 @@ export const ERROR_KINDS = [
   "MissingStreet",
   "MissingCity",
   "InvalidCountry",
+  "ActualEndBeforeTermStart",
+  "RetroactiveRentChange",
+  "RentChangeNotAfterLatest",
+  "RentCurrencyMismatch",
 ] as const;
 export type ErrorKind = (typeof ERROR_KINDS)[number];
 
@@ -184,6 +188,11 @@ export interface Commands {
   draft_lease: { args: { terms: LeaseTerms }; result: number };
   sign_lease: { args: { leaseId: number }; result: void };
   cancel_lease: { args: { leaseId: number }; result: void };
+  end_lease: { args: { leaseId: number; actualEnd: string }; result: void };
+  change_rent: {
+    args: { leaseId: number; effectiveFrom: string; amountMinor: number };
+    result: void;
+  };
   get_overview_summary: { args: NoArgs; result: OverviewSummaryDto };
 }
 
@@ -214,6 +223,8 @@ export const COMMAND_ARG_KEYS: {
   draft_lease: ["terms"],
   sign_lease: ["leaseId"],
   cancel_lease: ["leaseId"],
+  end_lease: ["leaseId", "actualEnd"],
+  change_rent: ["leaseId", "effectiveFrom", "amountMinor"],
   get_overview_summary: [],
 };
 

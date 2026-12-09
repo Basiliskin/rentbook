@@ -5,7 +5,7 @@ mod lease_terms_query;
 mod ports;
 mod use_cases;
 
-pub use lease_activator::activate_due_leases;
+pub use lease_activator::{activate_due_leases, ActivationOutcome};
 pub use lease_terms_query::{LeaseStanding, LeaseTermsQuery, LeaseToPost, RepositoryLeaseTerms};
 pub use ports::{LeaseRepository, LeaseRepositoryError, TenantRepository, TenantRepositoryError};
 pub use use_cases::{

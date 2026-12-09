@@ -522,7 +522,7 @@ fn confirming_setup_opens_with_no_activation_warning() {
 }
 
 #[test]
-fn a_failed_activation_keeps_the_vault_unlocked_and_returns_a_warning() {
+fn back_to_back_leases_activate_the_first_and_warn_about_the_second_by_unit_and_tenant() {
     let dir = TempDir::new().unwrap();
     let session = session(dir.path());
     set_up(&session);
@@ -541,12 +541,12 @@ fn a_failed_activation_keeps_the_vault_unlocked_and_returns_a_warning() {
     let opened = session.unlock_with_password(PASSWORD).unwrap();
 
     let warning = opened.activation_warning.unwrap();
-    assert!(!warning.is_empty());
-    assert!(!warning.contains(&ids[1].raw().to_string()));
+    assert!(warning.contains("unit A (Invented Tenant)"));
+    assert!(warning.contains("End lease"));
+    assert!(!warning.chars().any(|c| c.is_ascii_digit()));
     assert_eq!(state(&session), SessionStatus::Unlocked);
-    assert!(leases(&session)
-        .iter()
-        .all(|lease| lease.status() == LeaseStatus::Signed));
+    assert_eq!(status_of(&session, ids[0]), LeaseStatus::Active);
+    assert_eq!(status_of(&session, ids[1]), LeaseStatus::Signed);
 }
 
 #[test]
@@ -668,7 +668,7 @@ fn registered_declared_and_permitted_commands_are_the_same_list() {
     expected.sort_unstable();
     permitted.sort_unstable();
 
-    assert_eq!(declared.len(), 21);
+    assert_eq!(declared.len(), 23);
     assert_eq!(registered, declared);
     assert_eq!(permitted, expected);
 }

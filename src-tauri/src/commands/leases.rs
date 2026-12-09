@@ -1,12 +1,13 @@
 use std::sync::Arc;
 
 use rentbook_core::application::{AppError, UnitOfWorkTransaction};
+use rentbook_core::billing::application::LedgerLastPostedRentPeriod;
 use rentbook_core::leasing::application::{self as use_cases, LeaseRepository};
 use rentbook_core::leasing::domain::{
     EndReason, Lease, LeaseStatus, LeasingError, LeasingEvent, NewLease,
 };
 use rentbook_core::properties::application::RepositoryUnitLookup;
-use rentbook_core::shared::{DateRange, LeaseId, Money, TenantId, UnitId};
+use rentbook_core::shared::{DateRange, LeaseId, Money, RentPeriod, TenantId, UnitId};
 use rentbook_store::SqliteUnitOfWork;
 use serde::{Deserialize, Serialize};
 use tauri::async_runtime::spawn_blocking;
@@ -99,6 +100,31 @@ pub async fn cancel_lease(
         .map_err(join_failed)?
 }
 
+#[tauri::command]
+pub async fn end_lease(
+    session: State<'_, Arc<Session>>,
+    lease_id: u64,
+    actual_end: String,
+) -> Result<(), CommandError> {
+    let session = Arc::clone(&session);
+    spawn_blocking(move || end_lease_in(&session, lease_id, &actual_end))
+        .await
+        .map_err(join_failed)?
+}
+
+#[tauri::command]
+pub async fn change_rent(
+    session: State<'_, Arc<Session>>,
+    lease_id: u64,
+    effective_from: String,
+    amount_minor: i64,
+) -> Result<(), CommandError> {
+    let session = Arc::clone(&session);
+    spawn_blocking(move || change_rent_in(&session, lease_id, &effective_from, amount_minor))
+        .await
+        .map_err(join_failed)?
+}
+
 /// Every lease, ordered by id, with status, holdover and rent as of the session's today.
 pub fn list_leases_in(session: &Session) -> Result<Vec<LeaseRowDto>, CommandError> {
     session.with_store(|store, today| {
@@ -154,6 +180,49 @@ pub fn cancel_lease_in(session: &Session, lease_id: u64) -> Result<(), CommandEr
     session.with_store(|store, today| {
         on_leases(store, |tx| {
             let events = use_cases::cancel_lease(tx.parts().0, LeaseId::from_raw(lease_id), today)?;
+            Ok(((), events))
+        })
+    })
+}
+
+/// The core picks the end reason from the date: Terminated before the term end, MovedOut on or after.
+pub fn end_lease_in(
+    session: &Session,
+    lease_id: u64,
+    actual_end: &str,
+) -> Result<(), CommandError> {
+    let actual_end = parse_date(actual_end)?;
+    session.with_store(|store, _| {
+        on_leases(store, |tx| {
+            let events =
+                use_cases::end_lease(tx.parts().0, LeaseId::from_raw(lease_id), actual_end)?;
+            Ok(((), events))
+        })
+    })
+}
+
+/// The new amount, in the installation currency, applies from `effective_from` (`YYYY-MM`) on;
+/// months the ledger has already charged cannot be changed.
+pub fn change_rent_in(
+    session: &Session,
+    lease_id: u64,
+    effective_from: &str,
+    amount_minor: i64,
+) -> Result<(), CommandError> {
+    let effective_from = parse_month(effective_from)?;
+    session.with_store(|store, _| {
+        let currency = store.installation();
+        let amount =
+            Money::new(amount_minor, currency, currency).map_err(|_| CommandError::internal())?;
+        on_leases(store, |tx| {
+            let (leases, ledgers) = tx.parts();
+            let events = use_cases::change_rent(
+                leases,
+                &LedgerLastPostedRentPeriod(ledgers),
+                LeaseId::from_raw(lease_id),
+                effective_from,
+                amount,
+            )?;
             Ok(((), events))
         })
     })
@@ -224,6 +293,11 @@ fn parse_date(text: &str) -> Result<Date, CommandError> {
     Date::from_calendar_date(year, month, day).map_err(|_| invalid())
 }
 
+fn parse_month(text: &str) -> Result<RentPeriod, CommandError> {
+    RentPeriod::parse(text.trim())
+        .map_err(|_| CommandError::validation("enter the month as YYYY-MM"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -233,6 +307,30 @@ mod tests {
         let date = Date::from_calendar_date(2026, Month::January, 5).unwrap();
         assert_eq!(iso_date(date), "2026-01-05");
         assert_eq!(parse_date("2026-01-05").unwrap(), date);
+    }
+
+    #[test]
+    fn months_parse_as_year_and_month() {
+        assert_eq!(
+            parse_month("2026-03"),
+            Ok(RentPeriod::new(2026, 3).unwrap())
+        );
+    }
+
+    #[test]
+    fn malformed_or_out_of_range_months_are_a_validation_refusal() {
+        let refusal = CommandError::validation("enter the month as YYYY-MM");
+        for text in [
+            "2026-3",
+            "2026-13",
+            "2026-00",
+            "2026-03-01",
+            "03/2026",
+            "2026-03x",
+            "",
+        ] {
+            assert_eq!(parse_month(text), Err(refusal.clone()), "{text}");
+        }
     }
 
     #[test]

@@ -19,6 +19,8 @@ const COMMANDS: &[&str] = &[
     "draft_lease",
     "sign_lease",
     "cancel_lease",
+    "end_lease",
+    "change_rent",
     "get_overview_summary",
 ];
 

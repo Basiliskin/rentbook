@@ -100,7 +100,7 @@ fn post_run(
         |tx| {
             let clock = FixedClock::new(today);
             let (leases, ledgers) = tx.parts();
-            let mut events = activate_due_leases(leases, &clock)?;
+            let mut events = activate_due_leases(leases, &clock)?.events;
             for (lease_id, effective_from) in changes {
                 let amount = shekels(rent_change.unwrap_or_default());
                 let last_posted = LedgerLastPostedRentPeriod(&*ledgers);

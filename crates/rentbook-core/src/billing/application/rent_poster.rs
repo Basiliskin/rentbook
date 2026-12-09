@@ -116,7 +116,7 @@ mod tests {
                         },
                     )?;
                     sign_lease(leases, lease_id(), self.start)?;
-                    let events = activate_due_leases(leases, &FixedClock::new(self.start))?;
+                    let events = activate_due_leases(leases, &FixedClock::new(self.start))?.events;
                     Ok(((), events))
                 },
                 &[],

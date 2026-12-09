@@ -1,0 +1,222 @@
+{
+  "roadmapFile": "docs/roadmaps/rentbook/horizons/horizon-14-lease-end-and-rent-change-roadmap.json",
+  "roadmapTask": "lease end, rent change and renewal UI",
+  "createdAt": "2026-12-09T18:25:18Z",
+  "updatedAt": "2026-12-09T18:45:35Z",
+  "roadmapRevision": 0,
+  "phases": [
+    {
+      "phaseId": "activation-skip-and-report",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-09T18:25:18Z",
+      "baseRef": "c9971f4bd6dd2a3d567da4ca579f7a73a9d9b0d3",
+      "baseDirty": true,
+      "notes": "Already dirty at start (roadmap memory files, not this phase): docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/state.md,docs/roadmaps/rentbook/horizons/horizon-14-lease-end-and-rent-change-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-14-lease-end-and-rent-change-roadmap.md,docs/roadmaps/rentbook/next-horizon-brief.md | Amendment 1: invariant id INV-L8 -> INV-L15 (INV-L8 already taken). | Changed: crates/rentbook-core/src/billing/application/rent_poster.rs\ncrates/rentbook-core/src/leasing/application/lease_activator.rs\ncrates/rentbook-core/src/leasing/application/mod.rs\ncrates/rentbook-core/tests/arrears.rs\ncrates/rentbook-core/tests/rent_poster_properties.rs\nsrc-tauri/src/session.rs\nsrc-tauri/tests/commands.rs. activate_due_leases returns ActivationOutcome{events, skipped}; a due lease whose unit has another Active lease (not its renewal predecessor) stays Signed and is reported; INV-L15 tests. session.rs turns skipped ids into an id-free warning naming unit label and tenant names (End lease), keeps ACTIVATION_WARNING on Err; session unit tests cover hard failure, empty, multiple, missing names. commands.rs back-to-back test rewritten. Unplanned: three core callers adapted to .events (return type). | Graded pass (9,10,10,9,10). Post-grade: doc comment INV-L8 -> INV-L15 per grader nit.",
+      "amendments": [
+        {
+          "at": "2026-12-09T18:27:13Z",
+          "by": "execute",
+          "reason": "The contract names the new invariant test inv_l8_, but INV-L8 is already the tenant email rule (tenant.rs inv_l8_* tests) and the code uses INV-L1..L14. The skip rule takes the next free id, INV-L15 (user-confirmed). Grade the skip-rule-in-core check against `cargo test -p rentbook-core inv_l15`.",
+          "grounding": "grep of fn inv_l<n> in crates/: inv_l1..inv_l14 all present; tenant.rs:209-278 use inv_l8",
+          "before": {
+            "changes": [
+              "Before activating each due Signed lease, read leases_on_unit(unit) and skip the lease when the unit has an Active lease whose id is not this lease's renewed_from_id; never end the blocking lease",
+              "Return an ActivationOutcome { events, skipped } (skipped = lease ids left Signed) instead of only events, keeping the predecessor-then-renewal save order",
+              "Add an INV-named unit test (inv_l8_...): back-to-back leases on one unit (second skipped), a renewal whose own Active predecessor is on the unit (activates, predecessor ends Renewed), a lease on another unit still activating",
+              "In session.rs make activate_due_leases return Option<String>: the fixed ACTIVATION_WARNING on hard failure, or an id-free message naming each skipped lease by unit label (tx.properties()) and tenant names (tx.tenants()) and telling the landlord to end the old lease with End lease",
+              "Rewrite a_failed_activation_keeps_the_vault_unlocked_and_returns_a_warning: January lease Active, February lease Signed, warning names February's unit and tenants with no ids; keep a separate hard-failure test asserting ACTIVATION_WARNING"
+            ],
+            "expectedResult": "Unlocking a vault with back-to-back leases on one unit activates the first, leaves the second Signed, and returns an id-free activationWarning naming it, proven by the INV-L8 core test and the rewritten src-tauri test."
+          },
+          "after": {
+            "changes": [
+              "Before activating each due Signed lease, read leases_on_unit(unit) and skip the lease when the unit has an Active lease whose id is not this lease's renewed_from_id; never end the blocking lease",
+              "Return an ActivationOutcome { events, skipped } (skipped = lease ids left Signed) instead of only events, keeping the predecessor-then-renewal save order",
+              "Add an INV-named unit test (inv_l15_...): back-to-back leases on one unit (second skipped), a renewal whose own Active predecessor is on the unit (activates, predecessor ends Renewed), a lease on another unit still activating",
+              "In session.rs make activate_due_leases return Option<String>: the fixed ACTIVATION_WARNING on hard failure, or an id-free message naming each skipped lease by unit label (tx.properties()) and tenant names (tx.tenants()) and telling the landlord to end the old lease with End lease",
+              "Rewrite a_failed_activation_keeps_the_vault_unlocked_and_returns_a_warning: January lease Active, February lease Signed, warning names February's unit and tenants with no ids; keep a separate hard-failure test asserting ACTIVATION_WARNING"
+            ],
+            "expectedResult": "Unlocking a vault with back-to-back leases on one unit activates the first, leaves the second Signed, and returns an id-free activationWarning naming it, proven by the INV-L15 core test and the rewritten src-tauri test."
+          }
+        }
+      ],
+      "unplannedFiles": [
+        "crates/rentbook-core/src/billing/application/rent_poster.rs",
+        "crates/rentbook-core/tests/arrears.rs",
+        "crates/rentbook-core/tests/rent_poster_properties.rs"
+      ],
+      "completedAt": "2026-12-09T18:31:05Z",
+      "gateRun": "cargo test --workspace; cargo clippy --workspace --all-targets -- -D warnings; cargo fmt --check; cd ui && npm run typecheck && npm test && npm run build",
+      "gradeResult": {
+        "phaseId": "activation-skip-and-report",
+        "overallPass": true,
+        "dimensionScores": [
+          {
+            "dimensionId": "skip-rule-in-core",
+            "score": 9,
+            "pass": true,
+            "evidence": "4 inv_l15 tests pass: back-to-back same-run skip, blocking lease reloaded Active/no end reason, renewal past own predecessor, other unit activates. Held at 9 for stale INV-L8 doc comment (fixed after grading)."
+          },
+          {
+            "dimensionId": "outcome-and-save-order",
+            "score": 10,
+            "pass": true,
+            "evidence": "ActivationOutcome re-exported; predecessor saved before renewal; no event for skipped; activate_on asserts skipped empty for all old tests."
+          },
+          {
+            "dimensionId": "id-free-warning",
+            "score": 10,
+            "pass": true,
+            "evidence": "Err->ACTIVATION_WARNING, empty->None, multi-lease naming and missing-name fallback unit-tested with no digits."
+          },
+          {
+            "dimensionId": "layer-placement",
+            "score": 9,
+            "pass": true,
+            "evidence": "Rule only in core, session only formats, store and ui untouched."
+          },
+          {
+            "dimensionId": "rewritten-session-test",
+            "score": 10,
+            "pass": true,
+            "evidence": "Back-to-back unlock test: first Active, second Signed, warning names unit A (Invented Tenant), no digits; hard failure unit-tested in session.rs; clean unlock returns null."
+          }
+        ]
+      }
+    },
+    {
+      "phaseId": "end-lease-command",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-09T18:31:54Z",
+      "baseRef": "c9971f4bd6dd2a3d567da4ca579f7a73a9d9b0d3",
+      "baseDirty": true,
+      "notes": "Already dirty at start (phase activation-skip-and-report, uncommitted, plus memory files): crates/rentbook-core/src/billing/application/rent_poster.rs,crates/rentbook-core/src/leasing/application/lease_activator.rs,crates/rentbook-core/src/leasing/application/mod.rs,crates/rentbook-core/tests/arrears.rs,crates/rentbook-core/tests/rent_poster_properties.rs,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/state.md,src-tauri/src/session.rs,src-tauri/tests/commands.rs,docs/roadmaps/rentbook/horizons/horizon-14-lease-end-and-rent-change-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-14-lease-end-and-rent-change-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-14-lease-end-and-rent-change-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-14-lease-end-and-rent-change-roadmap.status.last_good.json,docs/roadmaps/rentbook/next-horizon-brief.md | Changed: src-tauri/src/commands/leases.rs, src-tauri/src/error.rs, src-tauri/build.rs, src-tauri/src/lib.rs, src-tauri/capabilities/default.json, ui/src/ipc/contract.ts, src-tauri/tests/lease_lifecycle_commands.rs (new), src-tauri/tests/leasing_refusals.rs, src-tauri/tests/commands.rs (count 21->22; file was already dirty from phase 1), src-tauri/permissions/autogenerated/end_lease.toml (generated by tauri build). end_lease/end_lease_in parse actualEnd with parse_date and call use_cases::end_lease via with_store + tx.parts().0; ErrorKind::ActualEndBeforeTermStart appended last; transition_refusal gains an end arm. crates/ diff is phase 1 (pre-existing dirty), none from this phase. | Graded pass (9,9,10,9). Compensation known: remove end_lease from build.rs/lib.rs/capabilities/contract.ts, delete end_lease.toml, drop the appended ErrorKind, count back to 21.",
+      "unplannedFiles": [
+        "src-tauri/permissions/autogenerated/end_lease.toml"
+      ],
+      "completedAt": "2026-12-09T18:35:47Z",
+      "gateRun": "cargo test --workspace; cargo clippy --workspace --all-targets -- -D warnings; cargo fmt --check; cd ui && npm run typecheck && npm test && npm run build",
+      "gradeResult": {
+        "phaseId": "end-lease-command",
+        "overallPass": true,
+        "dimensionScores": [
+          {
+            "dimensionId": "command-wiring",
+            "score": 9,
+            "pass": true,
+            "evidence": "Plain-param async wrapper + end_lease_in; parse_date before with_store; no reason param; contract mirrored. No malformed-separator test via end_lease_in."
+          },
+          {
+            "dimensionId": "refusal-mapping",
+            "score": 9,
+            "pass": true,
+            "evidence": "ActualEndBeforeTermStart appended after InvalidCountry, mirrored in ERROR_KINDS, arm before catch-all; end arm in transition_refusal; id-free."
+          },
+          {
+            "dimensionId": "lifecycle-tests",
+            "score": 10,
+            "pass": true,
+            "evidence": "Reloads lease: Terminated, MovedOut on term-end day and in holdover, future date; actual_end checked; refusals with full equality plus Validation case."
+          },
+          {
+            "dimensionId": "interface-layer-only",
+            "score": 9,
+            "pass": true,
+            "evidence": "No crates/ change from this phase; no SQL/EndReason; four lists + count 22. Generated end_lease.toml outside filesAffected (expected, commit it)."
+          }
+        ]
+      }
+    },
+    {
+      "phaseId": "change-rent-command",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-09T18:36:27Z",
+      "baseRef": "c9971f4bd6dd2a3d567da4ca579f7a73a9d9b0d3",
+      "baseDirty": true,
+      "notes": "Already dirty at start (phases 1-2 uncommitted, plus memory files): crates/rentbook-core/src/billing/application/rent_poster.rs,crates/rentbook-core/src/leasing/application/lease_activator.rs,crates/rentbook-core/src/leasing/application/mod.rs,crates/rentbook-core/tests/arrears.rs,crates/rentbook-core/tests/rent_poster_properties.rs,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/state.md,src-tauri/build.rs,src-tauri/capabilities/default.json,src-tauri/src/commands/leases.rs,src-tauri/src/error.rs,src-tauri/src/lib.rs,src-tauri/src/session.rs,src-tauri/tests/commands.rs,src-tauri/tests/leasing_refusals.rs,ui/src/ipc/contract.ts,docs/roadmaps/rentbook/horizons/horizon-14-lease-end-and-rent-change-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-14-lease-end-and-rent-change-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-14-lease-end-and-rent-change-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-14-lease-end-and-rent-change-roadmap.status.last_good.json,docs/roadmaps/rentbook/next-horizon-brief.md,src-tauri/permissions/autogenerated/end_lease.toml,src-tauri/tests/lease_lifecycle_commands.rs | Changed: src-tauri/src/commands/leases.rs, src-tauri/src/error.rs, src-tauri/build.rs, src-tauri/src/lib.rs, src-tauri/capabilities/default.json, ui/src/ipc/contract.ts, src-tauri/tests/lease_lifecycle_commands.rs, src-tauri/tests/leasing_refusals.rs, src-tauri/tests/commands.rs (all already dirty from phase 2; this phase's hunks are the change_rent ones), src-tauri/permissions/autogenerated/change_rent.toml (generated by tauri build). change_rent/change_rent_in parse YYYY-MM via parse_month (RentPeriod::parse, any error -> Validation) and call use_cases::change_rent with LedgerLastPostedRentPeriod over tx.parts().1; three ErrorKinds appended after ActualEndBeforeTermStart; transition_refusal gains 'change the rent of'; count 22->23. Retroactive test seeds a posted ledger period via tx.parts().1.save inside session.with_store. | Graded pass (10,10,9,10). Compensation known: remove change_rent from build.rs/lib.rs/capabilities/contract.ts, delete change_rent.toml, drop the three appended ErrorKinds, count back to 22.",
+      "unplannedFiles": [
+        "src-tauri/permissions/autogenerated/change_rent.toml"
+      ],
+      "completedAt": "2026-12-09T18:39:48Z",
+      "gateRun": "cargo test --workspace; cargo clippy --workspace --all-targets -- -D warnings; cargo fmt --check; cd ui && npm run typecheck && npm test && npm run build",
+      "gradeResult": {
+        "phaseId": "change-rent-command",
+        "dimensionScores": [
+          {
+            "dimensionId": "real-last-posted-period",
+            "score": 10,
+            "pass": true,
+            "evidence": "tx.parts() + LedgerLastPostedRentPeriod(ledgers); retroactive test seeds a real posted 2026-02 charge via tx.parts().1.save and asserts refusal for 2026-02, Ok for 2026-03"
+          },
+          {
+            "dimensionId": "month-parsing",
+            "score": 10,
+            "pass": true,
+            "evidence": "RentPeriod::parse mapped to Validation; unit tests cover 2026-03 ok and 2026-3/13/00/03-01/03/2026/2026-03x/empty refused; out-of-range and trailing text both tested"
+          },
+          {
+            "dimensionId": "refusal-kinds",
+            "score": 9,
+            "pass": true,
+            "evidence": "three kinds appended in order, mirrored in ERROR_KINDS, id-free messages; change-the-rent-of arm; Ended, not-after-latest, retroactive, zero, malformed month asserted with full equality. RentCurrencyMismatch mapped but untested (unreachable via command)"
+          },
+          {
+            "dimensionId": "success-visible-as-current-rent",
+            "score": 10,
+            "pass": true,
+            "evidence": "installation-currency Money; change effective 2026-04 with today 2026-05-10 shows currentRent 480000; month before keeps 450000; count 23 and allow-change-rent present"
+          }
+        ],
+        "overallPass": true
+      }
+    },
+    {
+      "phaseId": "end-and-change-rent-panels",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-09T18:41:24Z",
+      "baseRef": "c9971f4bd6dd2a3d567da4ca579f7a73a9d9b0d3",
+      "baseDirty": true,
+      "notes": "Already dirty at start (phases 1-3 uncommitted): crates/rentbook-core/src/billing/application/rent_poster.rs,crates/rentbook-core/src/leasing/application/lease_activator.rs,crates/rentbook-core/src/leasing/application/mod.rs,crates/rentbook-core/tests/arrears.rs,crates/rentbook-core/tests/rent_poster_properties.rs,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/horizons/horizon-14-lease-end-and-rent-change-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-14-lease-end-and-rent-change-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-14-lease-end-and-rent-change-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-14-lease-end-and-rent-change-roadmap.status.last_good.json,docs/roadmaps/rentbook/next-horizon-brief.md,docs/roadmaps/rentbook/state.md,src-tauri/build.rs,src-tauri/capabilities/default.json,src-tauri/permissions/autogenerated/change_rent.toml,src-tauri/permissions/autogenerated/end_lease.toml,src-tauri/src/commands/leases.rs,src-tauri/src/error.rs,src-tauri/src/lib.rs,src-tauri/src/session.rs,src-tauri/tests/commands.rs,src-tauri/tests/lease_lifecycle_commands.rs,src-tauri/tests/leasing_refusals.rs,ui/src/ipc/contract.ts | Changed: ui/src/screens/LeasesScreen.tsx (drafting boolean replaced by a discriminated Panel state draft|end|changeRent with one panelRefusal; submitPanel keeps a refusal in the panel, closes and reloads on success; End on Active rows incl. holdover, Change rent on Draft/Signed/Active, gated on displayStatus), ui/src/screens/EndLeaseForm.tsx and ui/src/screens/ChangeRentForm.tsx (own refusal maps), ui/src/screens/leaseFixture.ts (lease fixture, PROPERTY/DANA/OMER, fakeCall, callsOf moved out of LeasesScreen.test.tsx), ui/src/screens/LeasesScreen.test.tsx (imports the fixture; the old no-End-button assertion narrowed to sign/cancel), ui/src/screens/LeaseLifecyclePanels.test.tsx, ui/src/styles/screens/leases.css (.lease-summary, .lease-warning, button spacing), ui/src/screens/money.ts (toMinorUnits moved here to avoid a LeasesScreen/ChangeRentForm import cycle). Note: the change_rent arg key is amountMinor (contract.ts, from phase change-rent-command); the rubric text says amount. Typing 4500.50 sends amountMinor 450050. LeasesScreen.tsx went from 448 to 508 lines. | Graded pass (10,9,10,10,9) by the Stage V helper; no compensation defined.",
+      "unplannedFiles": [
+        "ui/src/screens/money.ts"
+      ],
+      "completedAt": "2026-12-09T18:45:35Z",
+      "gateRun": "ui-typecheck: pass; ui-test: pass; ui-build: pass; cargo-test: pass; cargo-clippy: pass; cargo-fmt: pass",
+      "gradeResult": {
+        "phaseId": "end-and-change-rent-panels",
+        "dimensionScores": [
+          {
+            "dimensionId": "row-action-gating",
+            "score": 10,
+            "pass": true
+          },
+          {
+            "dimensionId": "sent-arguments",
+            "score": 9,
+            "pass": true
+          },
+          {
+            "dimensionId": "panel-lifecycle",
+            "score": 10,
+            "pass": true
+          },
+          {
+            "dimensionId": "panel-refusal-text",
+            "score": 10,
+            "pass": true
+          },
+          {
+            "dimensionId": "interface-structure-and-csp",
+            "score": 9,
+            "pass": true
+          }
+        ],
+        "overallPass": true
+      }
+    }
+  ]
+}

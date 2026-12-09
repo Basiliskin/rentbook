@@ -74,7 +74,7 @@ fn add_active_lease(uow: &mut InMemoryUnitOfWork, spec: LeaseSpec) {
                 },
             )?;
             sign_lease(leases, lease(spec.id), spec.start)?;
-            let events = activate_due_leases(leases, &FixedClock::new(spec.start))?;
+            let events = activate_due_leases(leases, &FixedClock::new(spec.start))?.events;
             Ok(((), events))
         },
         &[],

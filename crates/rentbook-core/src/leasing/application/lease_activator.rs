@@ -1,16 +1,25 @@
 use crate::application::AppError;
 use crate::leasing::domain::{Lease, LeaseRenewed, LeaseStatus, LeasingEvent};
-use crate::shared::Clock;
+use crate::shared::{Clock, LeaseId};
 
 use super::ports::LeaseRepository;
 
+/// What one activation run did: the events it raised and the due leases it left Signed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ActivationOutcome {
+    pub events: Vec<LeasingEvent>,
+    pub skipped: Vec<LeaseId>,
+}
+
 /// Activates every Signed lease whose term has started. Activating a renewal also ends its
 /// still-Active predecessor as Renewed; no lease is ever ended for any other reason, so
-/// holdover leases stay Active (ADR 0002). Running it again on the same day changes nothing.
+/// holdover leases stay Active (ADR 0002). A due lease whose unit still has another Active
+/// lease is left Signed and reported as skipped (INV-L15). Running it again on the same day
+/// changes nothing.
 pub fn activate_due_leases(
     leases: &mut dyn LeaseRepository,
     clock: &dyn Clock,
-) -> Result<Vec<LeasingEvent>, AppError> {
+) -> Result<ActivationOutcome, AppError> {
     let today = clock.today();
     let mut signed: Vec<Lease> = leases
         .all()?
@@ -19,27 +28,46 @@ pub fn activate_due_leases(
         .collect();
     signed.sort_by_key(|lease| lease.term().start());
 
-    let mut events = Vec::new();
+    let mut outcome = ActivationOutcome::default();
     for mut lease in signed {
         let Some(activated) = lease.activate(today)? else {
             continue;
         };
+        if unit_is_occupied_by_another_lease(leases, &lease)? {
+            outcome.skipped.push(lease.id());
+            continue;
+        }
         match active_predecessor(leases, &lease)? {
             Some(mut predecessor) => {
                 let ended = predecessor.end_for_renewal(&lease)?;
-                events.push(LeasingEvent::LeaseRenewed(LeaseRenewed {
-                    predecessor_id: predecessor.id(),
-                    renewal_id: lease.id(),
-                }));
-                events.push(LeasingEvent::LeaseActivated(activated));
-                events.push(LeasingEvent::LeaseEnded(ended));
+                outcome
+                    .events
+                    .push(LeasingEvent::LeaseRenewed(LeaseRenewed {
+                        predecessor_id: predecessor.id(),
+                        renewal_id: lease.id(),
+                    }));
+                outcome.events.push(LeasingEvent::LeaseActivated(activated));
+                outcome.events.push(LeasingEvent::LeaseEnded(ended));
                 leases.save(predecessor)?;
             }
-            None => events.push(LeasingEvent::LeaseActivated(activated)),
+            None => outcome.events.push(LeasingEvent::LeaseActivated(activated)),
         }
         leases.save(lease)?;
     }
-    Ok(events)
+    Ok(outcome)
+}
+
+/// Reads the unit's leases as staged in this run, so a lease activated earlier in the run
+/// blocks a later one on the same unit. The renewal's own predecessor never blocks it.
+fn unit_is_occupied_by_another_lease(
+    leases: &dyn LeaseRepository,
+    lease: &Lease,
+) -> Result<bool, AppError> {
+    Ok(leases.leases_on_unit(lease.unit_id())?.iter().any(|other| {
+        other.status() == LeaseStatus::Active
+            && other.id() != lease.id()
+            && Some(other.id()) != lease.renewed_from_id()
+    }))
 }
 
 /// A predecessor ended early (or already gone) is left alone, so one stale renewal link never
@@ -128,8 +156,21 @@ mod tests {
         )
     }
 
+    fn outcome_on(uow: &mut InMemoryUnitOfWork, today: Date) -> ActivationOutcome {
+        uow.run(
+            |tx| {
+                let outcome = activate_due_leases(tx, &FixedClock::new(today))?;
+                Ok((outcome.clone(), outcome.events))
+            },
+            &[],
+        )
+        .unwrap()
+    }
+
     fn activate_on(uow: &mut InMemoryUnitOfWork, today: Date) -> Vec<LeasingEvent> {
-        run(uow, |tx| activate_due_leases(tx, &FixedClock::new(today))).unwrap()
+        let outcome = outcome_on(uow, today);
+        assert_eq!(outcome.skipped, Vec::new());
+        outcome.events
     }
 
     fn seeded(leases: Vec<Lease>) -> InMemoryUnitOfWork {
@@ -218,8 +259,8 @@ mod tests {
 
         let result = uow.run(
             |tx| {
-                let events = activate_due_leases(tx, &FixedClock::new(RENEWAL_START))?;
-                Ok(((), events))
+                let outcome = activate_due_leases(tx, &FixedClock::new(RENEWAL_START))?;
+                Ok(((), outcome.events))
             },
             &[&fail_on_end],
         );
@@ -307,6 +348,105 @@ mod tests {
         assert_eq!(predecessor.actual_end(), Some(date!(2027 - 01 - 31)));
         assert_eq!(uow.lease(id(2)).unwrap().status(), LeaseStatus::Active);
         assert_eq!(uow.lease(id(3)).unwrap().status(), LeaseStatus::Active);
+    }
+
+    fn signed_on_unit(raw: u64, start: Date, end: Date) -> Lease {
+        signed(Lease::draft(terms(raw, UNIT, start, end)).unwrap())
+    }
+
+    #[test]
+    fn inv_l15_back_to_back_leases_activate_the_first_and_skip_the_second_in_one_run() {
+        let mut uow = seeded(vec![
+            signed_on_unit(1, date!(2027 - 01 - 01), date!(2027 - 01 - 31)),
+            signed_on_unit(2, date!(2027 - 02 - 01), date!(2027 - 02 - 28)),
+            signed_elsewhere(3, date!(2027 - 02 - 01)),
+        ]);
+
+        let outcome = outcome_on(&mut uow, date!(2027 - 02 - 10));
+
+        assert_eq!(outcome.skipped, vec![id(2)]);
+        assert_eq!(
+            outcome.events,
+            vec![
+                LeasingEvent::LeaseActivated(LeaseActivated { lease_id: id(1) }),
+                LeasingEvent::LeaseActivated(LeaseActivated { lease_id: id(3) }),
+            ]
+        );
+        let blocking = uow.lease(id(1)).unwrap();
+        assert_eq!(blocking.status(), LeaseStatus::Active);
+        assert_eq!(blocking.end_reason(), None);
+        assert_eq!(blocking.actual_end(), None);
+        assert_eq!(uow.lease(id(2)).unwrap().status(), LeaseStatus::Signed);
+        assert_eq!(uow.lease(id(3)).unwrap().status(), LeaseStatus::Active);
+    }
+
+    #[test]
+    fn inv_l15_a_lease_already_active_on_the_unit_blocks_a_due_lease_and_stays_untouched() {
+        let mut uow = seeded(vec![
+            first_year(),
+            signed_on_unit(2, RENEWAL_START, date!(2028 - 03 - 14)),
+            signed_elsewhere(3, RENEWAL_START),
+        ]);
+
+        let outcome = outcome_on(&mut uow, RENEWAL_START);
+
+        assert_eq!(outcome.skipped, vec![id(2)]);
+        assert_eq!(
+            outcome.events,
+            vec![LeasingEvent::LeaseActivated(LeaseActivated {
+                lease_id: id(3)
+            })]
+        );
+        let blocking = uow.lease(id(1)).unwrap();
+        assert_eq!(blocking.status(), LeaseStatus::Active);
+        assert_eq!(blocking.end_reason(), None);
+        assert_eq!(uow.lease(id(2)).unwrap().status(), LeaseStatus::Signed);
+    }
+
+    #[test]
+    fn inv_l15_a_renewal_is_not_blocked_by_its_own_active_predecessor() {
+        let mut uow = seeded(vec![
+            first_year(),
+            renewal_of_first_year(RENEWAL_START),
+            signed_elsewhere(3, RENEWAL_START),
+        ]);
+
+        let outcome = outcome_on(&mut uow, RENEWAL_START);
+
+        assert_eq!(outcome.skipped, Vec::new());
+        let mut expected = renewed_events(date!(2027 - 03 - 14));
+        expected.push(LeasingEvent::LeaseActivated(LeaseActivated {
+            lease_id: id(3),
+        }));
+        assert_eq!(outcome.events, expected);
+        let predecessor = uow.lease(id(1)).unwrap();
+        assert_eq!(predecessor.status(), LeaseStatus::Ended);
+        assert_eq!(predecessor.end_reason(), Some(EndReason::Renewed));
+        assert_eq!(uow.lease(id(2)).unwrap().status(), LeaseStatus::Active);
+        assert_eq!(uow.lease(id(3)).unwrap().status(), LeaseStatus::Active);
+    }
+
+    #[test]
+    fn inv_l15_a_skipped_lease_activates_once_the_blocking_lease_is_ended() {
+        let mut uow = seeded(vec![
+            first_year(),
+            signed_on_unit(2, RENEWAL_START, date!(2028 - 03 - 14)),
+        ]);
+        assert_eq!(outcome_on(&mut uow, RENEWAL_START).skipped, vec![id(2)]);
+        run(&mut uow, |tx| {
+            end_lease(tx, id(1), RENEWAL_START.previous_day().unwrap())
+        })
+        .unwrap();
+
+        let outcome = outcome_on(&mut uow, RENEWAL_START);
+
+        assert_eq!(outcome.skipped, Vec::new());
+        assert_eq!(
+            outcome.events,
+            vec![LeasingEvent::LeaseActivated(LeaseActivated {
+                lease_id: id(2)
+            })]
+        );
     }
 
     #[test]

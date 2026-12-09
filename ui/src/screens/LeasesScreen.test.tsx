@@ -1,50 +1,13 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
-import type { CommandName, LeaseRowDto, PropertyDto, TenantDto } from "../ipc/contract";
+import type { CommandName, LeaseRowDto } from "../ipc/contract";
 import type { Call } from "../ipc/invoke";
-import { LeasesScreen, toMinorUnits } from "./LeasesScreen";
+import { LeasesScreen } from "./LeasesScreen";
+import { type Answer, callsOf, fakeCall, lease } from "./leaseFixture";
+import { toMinorUnits } from "./money";
 
 afterEach(cleanup);
-
-const PROPERTY: PropertyDto = {
-  id: 1,
-  address: {
-    street: "Invented St",
-    houseNumber: "1",
-    city: "Haifa",
-    postalCode: null,
-    country: "IL",
-    needsReview: false,
-    preservedLines: [],
-  },
-  units: [
-    { id: 10, label: "A", specs: { beds: null, baths: null, areaSqm: null, notes: null } },
-    { id: 11, label: "B", specs: { beds: null, baths: null, areaSqm: null, notes: null } },
-  ],
-};
-
-const DANA: TenantDto = { id: 1, displayName: "Dana Levi", phone: null, email: null, notes: null };
-const OMER: TenantDto = { id: 2, displayName: "Omer Cohen", phone: null, email: null, notes: null };
-
-function lease(overrides: Partial<LeaseRowDto>): LeaseRowDto {
-  return {
-    id: 4,
-    unitId: 10,
-    tenantIds: [1],
-    start: "2026-06-01",
-    end: "2027-05-31",
-    currentRent: 450050,
-    currency: "ILS",
-    dueDay: 1,
-    deposit: 900000,
-    displayStatus: "Draft",
-    isHoldover: false,
-    ...overrides,
-  };
-}
-
-type Answer = (args: unknown) => Promise<unknown>;
 
 function WithDraftAction({ call }: { call: Call }) {
   const [openRequest, setOpenRequest] = useState(0);
@@ -59,19 +22,7 @@ function WithDraftAction({ call }: { call: Call }) {
 }
 
 function renderLeases(lists: LeaseRowDto[][], answers: Partial<Record<CommandName, Answer>> = {}) {
-  let listed = 0;
-  const call = vi.fn((command: CommandName, args?: unknown) => {
-    switch (command) {
-      case "list_leases":
-        return Promise.resolve(lists[Math.min(listed++, lists.length - 1)]);
-      case "list_properties":
-        return Promise.resolve([PROPERTY]);
-      case "list_tenants":
-        return Promise.resolve([DANA, OMER]);
-      default:
-        return answers[command]?.(args) ?? Promise.resolve(undefined);
-    }
-  });
+  const call = fakeCall(lists, answers);
   render(<WithDraftAction call={call as unknown as Call} />);
   return call;
 }
@@ -79,9 +30,6 @@ function renderLeases(lists: LeaseRowDto[][], answers: Partial<Record<CommandNam
 function type(field: HTMLElement, value: string) {
   fireEvent.change(field, { target: { value } });
 }
-
-const callsOf = (call: ReturnType<typeof renderLeases>, name: CommandName) =>
-  call.mock.calls.filter(([command]) => command === name);
 
 const leaseRow = (id: number) => screen.findByRole("row", { name: `Lease ${id}` });
 
@@ -256,9 +204,9 @@ test("only Draft leases can be signed and only Signed leases offer cancel", asyn
   expect(await screen.findByRole("button", { name: "Sign lease 1" })).not.toBeNull();
   expect(screen.queryByRole("button", { name: /Cancel lease 1/ })).toBeNull();
   expect(screen.getByRole("button", { name: "Cancel lease 2" })).not.toBeNull();
-  expect(screen.queryByRole("button", { name: /lease 3|lease 4/ })).toBeNull();
+  expect(screen.queryByRole("button", { name: /^(Sign|Cancel) lease (3|4)$/ })).toBeNull();
   const table = screen.getByRole("table", { name: "Leases" });
-  expect(within(table).queryByRole("button", { name: /end|delete|remove/i })).toBeNull();
+  expect(within(table).queryByRole("button", { name: /delete|remove/i })).toBeNull();
 });
 
 test("cancel is sent only after the exact confirmation text is typed", async () => {

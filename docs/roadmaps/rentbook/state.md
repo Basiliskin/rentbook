@@ -27,3 +27,5 @@
 - 2026-12-09 | horizon 12 | completed | 4 phases (sidebar shell, Overview summary query+command, Overview page); 1 amendment, 0 overrides; manual tauri:dev dashboard check owed
 - 2026-12-09 | horizon 13 | planned | 5 phases (panel-and-page-restyles); gate passed after direct fixes: 0 blockers, 1 major fixed (needs-review test ports must reopen the panel), 1 minor fixed, 4 minors accepted
 - 2026-12-09 | horizon 13 | completed | 5 phases, 0 amendments, 0 overrides; manual tauri:dev run of panel and three pages still pending (user)
+- 2026-12-09 | horizon 14 | planned | 4 phases (lease-end-and-rent-change); gate passed after direct fixes: 0 blockers, 1 major fixed (End panel lease+warning check, hard-failure trigger), 3 minors fixed, 1 accepted
+- 2026-12-09 | horizon 14 | completed | 4 phases | 1 amendment, 0 overrides — End lease and Change rent commands + panels, activation skip-and-report (INV-L15)

@@ -52,6 +52,8 @@ pub fn run() {
             commands::leases::draft_lease,
             commands::leases::sign_lease,
             commands::leases::cancel_lease,
+            commands::leases::end_lease,
+            commands::leases::change_rent,
             commands::overview::get_overview_summary,
         ])
         .run(tauri::generate_context!())

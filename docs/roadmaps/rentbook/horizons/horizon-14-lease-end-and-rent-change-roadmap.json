@@ -1,0 +1,862 @@
+{
+  "task": "lease end, rent change and renewal UI",
+  "analysis": {
+    "objective": "Let the landlord end an Active lease and change a lease's rent from a chosen month from the Leases page of the Rentbook desktop app, each in the right-hand slide-over panel opened from the lease row; and fix activate_due_leases so a Signed lease whose unit still has an Active lease is skipped and reported while the rest of the batch still activates.",
+    "successDefinition": "(1) src-tauri exposes end_lease and change_rent commands calling the existing rentbook-core use cases; change_rent is wired to the Billing-owned LedgerLastPostedRentPeriod adapter; both are listed identically in build.rs COMMANDS, generate_handler! and capabilities/default.json (21 -> 23) with success and refusal tests; new refusal ErrorKinds are appended with id-free messages and mirrored in ERROR_KINDS. (2) ui/src/ipc/contract.ts mirrors the new commands, args and error kinds; contract.test.ts passes. (3) On LeasesScreen, Active rows (holdover included) offer End lease and Draft/Signed/Active rows offer Change rent, each opening the page-owned SlideOver; End shows the lease being ended, a can't-be-undone warning and a date, saving without typed confirmation; Change rent takes a month and amount; refusals show in the panel and success reloads the list; the UI computes no rent, balance or end reason. (4) activate_due_leases skips a Signed lease whose unit still has an Active lease that is not its own renewal predecessor, keeps activating the others, and the session's activationWarning names skipped leases without ids; an INV-named core test covers back-to-back leases. (5) cargo test --workspace, clippy -D warnings, fmt --check and ui typecheck/test/build pass; one manual tauri:dev run is owed by the user.",
+    "assumptions": [
+      "confirmed: End lease, Change rent and Renew each open the right-hand slide-over panel from the lease row.",
+      "confirmed: End lease needs no typed confirmation; date + Save with a can't-be-undone warning.",
+      "confirmed: the activation skip-and-report fix is built in this horizon.",
+      "The core end_lease, change_rent and draft_renewal use cases are already tested and stay as they are; the only domain change is the activation fix.",
+      "Lease::end picks the end reason itself (Terminated before term end, MovedOut on/after); the panel has no reason picker and never computes it.",
+      "A renewal is a normal Draft lease linked by renewed_from_id, signed with sign_lease, activated only by activate_due_leases on unlock; the Renew panel never ends the current lease.",
+      "draft_renewal gets the same unit and tenant existence checks as draft_lease, in the command/application layer.",
+      "LastPostedRentPeriodQuery gets a real store-backed adapter in the app; with no billing posting yet it normally returns None.",
+      "The activation fix checks leases_on_unit before saving inside activate_due_leases; the store's one_active_lease_per_unit index stays as a backstop.",
+      "The skipped-lease report travels through the existing activationWarning string, id-free.",
+      "LeasesScreen owns the three new panels and follows the draft lease panel pattern.",
+      "confirmed: a renewal may be drafted only from an Active lease and only on the same unit — a domain rule in Lease::draft_renewal with an INV-named test.",
+      "confirmed: End lease accepts future end dates (core behaviour unchanged).",
+      "confirmed: Renew is hidden once a Draft or Signed renewal of the lease exists; list_leases supplies a Rust-computed hasPendingRenewal flag.",
+      "confirmed: horizon 14 = activation fix + End lease + Change rent (4 phases); Renew is horizon 15 (3 phases).",
+      "confirmed: the End panel has no reason picker; the core picks Terminated or MovedOut.",
+      "confirmed: Change rent is offered on Draft, Signed and Active leases.",
+      "confirmed: the unlock warning names skipped leases by unit label and tenant names, no ids.",
+      "confirmed: new refusal ErrorKinds are appended at the end with plain id-free messages."
+    ],
+    "risks": [
+      "The skip rule must still let a renewal activate when its own Active predecessor is the unit's Active lease; wrong ordering breaks renewal.",
+      "A change_rent stub returning None would silently disable the no-retroactive-change rule once billing posts exist; it needs a real store-backed adapter.",
+      "Ending a lease is permanent with no typed confirmation; the warning must be clear and show which lease is being ended.",
+      "The UI could slip into computing end reasons, next rent period or renewal start (g3); defaults must be plain editable prefills or come from Rust.",
+      "Strict CSP (g4): native date/month inputs only, no inline styles, no new UI dependency.",
+      "Three commands touch four lists in step (build.rs, generate_handler!, capabilities, contract.ts); g1/g2 fail on any mismatch.",
+      "New ErrorKinds must follow ErrorKind order and ERROR_KINDS, or refusals fall into the redacted Domain catch-all.",
+      "A renewal overlapping another Signed lease is refused at sign time by LeaseOverlapPolicy; the prefilled start must not invite confusing overlaps.",
+      "vision.md has drifted; this horizon follows its longer-term app goal and the h12 horizon-order decision."
+    ],
+    "outOfScope": [
+      "Renew action (core same-unit/Active rule, draft_renewal command with renewalStart/hasPendingRenewal, Renew panel) — moved to horizon 15 by the size cut, user-confirmed at preview.",
+      "Edit-lease form — deferred; rent changes only via change_rent.",
+      "Typed confirmation for End lease — user declined it.",
+      "Automatic ending or a bulk 'end holdovers' action — ADR 0002.",
+      "Ending a lease as Renewed from the UI — only renewal activation may (h2).",
+      "Ledger, payments, balances, arrears or posted-period views — later billing slice.",
+      "Delete actions, including a discard command for Draft renewals — deferred at h10.",
+      "Opening these panels from Overview attention items — deferred.",
+      "Unsaved-changes confirmation and full focus trap — deferred at h13.",
+      "Backup/export-import screen, pre-unlock restyles, shared FilterChips — unrelated.",
+      "A separate screen or notification centre for skipped activations — activationWarning carries it."
+    ],
+    "domainShape": "business",
+    "domainShapeReason": "The work exposes lease lifecycle rules a landlord recognises — ending, changing rent, renewing, activating — and the Tauri/React wiring only carries them.",
+    "ubiquitousLanguage": [
+      {
+        "term": "End lease",
+        "meaning": "The landlord explicitly ends an Active lease on a chosen actual end date; permanent; reason Terminated before term end, MovedOut on/after."
+      },
+      {
+        "term": "Holdover",
+        "meaning": "An Active lease past its term end that nobody has ended yet."
+      },
+      {
+        "term": "Change rent",
+        "meaning": "Adds a new amount to the rent schedule from a chosen rent period; not on Ended leases or before the first unposted period."
+      },
+      {
+        "term": "Rent period",
+        "meaning": "One calendar month of rent; the last posted period (via Billing) sets the earliest one that may change."
+      },
+      {
+        "term": "Renewal",
+        "meaning": "A new Draft lease drafted from an existing one (renewed_from_id); on activation it ends its Active predecessor as Renewed the day before it starts."
+      },
+      {
+        "term": "Activation",
+        "meaning": "activate_due_leases on every unlock turns started Signed leases Active; now skips and reports a lease whose unit still has another Active lease."
+      },
+      {
+        "term": "Slide-over panel",
+        "meaning": "The right-hand panel owned by the Leases page where the new forms open."
+      },
+      {
+        "term": "Activation warning",
+        "meaning": "The optional id-free message returned on unlock naming leases activation skipped or failed."
+      }
+    ]
+  },
+  "discoveryFindings": [
+    {
+      "area": "needs: core end_lease / change_rent / draft_renewal use cases",
+      "finding": "present. use_cases.rs:69 end_lease(leases, lease_id, actual_end: Date); :96 change_rent(leases, last_posted: &dyn LastPostedRentPeriodQuery, lease_id, effective_from: RentPeriod, amount: Money) (no posted period -> first schedule period, :111); :34 draft_renewal(leases, prior_id, new: NewLease). Re-exported leasing/application/mod.rs:12-15.",
+      "filePath": "crates/rentbook-core/src/leasing/application/use_cases.rs",
+      "implication": "Commands only wire these; end_lease needs tx.parts().0; change_rent needs leases + LastPostedRentPeriodQuery; draft_renewal needs widening for UnitLookup + TenantRepository."
+    },
+    {
+      "area": "needs: draft_renewal unit/tenant existence checks",
+      "finding": "missing. draft_renewal (use_cases.rs:32-42) only loads the prior lease; its doc comment says to add draft_lease's checks when a caller exists. Lease::draft_renewal (lease.rs:59) does not check the prior is Active or on the same unit.",
+      "filePath": "crates/rentbook-core/src/leasing/application/use_cases.rs",
+      "implication": "Add units: &dyn UnitLookup and tenants: &dyn TenantRepository params mirroring draft_lease :14-30, update tests, wire via tx.lease_drafting() + RepositoryUnitLookup like commands/leases.rs:135-137. Same-unit / prior-Active rules are an open decision."
+    },
+    {
+      "area": "needs: LastPostedRentPeriodQuery adapter over rentbook-store",
+      "finding": "present. billing/application/last_posted_rent_period.rs:7-20 defines the trait and LedgerLastPostedRentPeriod(&dyn LeaseLedgerRepository); UnitOfWorkTransaction::parts() returns (leases, ledgers); SqliteTransaction implements both (store unit_of_work.rs:74-77, :128-140). No app command posts rent, so it returns None today.",
+      "filePath": "crates/rentbook-core/src/billing/application/last_posted_rent_period.rs",
+      "implication": "change_rent command: let (leases, ledgers) = tx.parts(); change_rent(leases, &LedgerLastPostedRentPeriod(ledgers), ...). No stub, no new adapter. Test seeds a posted ledger period to exercise the retroactive refusal."
+    },
+    {
+      "area": "needs: activate_due_leases skip-and-report",
+      "finding": "missing. lease_activator.rs:10-43 sorts Signed leases by start, activates each (:24), ends an Active renewed_from predecessor as Renewed and saves predecessor then renewal (:36, :40). Never checks leases_on_unit. Returns Result<Vec<LeasingEvent>, AppError>; any error aborts the run.",
+      "filePath": "crates/rentbook-core/src/leasing/application/lease_activator.rs",
+      "implication": "Before activating, check leases_on_unit(unit) for an Active lease whose id is not this lease's renewed_from_id; skip it. Keep predecessor-then-renewal save order. Return an outcome with events plus skipped leases. INV-named test for back-to-back leases."
+    },
+    {
+      "area": "needs: where the batch fails today",
+      "finding": "present as only guard: 0002_leasing.sql:15 unique index one_active_lease_per_unit; store save writes immediately in a savepoint, so the second Active save raises a storage error and the whole run rolls back.",
+      "filePath": "crates/rentbook-store/src/migrations/0002_leasing.sql",
+      "implication": "Core pre-check runs before any save; index stays as backstop. In-transaction reads see leases activated earlier in the same run."
+    },
+    {
+      "area": "needs: activationWarning carrying skipped leases",
+      "finding": "partial. session.rs:269-273 sets activation_warning = activate_due_leases(vault).err(); :276-290 discards events and maps any failure to the fixed ACTIVATION_WARNING const (:49-50). Opened {activation_warning: Option<String>} shown via App.tsx:55,120,155.",
+      "filePath": "src-tauri/src/session.rs",
+      "implication": "session.activate_due_leases returns Option<String>: fixed warning on hard failure, or an id-free message naming skipped leases (unit label from tx.properties(), tenant names from tx.tenants()). UI contract unchanged."
+    },
+    {
+      "area": "conflict: existing activation-failure test assumes the whole batch fails",
+      "finding": "commands.rs:524-550 a_failed_activation_keeps_the_vault_unlocked_and_returns_a_warning signs Jan and Feb leases on one unit and asserts every lease stays Signed (:547-549).",
+      "filePath": "src-tauri/tests/commands.rs",
+      "implication": "Rewrite: Jan Active, Feb Signed, warning names Feb's unit/tenants without ids. Keep a separate hard-storage-failure test for ACTIVATION_WARNING."
+    },
+    {
+      "area": "needs: list_leases DTO fields",
+      "finding": "partial. LeaseRowDto (commands/leases.rs:29-43; contract.ts:111-123) has id, unitId, tenantIds, start, end, currentRent, currency, dueDay, deposit, displayStatus, isHoldover. No renewedFromId, renewal start, or pending-renewal flag.",
+      "filePath": "src-tauri/src/commands/leases.rs",
+      "implication": "Status gating works with current fields. Add a Rust-computed renewalStart (term end + 1 day) so the UI does no date arithmetic (g3); consider renewedFromId / hasPendingRenewal to hide Renew. Update contract.ts and LeasesScreen.test.tsx fixture (:31-45)."
+    },
+    {
+      "area": "needs: month parsing in src-tauri",
+      "finding": "missing. commands/leases.rs:206-225 has only YYYY-MM-DD parsing. RentPeriod::new(year, month) at shared/rent_period.rs:24.",
+      "filePath": "src-tauri/src/commands/leases.rs",
+      "implication": "Add parse_month for YYYY-MM returning a Validation refusal, with unit tests next to iso_dates_round_trip (:231). change_rent takes effectiveFrom string and amount minor units like draft_lease_in :115-118."
+    },
+    {
+      "area": "needs: ErrorKinds for end / change-rent refusals",
+      "finding": "missing. ErrorKind (error.rs:8-44) lacks RetroactiveRentChange, RentChangeNotAfterLatest, ActualEndBeforeTermStart, RentCurrencyMismatch; leasing_refusal (:161-199) sends them to Domain (:197). transition_refusal (:201-207) words only sign/cancel. NonPositiveRent maps to Validation (:171).",
+      "filePath": "src-tauri/src/error.rs",
+      "implication": "Append new kinds at the END with id-free messages; add transition_refusal arms for 'end' and 'change the rent of'; mirror order in contract.ts ERROR_KINDS (g1/g10); refusal tests in leasing_refusals.rs via refusal(kind, message) helper (:29-34)."
+    },
+    {
+      "area": "guard g2: command lists in step (21 -> 24)",
+      "finding": "build.rs:1-23, lib.rs:34-56 generate_handler!, capabilities/default.json each list 21; commands.rs:625-671 asserts declared.len() == 21 (:671).",
+      "filePath": "src-tauri/tests/commands.rs",
+      "implication": "Add end_lease, change_rent, draft_renewal to all three lists (allow-end-lease, allow-change-rent, allow-draft-renewal) in the same phase; count becomes 24."
+    },
+    {
+      "area": "guard g1: contract.test parses Rust command signatures",
+      "finding": "contract.test.ts:24-50 reads names from generate_handler! and arg names from pub (async )?fn signatures in commands/*.rs, dropping State< params; compares ERROR_KINDS with ErrorKind order (:52-57).",
+      "filePath": "ui/src/ipc/contract.test.ts",
+      "implication": "Declare commands as pub async fn with plain name: Type params (no tuples/commas in types); mirror in Commands and COMMAND_ARG_KEYS in contract.ts:166-218."
+    },
+    {
+      "area": "guard g3: UI must not compute renewal start, end reason or rent",
+      "finding": "LeasesScreen.tsx toMinorUnits (:46-53) is allowed input parsing; no date arithmetic exists in ui/src today.",
+      "filePath": "ui/src/screens/LeasesScreen.tsx",
+      "implication": "Rust supplies renewal start in LeaseRowDto; End panel shows no Terminated/MovedOut choice (Lease::end decides, lease.rs:218-228)."
+    },
+    {
+      "area": "needs: slide-over panel pattern",
+      "finding": "present. SlideOver.tsx:3-55 {title, onClose, refusal?, children}. LeasesScreen owns drafting/draftRefusal/busy (:84-86); draft() (:115-128) keeps panel open on refusal, closes + reload() on success; DraftForm :342-448; row actions LeaseRow :235-294; REFUSALS map :29-39 with sign/cancel-specific InvalidTransition text. File is 448 lines.",
+      "filePath": "ui/src/screens/LeasesScreen.tsx",
+      "implication": "Replace drafting boolean with a discriminated panel state (draft | end | changeRent | renew); add EndLeaseForm, ChangeRentForm, RenewForm (reusing DraftForm fields with initial values) in sibling files; per-panel refusal maps."
+    },
+    {
+      "area": "needs: UI test patterns",
+      "finding": "present. LeasesScreen.test.tsx: vitest + testing-library, lease(overrides) fixture (:31-45), invented data, fake Call per CommandName, panel refusal/success tests (:435, :447).",
+      "filePath": "ui/src/screens/LeasesScreen.test.tsx",
+      "implication": "Per action: status gating (extend :246), sent args, refusal in panel, success closes + reloads, Renew prefill."
+    },
+    {
+      "area": "needs: src-tauri command/test patterns",
+      "finding": "present. async #[tauri::command] wrapper spawn_blocking's pub fn *_in(session, ...) (commands/leases.rs:69-160) using session.with_store + on_leases (:162-167). Tests call *_in directly (leasing_refusals.rs unlocked() :18-27; commands.rs helpers :107, :159, :169).",
+      "filePath": "src-tauri/tests/leasing_refusals.rs",
+      "implication": "Add end_lease_in, change_rent_in, draft_renewal_in; success tests in commands.rs, refusals in leasing_refusals.rs."
+    },
+    {
+      "area": "needs: Lease::end semantics",
+      "finding": "present. lease.rs:220-228 requires Active, Terminated if actual_end < term end else MovedOut; finish() (:244-251) refuses actual_end before term start. No check against today: future end dates accepted.",
+      "filePath": "crates/rentbook-core/src/leasing/domain/lease.rs",
+      "implication": "End panel needs an id-free refusal for end before start. Whether future end dates are intended is an open decision."
+    },
+    {
+      "area": "needs: Lease::change_rent semantics",
+      "finding": "present. lease.rs:305-316 refuses Ended (InvalidTransition 'change the rent of'); RentSchedule::change_rent returns RetroactiveRentChange, RentChangeNotAfterLatest, RentCurrencyMismatch, NonPositiveRent (errors.rs:11-24).",
+      "filePath": "crates/rentbook-core/src/leasing/domain/lease.rs",
+      "implication": "Change rent valid on Draft, Signed, Active; each error needs a mapped ErrorKind."
+    },
+    {
+      "area": "guard g12: INV-named test for activation rule",
+      "finding": "Existing activator tests (lease_activator.rs:166-317) use descriptive names; no INV test for the skip rule.",
+      "filePath": "crates/rentbook-core/src/leasing/application/lease_activator.rs",
+      "implication": "Add an INV-named test covering back-to-back leases, the renewal-with-own-predecessor exception, and other units still activating; reuse helpers :82-145."
+    },
+    {
+      "area": "guard g8: ADR 0002",
+      "finding": "lease_activator.rs:7-9 documents that only renewal activation ends a lease; skip-and-report does not end the blocking lease.",
+      "filePath": "docs/adr/0002-leases-never-end-automatically.md",
+      "implication": "Skip path never calls end/end_for_renewal on the blocking lease; the warning tells the landlord to end the old lease with End lease."
+    }
+  ],
+  "repoGuards": [
+    {
+      "id": "g1",
+      "mechanism": "ci-gate",
+      "source": "ui/src/ipc/contract.test.ts",
+      "trigger": "on npm test",
+      "effect": "blocks",
+      "enforces": "contract.ts must mirror Rust: COMMAND_ARG_KEYS equals the generate_handler! list, ERROR_KINDS equals ErrorKind order, currencies and countries match Rust.",
+      "paths": [
+        "ui/src/ipc/",
+        "src-tauri/src/"
+      ],
+      "command": "cd ui && npm test"
+    },
+    {
+      "id": "g2",
+      "mechanism": "ci-gate",
+      "source": "src-tauri/tests/commands.rs; src-tauri/build.rs; src-tauri/src/lib.rs; src-tauri/capabilities/default.json",
+      "trigger": "on cargo test --workspace",
+      "effect": "blocks",
+      "enforces": "Every Tauri command must be listed identically in build.rs COMMANDS, generate_handler! and capabilities (21 today).",
+      "paths": [
+        "src-tauri/"
+      ],
+      "command": "cargo test --workspace"
+    },
+    {
+      "id": "g3",
+      "mechanism": "written-rule",
+      "source": "docs/adr/0001-tauri-rust-core.md; decisions.md",
+      "trigger": "always",
+      "effect": "blocks",
+      "enforces": "UI never computes balances, totals or keys; no Tauri plugins; capabilities minimal.",
+      "paths": [
+        "ui/"
+      ]
+    },
+    {
+      "id": "g4",
+      "mechanism": "written-rule",
+      "source": "src-tauri/tauri.conf.json",
+      "trigger": "always",
+      "effect": "blocks",
+      "enforces": "Strict CSP: no <style> tags or inline style= strings, no remote fonts/icons/URLs.",
+      "paths": [
+        "ui/src/"
+      ]
+    },
+    {
+      "id": "g5",
+      "mechanism": "written-rule",
+      "source": "ui/package.json; decisions.md (h9)",
+      "trigger": "always",
+      "effect": "requires",
+      "enforces": "npm run typecheck, npm test and npm run build pass; no WebDriver; one manual tauri:dev run.",
+      "paths": [
+        "ui/"
+      ],
+      "command": "cd ui && npm run typecheck && npm test && npm run build"
+    },
+    {
+      "id": "g6",
+      "mechanism": "written-rule",
+      "source": "spec §9, §12; ui/src/activity.ts; ui/src/App.tsx",
+      "trigger": "always",
+      "effect": "requires",
+      "enforces": "Auto-lock after 15 min; real input calls record_activity; a Locked error returns to Unlock.",
+      "paths": [
+        "ui/src/"
+      ]
+    },
+    {
+      "id": "g7",
+      "mechanism": "written-rule",
+      "source": "vision.md; earlier roadmaps",
+      "trigger": "always",
+      "effect": "requires",
+      "enforces": "cargo build, test, clippy -D warnings and fmt --check pass.",
+      "paths": [],
+      "command": "cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings && cargo fmt --check"
+    },
+    {
+      "id": "g8",
+      "mechanism": "written-rule",
+      "source": "docs/adr/0002-leases-never-end-automatically.md",
+      "trigger": "always",
+      "effect": "blocks",
+      "enforces": "Leases never end automatically; ending is an explicit user action.",
+      "paths": []
+    },
+    {
+      "id": "g9",
+      "mechanism": "written-rule",
+      "source": "Cargo.toml files; ui/package.json",
+      "trigger": "always",
+      "effect": "requires",
+      "enforces": "External dependencies pinned to exact versions.",
+      "paths": []
+    },
+    {
+      "id": "g10",
+      "mechanism": "written-rule",
+      "source": "decisions.md (h10)",
+      "trigger": "always",
+      "effect": "requires",
+      "enforces": "New refusal ErrorKinds added per screen when first used, id-free messages; ERROR_KINDS must follow.",
+      "paths": [
+        "src-tauri/src/error.rs",
+        "ui/src/ipc/contract.ts"
+      ]
+    },
+    {
+      "id": "g11",
+      "mechanism": "written-rule",
+      "source": "crates/*/src/lib.rs; decisions.md h1/h6",
+      "trigger": "always",
+      "effect": "blocks",
+      "enforces": "#![forbid(unsafe_code)]; rentbook-core deps only thiserror and time; only rentbook-store touches SQL.",
+      "paths": [
+        "crates/",
+        "src-tauri/src/"
+      ]
+    },
+    {
+      "id": "g12",
+      "mechanism": "written-rule",
+      "source": "decisions.md h1",
+      "trigger": "always",
+      "effect": "requires",
+      "enforces": "Every new invariant gets a unit test named with its INV id; invented fixture data only.",
+      "paths": [
+        "crates/"
+      ]
+    },
+    {
+      "id": "g13",
+      "mechanism": "written-rule",
+      "source": "decisions.md h2",
+      "trigger": "always",
+      "effect": "blocks",
+      "enforces": "No push unless the user asks; commits titled 'Horizon NN — <title> (Rentbook, ...)'.",
+      "paths": []
+    },
+    {
+      "id": "g14",
+      "mechanism": "written-rule",
+      "source": "decisions.md h11-h12",
+      "trigger": "always",
+      "effect": "blocks",
+      "enforces": "Prototype branch read with git show only; never merged.",
+      "paths": [
+        "ui/"
+      ]
+    }
+  ],
+  "requiredMaterials": [],
+  "phases": [
+    {
+      "id": "activation-skip-and-report",
+      "order": 0,
+      "name": "Make lease activation skip and report blocked leases",
+      "goal": "On unlock, a Signed lease whose unit still has another Active lease (not its own renewal predecessor) is skipped and named in the activation warning, while every other due lease still activates.",
+      "rationale": "Today activate_due_leases saves leases one by one and the store's one-Active-lease-per-unit index rejects the second Active lease, rolling back the whole batch, so back-to-back leases on one unit block all activations. The core activator must check first, skip, and report, and the desktop session must turn that report into the id-free activationWarning the Unlock flow already shows. The core change alters a return type the session consumes, so activator, session message and rewritten test form one small slice (about 200 lines, 4 files).",
+      "filesAffected": [
+        "crates/rentbook-core/src/leasing/application/lease_activator.rs",
+        "crates/rentbook-core/src/leasing/application/mod.rs",
+        "src-tauri/src/session.rs",
+        "src-tauri/tests/commands.rs"
+      ],
+      "changes": [
+        "Before activating each due Signed lease, read leases_on_unit(unit) and skip the lease when the unit has an Active lease whose id is not this lease's renewed_from_id; never end the blocking lease",
+        "Return an ActivationOutcome { events, skipped } (skipped = lease ids left Signed) instead of only events, keeping the predecessor-then-renewal save order",
+        "Add an INV-named unit test (inv_l8_...): back-to-back leases on one unit (second skipped), a renewal whose own Active predecessor is on the unit (activates, predecessor ends Renewed), a lease on another unit still activating",
+        "In session.rs make activate_due_leases return Option<String>: the fixed ACTIVATION_WARNING on hard failure, or an id-free message naming each skipped lease by unit label (tx.properties()) and tenant names (tx.tenants()) and telling the landlord to end the old lease with End lease",
+        "Rewrite a_failed_activation_keeps_the_vault_unlocked_and_returns_a_warning: January lease Active, February lease Signed, warning names February's unit and tenants with no ids; keep a separate hard-failure test asserting ACTIVATION_WARNING"
+      ],
+      "boundedContext": "Leasing",
+      "layer": "cross-cutting",
+      "blastRadius": "medium",
+      "inputs": [
+        "discovery: lease_activator.rs:10-43, session.rs:269-290, commands.rs:524-550",
+        "store index one_active_lease_per_unit (0002_leasing.sql:15) stays as backstop"
+      ],
+      "expectedResult": "Unlocking a vault with back-to-back leases on one unit activates the first, leaves the second Signed, and returns an id-free activationWarning naming it, proven by the INV-L8 core test and the rewritten src-tauri test.",
+      "dependsOn": [],
+      "guardNotes": [
+        "g8: the skip path never ends or changes the blocking Active lease; only renewal activation ends a lease as Renewed",
+        "g11: the rule lives in rentbook-core with no SQL; the store index is untouched",
+        "g12: INV-L8-named unit test with invented data",
+        "g1: no command, argument or ErrorKind changes, so contract.ts is untouched and npm test still passes",
+        "g2: no new command, count stays 21",
+        "g7: cargo test, clippy -D warnings and fmt --check pass"
+      ],
+      "rubric": [
+        {
+          "id": "skip-rule-in-core",
+          "label": "Activation skips a lease whose unit still has another Active lease",
+          "ruleStatement": "lease_activator.rs checks the unit's leases before activating each due Signed lease and leaves it Signed when another Active lease (not its own renewed_from predecessor) is on the unit, never ending or changing the blocking lease. 10 = all three cases plus a same-run case are pinned by an INV-L8 test; 8 = the three planned cases pass.",
+          "passCriteria": [
+            "`cargo test -p rentbook-core inv_l8` runs at least one test whose name starts with inv_l8_ and it passes",
+            "That test covers: two Signed leases on one unit both due (the earlier becomes Active, the later stays Signed and is listed as skipped); a renewal whose own Active predecessor is on the unit (renewal Active, predecessor Ended with reason Renewed); a due lease on a different unit still becoming Active in the same run",
+            "After the run the blocking Active lease still has status Active and no end reason (assert on the loaded lease, not only on the returned events)",
+            "The skip check reads leases_on_unit inside the same run, so a lease activated earlier in the run blocks a later one on the same unit"
+          ],
+          "failureExamples": [
+            "The check uses a list of leases loaded once before the loop, so a January lease activated in this run does not block the February lease and the store index still fails the batch",
+            "The renewal exception compares against any Ended predecessor instead of the lease's own renewed_from_id, so a renewal is skipped behind its own predecessor",
+            "The test asserts only the returned events and never reloads the blocking lease to prove it is still Active"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "outcome-and-save-order",
+          "label": "ActivationOutcome reports skipped leases and keeps the save order",
+          "ruleStatement": "activate_due_leases returns events and the ids of skipped leases, and a renewal still saves its predecessor before itself. 10 = outcome fields asserted for skipped and non-skipped runs; 8 = shape correct and one test checks skipped ids.",
+          "passCriteria": [
+            "activate_due_leases returns a struct (ActivationOutcome) with events and skipped lease ids, re-exported from crates/rentbook-core/src/leasing/application/mod.rs",
+            "A run with nothing blocked returns an empty skipped list and the same events the existing activator tests already expect (those tests still pass, adjusted only for the return type)",
+            "In the renewal branch `leases.save(predecessor)` still runs before `leases.save(lease)`",
+            "A skipped lease produces no LeaseActivated event"
+          ],
+          "failureExamples": [
+            "Skipped ids are collected but a LeaseActivated event was already pushed for the skipped lease before the check",
+            "The save order is swapped while refactoring, so the renewal's Active save hits the one-Active-lease index before the predecessor is Ended"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "id-free-warning",
+          "label": "Unlock warning names skipped leases by unit and tenants, never by id",
+          "ruleStatement": "session.rs turns the outcome into an Option<String>: None when nothing was skipped and nothing failed, the existing fixed ACTIVATION_WARNING on a hard failure, otherwise a message naming each skipped lease by unit label and tenant names that tells the landlord to use End lease. 10 = multiple skipped leases each named, missing-name fallback id-free; 8 = single skip case correct.",
+          "passCriteria": [
+            "A hard activation failure still returns the fixed text that begins \"Leases due to start could not be marked active\"",
+            "A clean unlock with no skipped leases returns activationWarning null (Opened { activation_warning: None })",
+            "A skipped lease's message contains its unit label and every tenant name and the words End lease",
+            "The message contains no lease, unit or tenant numeric id, including when a unit or tenant lookup comes back empty"
+          ],
+          "failureExamples": [
+            "The message is built with format!(\"{:?}\", lease_id) or a fallback like `Unit 3`, leaking an id",
+            "A run with an empty skipped list returns Some(\"\") so the Shell shows an empty warning banner",
+            "Only the first skipped lease is named when two units each have a blocked lease"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "layer-placement",
+          "label": "The rule lives in core; the session only formats",
+          "ruleStatement": "The skip rule is domain logic in rentbook-core with no SQL and no text; src-tauri only looks up names and composes text; the store index is unchanged. 10 = no rule duplication anywhere; 8 = rule only in core.",
+          "passCriteria": [
+            "crates/rentbook-core/src/leasing/application/lease_activator.rs contains no SQL and no user-facing message strings",
+            "src-tauri/src/session.rs does not inspect lease statuses or unit occupancy itself; it only reads the outcome's skipped ids and looks up unit labels and tenant names",
+            "`git diff` shows crates/rentbook-store/src/migrations/0002_leasing.sql unchanged (the one_active_lease_per_unit index stays as backstop)",
+            "No change to contract.ts or any ui/ file: Opened.activationWarning stays string | null"
+          ],
+          "failureExamples": [
+            "session.rs pre-filters Signed leases whose unit is occupied before calling the activator, duplicating the rule outside core",
+            "The index is dropped from the migration to make the batch stop failing"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "rewritten-session-test",
+          "label": "The src-tauri activation test proves partial activation",
+          "ruleStatement": "tests/commands.rs proves that back-to-back leases activate the first, leave the second Signed and warn about it, and separately that a hard failure still yields the fixed warning. 10 = both tests plus an unlock with no blocked lease returning null; 8 = both tests.",
+          "passCriteria": [
+            "`cargo test -p rentbook-app` passes and the back-to-back test asserts the January lease is Active and the February lease is Signed after unlock",
+            "The same test asserts the warning contains February's unit label and tenant names and does not contain any lease id",
+            "A separate test proves a hard activation failure still yields the fixed ACTIVATION_WARNING text: trigger a real store fault the core pre-check cannot prevent if one exists (e.g. a corrupted or closed store), otherwise unit-test in session.rs the function that maps an Err from the activation run to ACTIVATION_WARNING",
+            "No test still asserts that every lease stays Signed after a blocked activation"
+          ],
+          "failureExamples": [
+            "The old test is only renamed and keeps asserting `!warning.is_empty()`, so it would pass with the old all-or-nothing behaviour",
+            "The hard-failure test is deleted because it no longer arises from back-to-back leases, leaving ACTIVATION_WARNING untested"
+          ],
+          "minScore": 7
+        }
+      ],
+      "healerHint": "If the batch still rolls back, the skip check is reading a lease list loaded before the loop; call leases_on_unit inside the loop so leases activated earlier in the same transaction block later ones."
+    },
+    {
+      "id": "end-lease-command",
+      "order": 1,
+      "name": "Add the End lease desktop command",
+      "goal": "The desktop app can end an Active lease on a chosen actual end date through a new end_lease command that calls the existing core use case.",
+      "rationale": "The core end_lease use case exists but the app cannot call it. The command must be registered in every command list the build checks, map its refusals to id-free error kinds, and be mirrored in the UI contract so the End lease panel can call it.",
+      "filesAffected": [
+        "src-tauri/src/commands/leases.rs",
+        "src-tauri/src/error.rs",
+        "src-tauri/build.rs",
+        "src-tauri/src/lib.rs",
+        "src-tauri/capabilities/default.json",
+        "ui/src/ipc/contract.ts",
+        "src-tauri/tests/lease_lifecycle_commands.rs",
+        "src-tauri/tests/leasing_refusals.rs",
+        "src-tauri/tests/commands.rs"
+      ],
+      "changes": [
+        "Add pub fn end_lease_in(session, lease_id, actual_end) using session.with_store and tx.parts().0, parsing actualEnd as YYYY-MM-DD, and a pub async fn end_lease wrapper with plain name: Type params",
+        "Append ErrorKind::ActualEndBeforeTermStart at the end of the enum with an id-free message, map LeasingError::ActualEndBeforeTermStart to it, and add an 'end' arm to transition_refusal",
+        "Add end_lease to build.rs COMMANDS, generate_handler! and capabilities/default.json (allow-end-lease); raise the count assertion in tests/commands.rs from 21 to 22",
+        "Mirror the command, its args and the new error kind in contract.ts (Commands, COMMAND_ARG_KEYS, ERROR_KINDS)",
+        "Add a success test in new tests/lease_lifecycle_commands.rs (Active lease ends; end reason chosen by the core; a future date accepted) and refusal tests in leasing_refusals.rs (end before term start, ending a Draft lease)"
+      ],
+      "boundedContext": "Leasing",
+      "layer": "interface",
+      "blastRadius": "medium",
+      "inputs": [
+        "core end_lease use case (use_cases.rs:69)",
+        "existing *_in command and refusal test patterns (commands/leases.rs:69-167, leasing_refusals.rs:18-34)"
+      ],
+      "expectedResult": "An end_lease command registered in all four lists, with success and refusal tests passing in src-tauri and contract.test.ts passing.",
+      "dependsOn": [],
+      "guardNotes": [
+        "g1: contract.ts Commands, COMMAND_ARG_KEYS and ERROR_KINDS updated in the same phase; npm test passes",
+        "g2: end_lease added identically to build.rs, generate_handler! and capabilities; count 21 -> 22",
+        "g10: ActualEndBeforeTermStart appended at the end of ErrorKind with an id-free message, mirrored in ERROR_KINDS",
+        "g11: the command calls the core use case through the unit of work; no SQL in src-tauri",
+        "g8: the command only ends a lease on explicit user request; no end reason is accepted from the caller",
+        "g7: cargo test, clippy -D warnings and fmt --check pass"
+      ],
+      "compensation": "Remove end_lease from the four lists and contract.ts and drop the appended ErrorKind; no stored data changes shape.",
+      "rubric": [
+        {
+          "id": "command-wiring",
+          "label": "end_lease calls the core use case with a parsed date and no reason",
+          "ruleStatement": "end_lease_in parses actualEnd as YYYY-MM-DD, runs use_cases::end_lease through session.with_store and tx.parts().0, and accepts no end reason. 10 = malformed and impossible dates refused before the store opens; 8 = happy path and Validation refusal work.",
+          "passCriteria": [
+            "src-tauri/src/commands/leases.rs has `pub async fn end_lease(session: State<'_, Arc<Session>>, lease_id: u64, actual_end: String)` and a `pub fn end_lease_in(session: &Session, lease_id: u64, actual_end: ...)`",
+            "actualEnd is parsed by the existing parse_date, so \"2026-02-30\" returns the Validation refusal with message \"enter each date as YYYY-MM-DD\"",
+            "Neither function has an end-reason parameter; the reason comes from Lease::end, which picks Terminated before term end and MovedOut on or after it",
+            "contract.ts declares `end_lease: { args: { leaseId: number; actualEnd: string }; result: void }`"
+          ],
+          "failureExamples": [
+            "The command takes an optional actual_end and defaults it to today, ending a lease without an explicit date",
+            "The wrapper takes a struct parameter, which the contract test's signature parser cannot read",
+            "The date is compared with the term start in src-tauri instead of letting the core return ActualEndBeforeTermStart"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "refusal-mapping",
+          "label": "Ending refusals map to their own id-free kinds and text",
+          "ruleStatement": "ActualEndBeforeTermStart gets its own ErrorKind appended at the end of the enum, and ending a non-Active lease gets end-specific InvalidTransition text. 10 = every end refusal has specific text and none leaks ids; 8 = both mapped.",
+          "passCriteria": [
+            "ErrorKind::ActualEndBeforeTermStart is the variant directly after InvalidCountry, the current last variant",
+            "leasing_refusal maps LeasingError::ActualEndBeforeTermStart to it; today that error falls to the catch-all Domain refusal \"the change breaks one of the rules for these records\"",
+            "transition_refusal has an \"end\" arm (the core requires Active with operation \"end\"), so ending a Draft lease does not return the generic \"the lease is not in a state that allows this\"",
+            "No new message contains a lease, unit or tenant id"
+          ],
+          "failureExamples": [
+            "The new variant is inserted alphabetically mid-enum, shifting ERROR_KINDS order for every screen",
+            "The \"end\" arm is added but the ActualEndBeforeTermStart arm is placed after the `_` catch-all so it never matches"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "lifecycle-tests",
+          "label": "Success and refusal tests pin the command's behaviour",
+          "ruleStatement": "New tests prove ending works and refusals are exact. 10 = both end reasons, a future date, and both refusals asserted with full CommandError equality; 8 = success plus two refusals.",
+          "passCriteria": [
+            "src-tauri/tests/lease_lifecycle_commands.rs exists and `cargo test -p rentbook-app --test lease_lifecycle_commands` passes",
+            "It ends an Active lease before its term end and asserts the reloaded lease is Ended with reason Terminated, and ends another on or after term end and asserts MovedOut",
+            "It ends a lease with an actual end date later than the session's today and the call succeeds",
+            "leasing_refusals.rs asserts end-before-term-start and ending a Draft lease with the existing `refusal(kind, message)` helper (full kind and message equality)"
+          ],
+          "failureExamples": [
+            "The success test only checks `end_lease_in(...).is_ok()` and never reloads the lease to check its status and end reason",
+            "Refusal tests use `matches!(err.kind, ...)` so a wrong or id-bearing message still passes"
+          ],
+          "minScore": 7
+        },
+        {
+          "id": "interface-layer-only",
+          "label": "The command stays a thin interface adapter",
+          "ruleStatement": "The phase adds wiring only: no SQL, no domain decisions, no change to core or store. 10 = diff touches only the listed src-tauri and contract files; 8 = no logic outside core.",
+          "passCriteria": [
+            "`git diff --stat` shows no change under crates/",
+            "src-tauri/src/commands/leases.rs contains no SQL and no EndReason value",
+            "end_lease is listed in build.rs COMMANDS, generate_handler! and capabilities as allow-end-lease, and the count assertion in tests/commands.rs reads 22"
+          ],
+          "failureExamples": [
+            "A convenience method is added to Lease or the repository to fetch-and-end in one call, changing core for an interface phase",
+            "The command builds the LeaseEnded event itself instead of using the use case's events"
+          ],
+          "minScore": 8
+        }
+      ],
+      "healerHint": "If contract.test.ts fails, the async wrapper's params are not plain `name: Type` or ERROR_KINDS order differs; append the new kind last in both error.rs and contract.ts."
+    },
+    {
+      "id": "change-rent-command",
+      "order": 2,
+      "name": "Add the Change rent desktop command",
+      "goal": "The desktop app can add a new rent amount from a chosen rent period through a change_rent command that refuses retroactive changes using the Billing-owned last-posted-period query.",
+      "rationale": "The core change_rent use case needs to know the last rent period already posted to the ledger so that it never rewrites billed months. The app must wire the existing LedgerLastPostedRentPeriod adapter (not a stub returning nothing), parse a YYYY-MM month, and map each rent-schedule refusal to an id-free error kind.",
+      "filesAffected": [
+        "src-tauri/src/commands/leases.rs",
+        "src-tauri/src/error.rs",
+        "src-tauri/build.rs",
+        "src-tauri/src/lib.rs",
+        "src-tauri/capabilities/default.json",
+        "ui/src/ipc/contract.ts",
+        "src-tauri/tests/lease_lifecycle_commands.rs",
+        "src-tauri/tests/leasing_refusals.rs",
+        "src-tauri/tests/commands.rs"
+      ],
+      "changes": [
+        "Add parse_month for YYYY-MM returning a Validation refusal, with unit tests next to iso_dates_round_trip",
+        "Add change_rent_in(session, lease_id, effective_from, amount_minor) calling change_rent(leases, &LedgerLastPostedRentPeriod(ledgers), ...) with let (leases, ledgers) = tx.parts(), plus the async change_rent wrapper with plain name: Type params",
+        "Append ErrorKind::RetroactiveRentChange, RentChangeNotAfterLatest and RentCurrencyMismatch at the end of the enum with id-free messages, map them in leasing_refusal, and add a 'change the rent of' arm to transition_refusal",
+        "Add change_rent to build.rs COMMANDS, generate_handler! and capabilities (allow-change-rent); raise the count assertion to 23; mirror command, args and error kinds in contract.ts",
+        "Add a success test (new amount appears as currentRent from the chosen month) and refusal tests: Ended lease, period not after the latest change, and a retroactive period after seeding a posted ledger period"
+      ],
+      "boundedContext": "Leasing",
+      "layer": "interface",
+      "blastRadius": "medium",
+      "inputs": [
+        "core change_rent use case (use_cases.rs:96)",
+        "LedgerLastPostedRentPeriod adapter via UnitOfWorkTransaction::parts()",
+        "RentPeriod::new (shared/rent_period.rs:24)",
+        "ErrorKind::ActualEndBeforeTermStart and the command count of 22 left by end-lease-command"
+      ],
+      "expectedResult": "A change_rent command registered in all four lists and wired to the real last-posted-period adapter, with success, retroactive-refusal and other refusal tests passing and contract.test.ts passing.",
+      "dependsOn": [
+        "end-lease-command"
+      ],
+      "guardNotes": [
+        "g1: contract.ts mirrors the command, args and the three new error kinds; npm test passes",
+        "g2: change_rent added identically to the three Rust lists; count 22 -> 23",
+        "g10: three ErrorKinds appended at the end with id-free messages, mirrored in ERROR_KINDS",
+        "g11: the ledger is read only through the existing core adapter; no SQL in src-tauri",
+        "g7: cargo test, clippy -D warnings and fmt --check pass"
+      ],
+      "compensation": "Remove change_rent from the four lists and contract.ts and drop the appended ErrorKinds; no stored data changes shape.",
+      "rubric": [
+        {
+          "id": "real-last-posted-period",
+          "label": "Retroactive check uses the real ledger adapter",
+          "ruleStatement": "change_rent_in passes LedgerLastPostedRentPeriod over the same transaction's ledger repository, and a test proves a change into an already-posted month is refused. 10 = the retroactive test seeds a real posted ledger period through the store; 8 = adapter wired and retroactive refusal asserted.",
+          "passCriteria": [
+            "change_rent_in contains `let (leases, ledgers) = tx.parts();` and passes `&LedgerLastPostedRentPeriod(ledgers)` to use_cases::change_rent",
+            "No struct or closure in src-tauri implements LastPostedRentPeriodQuery",
+            "A test seeds a posted rent period for the lease through the ledger repository (tx.parts().1) inside session.with_store, then calls change_rent_in for that month and gets ErrorKind::RetroactiveRentChange",
+            "The ledger is read only through the core adapter; no SQL in src-tauri"
+          ],
+          "failureExamples": [
+            "A `NoPostedRent` stub returning None is passed, so the retroactive refusal can never fire in the app",
+            "The retroactive test only covers the core with a fake query and never exercises the src-tauri wiring"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "month-parsing",
+          "label": "Effective month parses strictly as YYYY-MM",
+          "ruleStatement": "parse_month accepts only a four-digit year and two-digit month and returns a Validation refusal otherwise. 10 = out-of-range month and trailing text both refused with tests; 8 = valid and common malformed inputs tested.",
+          "passCriteria": [
+            "Unit tests next to iso_dates_round_trip in src-tauri/src/commands/leases.rs show \"2026-03\" parses to RentPeriod 2026-03",
+            "\"2026-3\", \"2026-13\", \"2026-03-01\", \"03/2026\" and \"\" each return ErrorKind::Validation",
+            "An out-of-range month returns Validation, not the Domain refusal that a raw RentPeriodError would map to"
+          ],
+          "failureExamples": [
+            "parse_month appends \"-01\" and calls parse_date, so \"2026-03-01\" becomes \"2026-03-01-01\" and the error text talks about dates",
+            "splitn(2,'-') takes \"2026-03-01\" as month \"03-01\" and fails confusingly, or \"2026-13\" reaches RentPeriod::new and comes back as Domain"
+          ],
+          "minScore": 7
+        },
+        {
+          "id": "refusal-kinds",
+          "label": "Rent-schedule refusals get their own appended kinds",
+          "ruleStatement": "RetroactiveRentChange, RentChangeNotAfterLatest and RentCurrencyMismatch are appended after ActualEndBeforeTermStart with id-free messages, NonPositiveRent stays a Validation refusal, and an Ended lease gets change-rent-specific transition text. 10 = every path tested with full CommandError equality; 8 = all mapped, three tested.",
+          "passCriteria": [
+            "The three variants appear in that order at the end of ErrorKind, after ActualEndBeforeTermStart, and in contract.ts ERROR_KINDS",
+            "Changing the rent of an Ended lease returns InvalidTransition with a transition_refusal arm for \"change the rent of\" (the operation name the core uses), not the generic fallback text",
+            "An amount of 0 returns Validation with \"rent must be more than zero\" (existing mapping)",
+            "leasing_refusals.rs asserts Ended-lease, not-after-latest and retroactive refusals with the refusal(kind, message) helper"
+          ],
+          "failureExamples": [
+            "Messages are built from LeasingError's Display, which prints internal RentPeriod formatting and reads like a log line",
+            "RentCurrencyMismatch is left on the Domain catch-all because it 'cannot happen', so ERROR_KINDS and the planned contract disagree"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "success-visible-as-current-rent",
+          "label": "A successful change shows up in list_leases",
+          "ruleStatement": "The success test proves the new amount is the lease's currentRent from the chosen month, using the installation currency. 10 = also proves the month before keeps the old rent; 8 = new amount visible.",
+          "passCriteria": [
+            "The amount is built as Money in the installation currency the same way draft_lease_in does (Money::new(minor, currency, currency))",
+            "A test changes the rent from a month at or before the session's today and asserts list_leases_in returns the new currentRent for that lease",
+            "The count assertion in src-tauri/tests/commands.rs reads 23 and change_rent appears as allow-change-rent in capabilities"
+          ],
+          "failureExamples": [
+            "The test picks an effective month after the session's today, so currentRent is unchanged and the test asserts on the core schedule instead of the command output",
+            "The amount is built with a hard-coded currency, so a non-ILS vault gets RentCurrencyMismatch"
+          ],
+          "minScore": 7
+        }
+      ],
+      "healerHint": "If the retroactive test cannot reach a posted period, seed it through session.with_store with the core post_due_rent (or the ledger repository) in the same vault rather than stubbing the query."
+    },
+    {
+      "id": "end-and-change-rent-panels",
+      "order": 3,
+      "name": "Add End lease and Change rent panels",
+      "goal": "On the Leases page, Active rows (holdovers included) offer End lease and non-Ended rows offer Change rent, each opening the page-owned slide-over panel with its own form, refusal text and refresh on success.",
+      "rationale": "The landlord needs to reach the new commands from the lease row. LeasesScreen.tsx is already 448 lines, so the page gets a single panel state that says which form is open, and each form lives in its own sibling file.",
+      "filesAffected": [
+        "ui/src/screens/LeasesScreen.tsx",
+        "ui/src/screens/EndLeaseForm.tsx",
+        "ui/src/screens/ChangeRentForm.tsx",
+        "ui/src/screens/leaseFixture.ts",
+        "ui/src/screens/LeasesScreen.test.tsx",
+        "ui/src/screens/LeaseLifecyclePanels.test.tsx",
+        "ui/src/styles/screens/leases.css"
+      ],
+      "changes": [
+        "Replace the drafting boolean in LeasesScreen with a discriminated panel state (draft | end | changeRent) carrying the selected lease; refusal keeps the panel open, success closes it and reloads",
+        "Add End lease to Active row actions and Change rent to Draft, Signed and Active row actions",
+        "Add EndLeaseForm.tsx: shows which lease (unit and tenants) is being ended, a can't-be-undone warning, a native date input for the actual end date and Save; no reason picker, no typed confirmation; own refusal text map",
+        "Add ChangeRentForm.tsx: native month input for the effective month and an amount converted with the existing toMinorUnits input parsing; own refusal text map",
+        "Move the lease(overrides) fixture into leaseFixture.ts and add LeaseLifecyclePanels.test.tsx covering status gating, sent args, refusal shown in the panel, and success closing and reloading",
+        "Add any warning styling as classes in styles/screens/leases.css (no inline styles)"
+      ],
+      "boundedContext": "Leasing",
+      "layer": "interface",
+      "blastRadius": "medium",
+      "inputs": [
+        "end_lease and change_rent in contract.ts",
+        "SlideOver component (ui/src/screens/SlideOver.tsx)",
+        "existing draft panel pattern (LeasesScreen.tsx:84-128)"
+      ],
+      "expectedResult": "The Leases page offers End lease and Change rent from the right rows in the slide-over panel, proven by Vitest screen tests with invoke mocked.",
+      "dependsOn": [
+        "end-lease-command",
+        "change-rent-command"
+      ],
+      "guardNotes": [
+        "g3: the UI sends the chosen date, month and amount only; no end reason, rent or balance is computed",
+        "g4: native date/month inputs, CSS classes in leases.css, no inline styles and no new UI dependency",
+        "g5: npm run typecheck, npm test and npm run build pass; no WebDriver",
+        "g6: forms use the app's existing inputs so record_activity and Locked handling keep working",
+        "g14: the prototype branch is only read with git show, never merged"
+      ],
+      "rubric": [
+        {
+          "id": "row-action-gating",
+          "label": "Row actions appear only on the right statuses",
+          "ruleStatement": "End lease shows on Active rows including holdovers; Change rent shows on Draft, Signed and Active rows; neither shows on Ended or Cancelled. 10 = every status and the holdover case tested; 8 = Active, holdover and Ended tested.",
+          "passCriteria": [
+            "LeaseLifecyclePanels.test.tsx renders one lease per status (Draft, Signed, Active, Active with isHoldover true, Ended, Cancelled) and asserts which of the buttons labelled `End lease <id>` and `Change rent for lease <id>` exist",
+            "Gating reads lease.displayStatus, not the shown pill label, which is \"Holdover\" when isHoldover is true",
+            "The existing Sign and Cancel buttons and LeasesScreen.test.tsx tests still pass"
+          ],
+          "failureExamples": [
+            "End lease is gated on the computed pill status, so a holdover row (pill \"Holdover\") has no End lease button — the exact lease the landlord most needs to end",
+            "Change rent is shown on Cancelled rows because the check is `displayStatus !== \"Ended\"`"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "sent-arguments",
+          "label": "Forms send only the chosen date, month and amount",
+          "ruleStatement": "EndLeaseForm sends { leaseId, actualEnd } from a native date input; ChangeRentForm sends { leaseId, effectiveFrom, amount } from a native month input and toMinorUnits; the UI computes no reason, rent or date. 10 = invalid amount blocked before calling and asserted; 8 = args asserted for both.",
+          "passCriteria": [
+            "A test asserts end_lease is called with exactly { leaseId, actualEnd: \"YYYY-MM-DD\" } and no other keys",
+            "A test asserts change_rent is called with { leaseId, effectiveFrom: \"YYYY-MM\", amount } where typing \"4500.50\" sends 450050",
+            "EndLeaseForm uses <input type=\"date\"> and ChangeRentForm uses <input type=\"month\">; there is no reason picker and no typed confirmation",
+            "An amount that toMinorUnits rejects (e.g. \"abc\") does not call change_rent",
+            "A test opens End lease on an Active lease and asserts the dialog shows that lease's unit label, its tenant names and a can't-be-undone warning before Save is pressed"
+          ],
+          "failureExamples": [
+            "The form shows a Terminated / Moved out choice or sends an endReason key",
+            "The amount is sent as Number(text) * 100, giving 450049.99999 for \"4500.50\"",
+            "The End lease panel pre-fills the term end date by date arithmetic in the UI",
+            "The End lease panel is a bare date field and Save button, so the landlord cannot see which lease they are about to end"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "panel-lifecycle",
+          "label": "One panel at a time; refusal stays in the panel, success reloads",
+          "ruleStatement": "LeasesScreen holds one discriminated panel state; a refusal shows inside the open slide-over and keeps it open; success closes it and reloads; opening another panel starts clean. 10 = stale-refusal and draft-panel regression both tested; 8 = refusal and success tested per form.",
+          "passCriteria": [
+            "For each new form a test makes the command reject and asserts the refusal is inside the dialog named for that panel, it is the only role=alert on the page, and list_leases was not called again",
+            "For each new form a test makes the command resolve and asserts the dialog is gone and list_leases was called a second time",
+            "After a refusal in one panel, closing and opening a different panel shows no leftover refusal",
+            "openRequest still opens the Draft lease panel (existing LeasesScreen tests pass)"
+          ],
+          "failureExamples": [
+            "draftRefusal is reused for all panels, so an End lease refusal reappears when Change rent opens",
+            "A refusal is set on the page-level error state, closing the panel and losing the typed date"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "panel-refusal-text",
+          "label": "Each form has its own refusal wording",
+          "ruleStatement": "EndLeaseForm and ChangeRentForm map their error kinds to their own text instead of falling back to the page's draft/sign/cancel map. 10 = every new kind has form text and is tested; 8 = the two main refusals per form tested.",
+          "passCriteria": [
+            "An InvalidTransition from end_lease shows end-specific text, not the page map's \"Only a draft lease can be signed, and only a signed lease that has not started yet can be cancelled.\"",
+            "EndLeaseForm maps ActualEndBeforeTermStart; ChangeRentForm maps RetroactiveRentChange and RentChangeNotAfterLatest, each asserted in a test",
+            "Unmapped kinds fall back to the command's message, which is id-free"
+          ],
+          "failureExamples": [
+            "Both forms reuse LeasesScreen's REFUSALS so ending a lease shows the sign/cancel InvalidTransition sentence"
+          ],
+          "minScore": 7
+        },
+        {
+          "id": "interface-structure-and-csp",
+          "label": "Forms live in sibling files and obey the CSP",
+          "ruleStatement": "The interface layer stays split and strict-CSP-safe: forms in their own files, fixture shared, styles as classes. 10 = LeasesScreen shrinks or holds size; 8 = forms external and no inline styles.",
+          "passCriteria": [
+            "ui/src/screens/EndLeaseForm.tsx and ChangeRentForm.tsx each export their form; LeasesScreen.tsx imports them and defines neither",
+            "ui/src/screens/leaseFixture.ts exports the lease(overrides) fixture and both LeasesScreen.test.tsx and LeaseLifecyclePanels.test.tsx import it",
+            "`grep -n 'style=' ui/src/screens/EndLeaseForm.tsx ui/src/screens/ChangeRentForm.tsx ui/src/screens/LeasesScreen.tsx` finds nothing; any warning style is a class in ui/src/styles/screens/leases.css",
+            "No new dependency in ui/package.json"
+          ],
+          "failureExamples": [
+            "The can't-be-undone warning is coloured with style={{color: ...}}, which the strict CSP blocks in the packaged app while Vitest passes",
+            "The fixture is copied into the new test file instead of moved, so the two drift"
+          ],
+          "minScore": 7
+        }
+      ],
+      "healerHint": "If holdover rows lack End lease, gate on lease.displayStatus === \"Active\" rather than the pill label that becomes \"Holdover\"."
+    }
+  ],
+  "successCriteria": [
+    "(1) src-tauri exposes end_lease and change_rent commands calling the existing rentbook-core use cases; change_rent is wired to the Billing-owned LedgerLastPostedRentPeriod adapter; both are listed identically in build.rs COMMANDS, generate_handler! and capabilities/default.json (21 -> 23) with success and refusal tests; new refusal ErrorKinds are appended with id-free messages and mirrored in ERROR_KINDS. (2) ui/src/ipc/contract.ts mirrors the new commands, args and error kinds; contract.test.ts passes. (3) On LeasesScreen, Active rows (holdover included) offer End lease and Draft/Signed/Active rows offer Change rent, each opening the page-owned SlideOver; End shows the lease being ended, a can't-be-undone warning and a date, saving without typed confirmation; Change rent takes a month and amount; refusals show in the panel and success reloads the list; the UI computes no rent, balance or end reason. (4) activate_due_leases skips a Signed lease whose unit still has an Active lease that is not its own renewal predecessor, keeps activating the others, and the session's activationWarning names skipped leases without ids; an INV-named core test covers back-to-back leases. (5) cargo test --workspace, clippy -D warnings, fmt --check and ui typecheck/test/build pass; one manual tauri:dev run is owed by the user.",
+    "Make lease activation skip and report blocked leases: Unlocking a vault with back-to-back leases on one unit activates the first, leaves the second Signed, and returns an id-free activationWarning naming it, proven by the INV-L8 core test and the rewritten src-tauri test.",
+    "Add the End lease desktop command: An end_lease command registered in all four lists, with success and refusal tests passing in src-tauri and contract.test.ts passing.",
+    "Add the Change rent desktop command: A change_rent command registered in all four lists and wired to the real last-posted-period adapter, with success, retroactive-refusal and other refusal tests passing and contract.test.ts passing.",
+    "Add End lease and Change rent panels: The Leases page offers End lease and Change rent from the right rows in the slide-over panel, proven by Vitest screen tests with invoke mocked."
+  ],
+  "deferred": [
+    "Renew action (core same-unit/Active rule, draft_renewal command with renewalStart/hasPendingRenewal, Renew panel) — moved to horizon 15 by the size cut, user-confirmed at preview.",
+    "Edit-lease form — deferred; rent changes only via change_rent.",
+    "Typed confirmation for End lease — user declined it.",
+    "Automatic ending or a bulk 'end holdovers' action — ADR 0002.",
+    "Ending a lease as Renewed from the UI — only renewal activation may (h2).",
+    "Ledger, payments, balances, arrears or posted-period views — later billing slice.",
+    "Delete actions, including a discard command for Draft renewals — deferred at h10.",
+    "Opening these panels from Overview attention items — deferred.",
+    "Unsaved-changes confirmation and full focus trap — deferred at h13.",
+    "Backup/export-import screen, pre-unlock restyles, shared FilterChips — unrelated.",
+    "A separate screen or notification centre for skipped activations — activationWarning carries it.",
+    "renewal-drafting-rules (Add renewal drafting rules to the leasing core): held for the next Planning Horizon to keep this one small and reviewable — the Planning Brief and project memory carry the context forward",
+    "draft-renewal-command (Add the Renew command and renewal row fields): held for the next Planning Horizon to keep this one small and reviewable — the Planning Brief and project memory carry the context forward",
+    "renew-panel (Add the Renew panel to the Leases page): held for the next Planning Horizon to keep this one small and reviewable — the Planning Brief and project memory carry the context forward"
+  ],
+  "revision": 0
+}

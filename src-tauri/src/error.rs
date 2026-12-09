@@ -41,6 +41,10 @@ pub enum ErrorKind {
     MissingStreet,
     MissingCity,
     InvalidCountry,
+    ActualEndBeforeTermStart,
+    RetroactiveRentChange,
+    RentChangeNotAfterLatest,
+    RentCurrencyMismatch,
 }
 
 /// What the webview sees of a failure: a stable kind to branch on and text to show.
@@ -191,6 +195,22 @@ fn leasing_refusal(error: LeasingError) -> CommandError {
             ErrorKind::InvalidTerm,
             "the lease must start before it ends",
         ),
+        LeasingError::ActualEndBeforeTermStart { .. } => CommandError::new(
+            ErrorKind::ActualEndBeforeTermStart,
+            "a lease cannot end before it starts",
+        ),
+        LeasingError::RetroactiveRentChange { .. } => CommandError::new(
+            ErrorKind::RetroactiveRentChange,
+            "rent for that month has already been charged; choose a later month",
+        ),
+        LeasingError::RentChangeNotAfterLatest { .. } => CommandError::new(
+            ErrorKind::RentChangeNotAfterLatest,
+            "the new rent must start after the month of the latest rent change",
+        ),
+        LeasingError::RentCurrencyMismatch { .. } => CommandError::new(
+            ErrorKind::RentCurrencyMismatch,
+            "the new rent must be in the lease's currency",
+        ),
         LeasingError::InvalidTransition { operation, .. } => {
             CommandError::new(ErrorKind::InvalidTransition, transition_refusal(operation))
         }
@@ -202,6 +222,8 @@ fn transition_refusal(operation: &str) -> &'static str {
     match operation {
         "sign" => "only a draft lease can be signed",
         "cancel" => "only a signed lease that has not started yet can be cancelled",
+        "end" => "only an active lease can be ended",
+        "change the rent of" => "the rent of an ended lease cannot be changed",
         _ => "the lease is not in a state that allows this",
     }
 }

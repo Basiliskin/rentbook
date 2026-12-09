@@ -1,0 +1,61 @@
+import { vi } from "vitest";
+import type { CommandName, LeaseRowDto, PropertyDto, TenantDto } from "../ipc/contract";
+
+export const PROPERTY: PropertyDto = {
+  id: 1,
+  address: {
+    street: "Invented St",
+    houseNumber: "1",
+    city: "Haifa",
+    postalCode: null,
+    country: "IL",
+    needsReview: false,
+    preservedLines: [],
+  },
+  units: [
+    { id: 10, label: "A", specs: { beds: null, baths: null, areaSqm: null, notes: null } },
+    { id: 11, label: "B", specs: { beds: null, baths: null, areaSqm: null, notes: null } },
+  ],
+};
+
+export const DANA: TenantDto = { id: 1, displayName: "Dana Levi", phone: null, email: null, notes: null };
+export const OMER: TenantDto = { id: 2, displayName: "Omer Cohen", phone: null, email: null, notes: null };
+
+export function lease(overrides: Partial<LeaseRowDto>): LeaseRowDto {
+  return {
+    id: 4,
+    unitId: 10,
+    tenantIds: [1],
+    start: "2026-06-01",
+    end: "2027-05-31",
+    currentRent: 450050,
+    currency: "ILS",
+    dueDay: 1,
+    deposit: 900000,
+    displayStatus: "Draft",
+    isHoldover: false,
+    ...overrides,
+  };
+}
+
+export type Answer = (args: unknown) => Promise<unknown>;
+
+/** A fake `call` that answers list_leases with each list in turn, then repeats the last one. */
+export function fakeCall(lists: LeaseRowDto[][], answers: Partial<Record<CommandName, Answer>> = {}) {
+  let listed = 0;
+  return vi.fn((command: CommandName, args?: unknown) => {
+    switch (command) {
+      case "list_leases":
+        return Promise.resolve(lists[Math.min(listed++, lists.length - 1)]);
+      case "list_properties":
+        return Promise.resolve([PROPERTY]);
+      case "list_tenants":
+        return Promise.resolve([DANA, OMER]);
+      default:
+        return answers[command]?.(args) ?? Promise.resolve(undefined);
+    }
+  });
+}
+
+export const callsOf = (call: ReturnType<typeof fakeCall>, name: CommandName) =>
+  call.mock.calls.filter(([command]) => command === name);

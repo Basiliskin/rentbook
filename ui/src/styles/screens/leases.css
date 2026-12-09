@@ -115,3 +115,34 @@
   justify-content: flex-end;
   gap: 0.5rem;
 }
+
+.lease-summary {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.35rem 1rem;
+  margin: 0;
+  font-size: 0.9rem;
+}
+
+.lease-summary dt {
+  color: var(--ink-2);
+}
+
+.lease-summary dd {
+  margin: 0;
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.lease-warning {
+  margin: 0;
+  padding: 0.6rem 0.75rem;
+  border-radius: 8px;
+  background: var(--bad-soft);
+  color: var(--bad);
+  font-size: 0.88rem;
+}
+
+td.num .btn-small + .btn-small {
+  margin-left: 0.35rem;
+}

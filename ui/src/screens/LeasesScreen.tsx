@@ -11,8 +11,10 @@ import {
 } from "../ipc/contract";
 import type { Call } from "../ipc/invoke";
 import { formatAddress } from "./address";
+import { ChangeRentForm, changeRentRefusal } from "./ChangeRentForm";
+import { EndLeaseForm, endLeaseRefusal } from "./EndLeaseForm";
 import { tenantNames, unitName } from "./leaseDisplay";
-import { formatMinor } from "./money";
+import { formatMinor, toMinorUnits } from "./money";
 import { SlideOver } from "./SlideOver";
 
 interface LeasesScreenProps {
@@ -42,15 +44,12 @@ function refusalText(failure: unknown): string {
   return REFUSALS[errorKind(failure)] ?? errorMessage(failure);
 }
 
-/** Turns a typed amount such as "4500.50" into integer minor units, or null when it is not one. */
-export function toMinorUnits(text: string): number | null {
-  const match = /^(\d+)(?:\.(\d{1,2}))?$/.exec(text.trim());
-  if (!match) {
-    return null;
-  }
-  const minor = Number(match[1] + (match[2] ?? "").padEnd(2, "0"));
-  return Number.isSafeInteger(minor) ? minor : null;
-}
+type Panel =
+  | { kind: "draft" }
+  | { kind: "end"; lease: LeaseRowDto }
+  | { kind: "changeRent"; lease: LeaseRowDto };
+
+const RENT_CHANGEABLE: ReadonlySet<LeaseDisplayStatus> = new Set(["Draft", "Signed", "Active"]);
 
 const confirmationText = (leaseId: number) => `cancel lease ${leaseId}`;
 
@@ -81,8 +80,8 @@ export function LeasesScreen({ call, openRequest = 0 }: LeasesScreenProps) {
   const [filter, setFilter] = useState<Filter>("All");
   const [cancellingId, setCancellingId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [drafting, setDrafting] = useState(false);
-  const [draftRefusal, setDraftRefusal] = useState<string | null>(null);
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const [panelRefusal, setPanelRefusal] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const reload = useCallback(async () => {
@@ -98,31 +97,31 @@ export function LeasesScreen({ call, openRequest = 0 }: LeasesScreenProps) {
     reload().catch((failure) => setError(errorMessage(failure)));
   }, [reload]);
 
-  const openDraft = useCallback(() => {
-    setDraftRefusal(null);
-    setDrafting(true);
+  const openPanel = useCallback((next: Panel) => {
+    setPanelRefusal(null);
+    setPanel(next);
   }, []);
 
   useEffect(() => {
-    if (openRequest > 0) openDraft();
-  }, [openRequest, openDraft]);
+    if (openRequest > 0) openPanel({ kind: "draft" });
+  }, [openRequest, openPanel]);
 
-  const closeDraft = () => {
-    setDraftRefusal(null);
-    setDrafting(false);
+  const closePanel = () => {
+    setPanelRefusal(null);
+    setPanel(null);
   };
 
-  const draft = async (terms: LeaseTerms) => {
+  const submitPanel = async (command: () => Promise<unknown>, explain: (failure: unknown) => string) => {
     setBusy(true);
-    setDraftRefusal(null);
+    setPanelRefusal(null);
     try {
-      await call("draft_lease", { terms });
+      await command();
     } catch (failure) {
-      setDraftRefusal(refusalText(failure));
+      setPanelRefusal(explain(failure));
       setBusy(false);
       return;
     }
-    setDrafting(false);
+    setPanel(null);
     setBusy(false);
     await reload().catch((failure) => setError(errorMessage(failure)));
   };
@@ -198,6 +197,8 @@ export function LeasesScreen({ call, openRequest = 0 }: LeasesScreenProps) {
                     onStartCancel={() => setCancellingId(lease.id)}
                     onConfirmCancel={() => change(() => call("cancel_lease", { leaseId: lease.id }))}
                     onKeep={() => setCancellingId(null)}
+                    onEnd={() => openPanel({ kind: "end", lease })}
+                    onChangeRent={() => openPanel({ kind: "changeRent", lease })}
                   />
                 ))}
               </tbody>
@@ -205,15 +206,48 @@ export function LeasesScreen({ call, openRequest = 0 }: LeasesScreenProps) {
           )}
         </section>
       )}
-      {drafting && records && (
-        <SlideOver title="Draft lease" refusal={draftRefusal} onClose={closeDraft}>
+      {panel?.kind === "draft" && records && (
+        <SlideOver title="Draft lease" refusal={panelRefusal} onClose={closePanel}>
           <DraftForm
             properties={records.properties}
             tenants={records.tenants}
             busy={busy}
-            onInvalid={setDraftRefusal}
-            onCancel={closeDraft}
-            onSubmit={draft}
+            onInvalid={setPanelRefusal}
+            onCancel={closePanel}
+            onSubmit={(terms) => submitPanel(() => call("draft_lease", { terms }), refusalText)}
+          />
+        </SlideOver>
+      )}
+      {panel?.kind === "end" && records && (
+        <SlideOver title="End lease" refusal={panelRefusal} onClose={closePanel}>
+          <EndLeaseForm
+            unit={unitName(records.properties, panel.lease.unitId)}
+            tenants={tenantNames(records.tenants, panel.lease.tenantIds)}
+            busy={busy}
+            onInvalid={setPanelRefusal}
+            onCancel={closePanel}
+            onSubmit={(actualEnd) =>
+              submitPanel(() => call("end_lease", { leaseId: panel.lease.id, actualEnd }), endLeaseRefusal)
+            }
+          />
+        </SlideOver>
+      )}
+      {panel?.kind === "changeRent" && records && (
+        <SlideOver title="Change rent" refusal={panelRefusal} onClose={closePanel}>
+          <ChangeRentForm
+            unit={unitName(records.properties, panel.lease.unitId)}
+            tenants={tenantNames(records.tenants, panel.lease.tenantIds)}
+            currentRent={panel.lease.currentRent}
+            currency={panel.lease.currency}
+            busy={busy}
+            onInvalid={setPanelRefusal}
+            onCancel={closePanel}
+            onSubmit={({ effectiveFrom, amountMinor }) =>
+              submitPanel(
+                () => call("change_rent", { leaseId: panel.lease.id, effectiveFrom, amountMinor }),
+                changeRentRefusal,
+              )
+            }
           />
         </SlideOver>
       )}
@@ -230,6 +264,8 @@ interface LeaseRowProps {
   onStartCancel: () => void;
   onConfirmCancel: () => void;
   onKeep: () => void;
+  onEnd: () => void;
+  onChangeRent: () => void;
 }
 
 function LeaseRow({
@@ -241,6 +277,8 @@ function LeaseRow({
   onStartCancel,
   onConfirmCancel,
   onKeep,
+  onEnd,
+  onChangeRent,
 }: LeaseRowProps) {
   const place = unitPlace(records.properties, lease.unitId);
   const status = lease.isHoldover ? "Holdover" : lease.displayStatus;
@@ -288,6 +326,28 @@ function LeaseRow({
               Cancel
             </button>
           ))}
+        {lease.displayStatus === "Active" && (
+          <button
+            type="button"
+            className="btn-small ghost"
+            aria-label={`End lease ${lease.id}`}
+            disabled={busy}
+            onClick={onEnd}
+          >
+            End
+          </button>
+        )}
+        {RENT_CHANGEABLE.has(lease.displayStatus) && (
+          <button
+            type="button"
+            className="btn-small ghost"
+            aria-label={`Change rent for lease ${lease.id}`}
+            disabled={busy}
+            onClick={onChangeRent}
+          >
+            Change rent
+          </button>
+        )}
       </td>
     </tr>
   );
@@ -335,7 +395,7 @@ interface DraftFormProps {
   tenants: TenantDto[];
   busy: boolean;
   onInvalid: (message: string) => void;
-  onSubmit: (terms: LeaseTerms) => Promise<void>;
+  onSubmit: (terms: LeaseTerms) => void;
   onCancel: () => void;
 }
 
@@ -365,7 +425,7 @@ function DraftForm({ properties, tenants, busy, onInvalid, onSubmit, onCancel }:
       onInvalid("Enter rent and deposit as plain amounts such as 4500 or 4500.50.");
       return;
     }
-    void onSubmit({
+    onSubmit({
       unitId: Number(unitId),
       tenantIds,
       start,
