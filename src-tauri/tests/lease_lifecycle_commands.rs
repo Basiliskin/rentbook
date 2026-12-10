@@ -2,14 +2,14 @@ use std::path::Path;
 use std::time::Duration;
 
 use rentbook_app_lib::commands::leases::{
-    cancel_lease_in, change_rent_in, draft_lease_in, draft_renewal_in, end_lease_in,
-    list_leases_in, sign_lease_in, LeaseDisplayStatus, LeaseRowDto, LeaseTerms,
+    cancel_lease_in, change_rent_in, discard_lease_in, draft_lease_in, draft_renewal_in,
+    end_lease_in, list_leases_in, sign_lease_in, LeaseDisplayStatus, LeaseRowDto, LeaseTerms,
 };
 use rentbook_app_lib::commands::properties::{
     add_property_in, add_unit_in, AddressInput, UnitSpecsInput,
 };
 use rentbook_app_lib::commands::tenants::add_tenant_in;
-use rentbook_app_lib::error::CommandError;
+use rentbook_app_lib::error::{CommandError, ErrorKind};
 use rentbook_app_lib::session::Session;
 use rentbook_core::leasing::application::LeaseRepository;
 use rentbook_core::leasing::domain::{EndReason, Lease, LeaseStatus, TenantDetails};
@@ -312,4 +312,77 @@ fn a_predecessor_has_a_pending_renewal_only_while_its_renewal_is_draft_or_signed
         LeaseDisplayStatus::Cancelled
     );
     assert!(!listed(&session, prior).has_pending_renewal);
+}
+
+fn is_listed(session: &Session, id: u64) -> bool {
+    list_leases_in(session)
+        .unwrap()
+        .iter()
+        .any(|row| row.id == id)
+}
+
+fn is_stored(session: &Session, id: u64) -> bool {
+    session
+        .with_store(|store, _| {
+            store
+                .run(|tx| Ok((LeaseRepository::all(tx)?, Vec::<()>::new())), &[])
+                .map_err(|_| CommandError::internal())
+        })
+        .unwrap()
+        .iter()
+        .any(|lease| lease.id() == LeaseId::from_raw(id))
+}
+
+#[test]
+fn discarding_a_draft_removes_it_with_its_tenants_and_rent_schedule_and_only_it() {
+    let dir = TempDir::new().unwrap();
+    let session = unlocked_on(dir.path(), day(2026, Month::May, 10));
+    let kept = signed_lease(&session, "Flat A", "2026-06-01", "2027-05-31");
+    let kept_before = listed(&session, kept);
+    let draft = draft_lease_in(
+        &session,
+        renewal_terms(&session, kept, "2027-06-01", "2028-05-31"),
+    )
+    .unwrap();
+    change_rent_in(&session, draft, "2027-09", 500_000).unwrap();
+    assert_eq!(reload(&session, draft).tenant_ids().len(), 1);
+
+    discard_lease_in(&session, draft).unwrap();
+
+    assert!(!is_listed(&session, draft));
+    assert!(!is_stored(&session, draft));
+    assert_eq!(listed(&session, kept), kept_before);
+    assert_eq!(
+        discard_lease_in(&session, draft),
+        Err(CommandError {
+            kind: ErrorKind::Domain,
+            message: "that lease is not on record".into(),
+        })
+    );
+}
+
+#[test]
+fn discarding_a_draft_renewal_lets_its_predecessor_be_renewed_again() {
+    let dir = TempDir::new().unwrap();
+    let session = unlocked_on(dir.path(), day(2026, Month::May, 10));
+    let prior = signed_lease(&session, "Flat A", "2026-01-01", "2026-12-31");
+    activate(&session);
+
+    let terms = renewal_terms(&session, prior, "2027-01-01", "2027-12-31");
+    let renewal = draft_renewal_in(&session, prior, terms.clone()).unwrap();
+    assert!(listed(&session, prior).has_pending_renewal);
+
+    discard_lease_in(&session, renewal).unwrap();
+
+    let predecessor = listed(&session, prior);
+    assert!(!predecessor.has_pending_renewal);
+    assert_eq!(predecessor.display_status, LeaseDisplayStatus::Active);
+    assert!(!is_listed(&session, renewal));
+
+    let redrafted = draft_renewal_in(&session, prior, terms).unwrap();
+    assert!(listed(&session, prior).has_pending_renewal);
+    assert_eq!(
+        listed(&session, redrafted).display_status,
+        LeaseDisplayStatus::Draft
+    );
 }

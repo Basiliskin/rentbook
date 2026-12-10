@@ -256,6 +256,114 @@ test("a refused cancel shows the transition message", async () => {
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
+const RENEWAL_PENDING = [
+  lease({ id: 8, displayStatus: "Active", hasPendingRenewal: true }),
+  lease({ id: 9, start: "2027-06-01", end: "2028-05-31" }),
+];
+
+test("Discard shows on every Draft row, renewals included, and on no other status", async () => {
+  renderLeases([[...EVERY_STATUS, ...RENEWAL_PENDING]]);
+  await leaseRow(1);
+
+  const discards = screen.getAllByRole("button", { name: /^Discard lease \d+$/ });
+  expect(discards.map((button) => button.getAttribute("aria-label"))).toEqual([
+    "Discard lease 1",
+    "Discard lease 9",
+  ]);
+});
+
+test("the discard confirmation replaces the Draft row's buttons while it is open", async () => {
+  renderLeases([[lease({ id: 7 })]]);
+  fireEvent.click(await screen.findByRole("button", { name: "Discard lease 7" }));
+  const row = await leaseRow(7);
+
+  expect(within(row).getByRole("form", { name: "Discard lease 7" })).not.toBeNull();
+  for (const name of ["Sign lease 7", "Change rent for lease 7", "Discard lease 7"]) {
+    expect(within(row).queryByRole("button", { name })).toBeNull();
+  }
+});
+
+test("discard is sent only after the exact confirmation text is typed, then the list reloads", async () => {
+  const call = renderLeases([[lease({ id: 7 })], []]);
+  fireEvent.click(await screen.findByRole("button", { name: "Discard lease 7" }));
+  const form = within(await leaseRow(7)).getByRole("form", { name: "Discard lease 7" });
+  const field = within(form).getByLabelText(/to discard this draft/);
+  const confirm = within(form).getByRole("button", { name: "Confirm discard" });
+
+  for (const wrong of ["discard lease", "Discard lease 7", "discard lease 70", " discard lease 7", "discard lease 7 "]) {
+    type(field, wrong);
+    fireEvent.submit(form);
+    expect((confirm as HTMLButtonElement).disabled).toBe(true);
+  }
+  expect(callsOf(call, "discard_lease")).toHaveLength(0);
+  const listedBefore = callsOf(call, "list_leases").length;
+
+  type(field, "discard lease 7");
+  expect((confirm as HTMLButtonElement).disabled).toBe(false);
+  fireEvent.submit(form);
+
+  expect(await screen.findByText("No leases yet.")).not.toBeNull();
+  expect(callsOf(call, "discard_lease")).toEqual([["discard_lease", { leaseId: 7 }]]);
+  expect(callsOf(call, "list_leases")).toHaveLength(listedBefore + 1);
+});
+
+test("Keep draft closes the confirmation without discarding", async () => {
+  const call = renderLeases([[lease({ id: 7 })]]);
+  fireEvent.click(await screen.findByRole("button", { name: "Discard lease 7" }));
+  fireEvent.click(screen.getByRole("button", { name: "Keep draft" }));
+
+  expect(screen.queryByRole("form", { name: "Discard lease 7" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Discard lease 7" })).not.toBeNull();
+  expect(callsOf(call, "discard_lease")).toHaveLength(0);
+});
+
+test("a refused discard says only a draft can be discarded and keeps the confirmation open", async () => {
+  renderLeases([[lease({ id: 7 })]], {
+    discard_lease: () => Promise.reject({ kind: "InvalidTransition", message: "raw" }),
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Discard lease 7" }));
+  const form = screen.getByRole("form", { name: "Discard lease 7" });
+  type(within(form).getByLabelText(/to discard this draft/), "discard lease 7");
+  fireEvent.submit(form);
+
+  const alert = await screen.findByRole("alert");
+  expect(alert.className).toBe("leases-error");
+  expect(alert.textContent).toBe("Only a draft lease can be discarded.");
+  expect(screen.getByRole("form", { name: "Discard lease 7" })).not.toBeNull();
+});
+
+test("a new draft that reuses a discarded lease id does not open in confirmation", async () => {
+  renderLeases([[lease({ id: 7 })], [lease({ id: 7, unitId: 11 })]]);
+  fireEvent.click(await screen.findByRole("button", { name: "Discard lease 7" }));
+  const form = screen.getByRole("form", { name: "Discard lease 7" });
+  type(within(form).getByLabelText(/to discard this draft/), "discard lease 7");
+  fireEvent.submit(form);
+
+  await vi.waitFor(async () =>
+    expect(within(await leaseRow(7)).getByRole("button", { name: "Discard lease 7" })).not.toBeNull(),
+  );
+  expect(screen.queryByRole("form", { name: "Discard lease 7" })).toBeNull();
+  expect(within(await leaseRow(7)).getAllByRole("cell")[0].firstChild?.textContent).toBe("B");
+});
+
+test("discarding a renewal draft brings back Renew on the lease it renewed", async () => {
+  const call = renderLeases([RENEWAL_PENDING, [lease({ id: 8, displayStatus: "Active" })]]);
+  const predecessor = await leaseRow(8);
+  expect(within(predecessor).getByText("Renewal pending")).not.toBeNull();
+  expect(within(predecessor).queryByRole("button", { name: "Renew lease 8" })).toBeNull();
+  const listedBefore = callsOf(call, "list_leases").length;
+
+  fireEvent.click(screen.getByRole("button", { name: "Discard lease 9" }));
+  const form = screen.getByRole("form", { name: "Discard lease 9" });
+  type(within(form).getByLabelText(/to discard this draft/), "discard lease 9");
+  fireEvent.submit(form);
+
+  expect(await screen.findByRole("button", { name: "Renew lease 8" })).not.toBeNull();
+  expect(within(await leaseRow(8)).queryByText("Renewal pending")).toBeNull();
+  expect(screen.queryByRole("row", { name: "Lease 9" })).toBeNull();
+  expect(callsOf(call, "list_leases")).toHaveLength(listedBefore + 1);
+});
+
 const EVERY_STATUS = [
   lease({ id: 1, displayStatus: "Draft" }),
   lease({ id: 2, displayStatus: "Signed" }),

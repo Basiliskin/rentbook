@@ -25,6 +25,7 @@
     "allow-draft-renewal",
     "allow-sign-lease",
     "allow-cancel-lease",
+    "allow-discard-lease",
     "allow-end-lease",
     "allow-change-rent",
     "allow-get-overview-summary"

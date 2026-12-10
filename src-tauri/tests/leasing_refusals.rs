@@ -2,8 +2,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use rentbook_app_lib::commands::leases::{
-    change_rent_in, draft_lease_in, draft_renewal_in, end_lease_in, list_leases_in, sign_lease_in,
-    LeaseDisplayStatus, LeaseTerms,
+    change_rent_in, discard_lease_in, draft_lease_in, draft_renewal_in, end_lease_in,
+    list_leases_in, sign_lease_in, LeaseDisplayStatus, LeaseRowDto, LeaseTerms,
 };
 use rentbook_app_lib::commands::properties::{
     add_property_in, add_unit_in, AddressInput, UnitSpecsInput,
@@ -438,5 +438,65 @@ fn inv_l18_a_renewal_starting_before_today_is_refused_as_renewal_starts_in_past(
             ErrorKind::RenewalStartsInPast,
             "a renewal cannot start before today"
         ))
+    );
+}
+
+fn row(session: &Session, lease: u64) -> LeaseRowDto {
+    list_leases_in(session)
+        .unwrap()
+        .into_iter()
+        .find(|row| row.id == lease)
+        .unwrap()
+}
+
+fn assert_discard_refused_and_unchanged(session: &Session, lease: u64) {
+    let before = row(session, lease);
+
+    assert_eq!(
+        discard_lease_in(session, lease),
+        Err(refusal(
+            ErrorKind::InvalidTransition,
+            "only a draft lease can be discarded"
+        ))
+    );
+    assert_eq!(row(session, lease), before);
+}
+
+#[test]
+fn discarding_a_signed_lease_is_refused_as_an_invalid_transition() {
+    let dir = TempDir::new().unwrap();
+    let session = unlocked(dir.path());
+    let lease =
+        draft_lease_in(&session, lease_terms(&session, "2090-01-01", "2090-12-31")).unwrap();
+    sign_lease_in(&session, lease).unwrap();
+    assert_eq!(
+        row(&session, lease).display_status,
+        LeaseDisplayStatus::Signed
+    );
+
+    assert_discard_refused_and_unchanged(&session, lease);
+}
+
+#[test]
+fn discarding_an_active_lease_is_refused_as_an_invalid_transition() {
+    let dir = TempDir::new().unwrap();
+    let session = unlocked(dir.path());
+    let lease = active_lease(&session);
+    assert_eq!(
+        row(&session, lease).display_status,
+        LeaseDisplayStatus::Active
+    );
+
+    assert_discard_refused_and_unchanged(&session, lease);
+}
+
+#[test]
+fn discarding_a_lease_not_on_record_is_refused() {
+    let dir = TempDir::new().unwrap();
+    let session = unlocked(dir.path());
+
+    assert_eq!(
+        discard_lease_in(&session, 4242),
+        Err(refusal(ErrorKind::Domain, "that lease is not on record"))
     );
 }

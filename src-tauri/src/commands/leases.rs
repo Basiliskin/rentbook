@@ -117,6 +117,17 @@ pub async fn cancel_lease(
 }
 
 #[tauri::command]
+pub async fn discard_lease(
+    session: State<'_, Arc<Session>>,
+    lease_id: u64,
+) -> Result<(), CommandError> {
+    let session = Arc::clone(&session);
+    spawn_blocking(move || discard_lease_in(&session, lease_id))
+        .await
+        .map_err(join_failed)?
+}
+
+#[tauri::command]
 pub async fn end_lease(
     session: State<'_, Arc<Session>>,
     lease_id: u64,
@@ -202,6 +213,16 @@ pub fn cancel_lease_in(session: &Session, lease_id: u64) -> Result<(), CommandEr
     session.with_store(|store, today| {
         on_leases(store, |tx| {
             let events = use_cases::cancel_lease(tx.parts().0, LeaseId::from_raw(lease_id), today)?;
+            Ok(((), events))
+        })
+    })
+}
+
+/// Only a Draft lease can be discarded; it is removed with its tenants and rent schedule.
+pub fn discard_lease_in(session: &Session, lease_id: u64) -> Result<(), CommandError> {
+    session.with_store(|store, _today| {
+        on_leases(store, |tx| {
+            let events = use_cases::discard_lease(tx.parts().0, LeaseId::from_raw(lease_id))?;
             Ok(((), events))
         })
     })

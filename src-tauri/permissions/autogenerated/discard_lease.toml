@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-discard-lease"
+description = "Enables the discard_lease command without any pre-configured scope."
+commands.allow = ["discard_lease"]
+
+[[permission]]
+identifier = "deny-discard-lease"
+description = "Denies the discard_lease command without any pre-configured scope."
+commands.deny = ["discard_lease"]

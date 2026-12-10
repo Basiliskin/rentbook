@@ -31,3 +31,5 @@
 - 2026-12-09 | horizon 14 | completed | 4 phases | 1 amendment, 0 overrides — End lease and Change rent commands + panels, activation skip-and-report (INV-L15)
 - 2026-12-09 | horizon 15 | planned | 5 phases (renewal-drafting); gate passed after direct fixes: 0 blockers, 1 major fixed (stale past-start scope text), 1 minor fixed, 8 accepted
 - 2026-12-09 | horizon 15 | completed | 5 phases (renewal-drafting): renewal rules INV-L16–L18, draft_renewal command, lease row renewal fields, Renew panel; 0 amendments, 0 overrides
+- 2026-12-09 | horizon 16 | planned | 2 phases (discard-draft-lease); gate passed after direct fixes: 0 blockers, 1 major fixed (discard refusal routed past shared refusalText), 3 minors fixed
+- 2026-12-10 | horizon 16 | completed | 2 phases (discard-draft-lease): discard_lease command, Discard action on Draft rows with typed confirmation; 0 amendments, 0 overrides

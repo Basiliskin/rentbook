@@ -240,6 +240,7 @@ fn transition_refusal(operation: &str) -> &'static str {
         "end" => "only an active lease can be ended",
         "change the rent of" => "the rent of an ended lease cannot be changed",
         "renew" => "only an active lease can be renewed",
+        "discard" => "only a draft lease can be discarded",
         _ => "the lease is not in a state that allows this",
     }
 }

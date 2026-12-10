@@ -104,3 +104,7 @@
 - 2026-12-09 | horizon 15 | INV-L18 = a renewal start before today is refused in the draft_renewal use case (RenewalStartsInPast); next free leasing INV id is INV-L19 — user-confirmed
 - 2026-12-09 | horizon 15 | Renew form prefills tenants, rent, due day, deposit and dates from the row; all editable, unit fixed; rows with a pending renewal show 'Renewal pending' instead of Renew — user-confirmed
 - 2026-12-09 | horizon 15 | Draft discard stays deferred in h15; core discard_lease exists but has no command — user-confirmed
+- 2026-12-09 | horizon 16 | The h15 decision 'Draft discard stays deferred' is lifted: h16 adds a discard_lease command and a Discard action on every Draft row, renewals included — user-confirmed
+- 2026-12-09 | horizon 16 | Discard confirms with an inline typed phrase in the lease row ('discard lease N'), same pattern as Cancel; refusals show in the page-level alert like Cancel's — user-confirmed
+- 2026-12-09 | horizon 16 | Discard adds no invariant id: Draft-only discard is the existing Lease::can_discard (test can_discard_only_a_draft); INV-L19 stays the next free leasing id
+- 2026-12-09 | horizon 16 | Owed manual tauri:dev runs (h11-h16) are done by the user outside the horizons; planning continues without waiting for them — user-confirmed

@@ -45,6 +45,10 @@ function refusalText(failure: unknown): string {
   return REFUSALS[errorKind(failure)] ?? errorMessage(failure);
 }
 
+function discardRefusal(failure: unknown): string {
+  return errorKind(failure) === "InvalidTransition" ? "Only a draft lease can be discarded." : errorMessage(failure);
+}
+
 type Panel =
   | { kind: "draft" }
   | { kind: "end"; lease: LeaseRowDto }
@@ -53,7 +57,29 @@ type Panel =
 
 const RENT_CHANGEABLE: ReadonlySet<LeaseDisplayStatus> = new Set(["Draft", "Signed", "Active"]);
 
-const confirmationText = (leaseId: number) => `cancel lease ${leaseId}`;
+interface ConfirmationWording {
+  phrase: string;
+  formName: string;
+  purpose: string;
+  submitLabel: string;
+  backLabel: string;
+}
+
+const cancelWording = (leaseId: number): ConfirmationWording => ({
+  phrase: `cancel lease ${leaseId}`,
+  formName: `Cancel lease ${leaseId}`,
+  purpose: "to cancel this lease",
+  submitLabel: "Confirm cancellation",
+  backLabel: "Keep lease",
+});
+
+const discardWording = (leaseId: number): ConfirmationWording => ({
+  phrase: `discard lease ${leaseId}`,
+  formName: `Discard lease ${leaseId}`,
+  purpose: "to discard this draft",
+  submitLabel: "Confirm discard",
+  backLabel: "Keep draft",
+});
 
 const FILTERS = {
   All: () => true,
@@ -81,6 +107,7 @@ export function LeasesScreen({ call, openRequest = 0 }: LeasesScreenProps) {
   const [records, setRecords] = useState<Records | null>(null);
   const [filter, setFilter] = useState<Filter>("All");
   const [cancellingId, setCancellingId] = useState<number | null>(null);
+  const [discardingId, setDiscardingId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [panel, setPanel] = useState<Panel | null>(null);
   const [panelRefusal, setPanelRefusal] = useState<string | null>(null);
@@ -128,15 +155,16 @@ export function LeasesScreen({ call, openRequest = 0 }: LeasesScreenProps) {
     await reload().catch((failure) => setError(errorMessage(failure)));
   };
 
-  const change = async (command: () => Promise<unknown>) => {
+  const change = async (command: () => Promise<unknown>, explain = refusalText) => {
     setBusy(true);
     setError(null);
     try {
       await command();
       setCancellingId(null);
+      setDiscardingId(null);
       await reload();
     } catch (failure) {
-      setError(refusalText(failure));
+      setError(explain(failure));
     } finally {
       setBusy(false);
     }
@@ -195,10 +223,16 @@ export function LeasesScreen({ call, openRequest = 0 }: LeasesScreenProps) {
                     records={records}
                     busy={busy}
                     cancelling={cancellingId === lease.id}
+                    discarding={discardingId === lease.id}
                     onSign={() => change(() => call("sign_lease", { leaseId: lease.id }))}
                     onStartCancel={() => setCancellingId(lease.id)}
                     onConfirmCancel={() => change(() => call("cancel_lease", { leaseId: lease.id }))}
                     onKeep={() => setCancellingId(null)}
+                    onStartDiscard={() => setDiscardingId(lease.id)}
+                    onConfirmDiscard={() =>
+                      change(() => call("discard_lease", { leaseId: lease.id }), discardRefusal)
+                    }
+                    onKeepDraft={() => setDiscardingId(null)}
                     onEnd={() => openPanel({ kind: "end", lease })}
                     onChangeRent={() => openPanel({ kind: "changeRent", lease })}
                     onRenew={() => openPanel({ kind: "renew", lease })}
@@ -278,10 +312,14 @@ interface LeaseRowProps {
   records: Records;
   busy: boolean;
   cancelling: boolean;
+  discarding: boolean;
   onSign: () => void;
   onStartCancel: () => void;
   onConfirmCancel: () => void;
   onKeep: () => void;
+  onStartDiscard: () => void;
+  onConfirmDiscard: () => void;
+  onKeepDraft: () => void;
   onEnd: () => void;
   onChangeRent: () => void;
   onRenew: () => void;
@@ -292,10 +330,14 @@ function LeaseRow({
   records,
   busy,
   cancelling,
+  discarding,
   onSign,
   onStartCancel,
   onConfirmCancel,
   onKeep,
+  onStartDiscard,
+  onConfirmDiscard,
+  onKeepDraft,
   onEnd,
   onChangeRent,
   onRenew,
@@ -317,88 +359,109 @@ function LeaseRow({
         <span className={`pill pill-${status.toLowerCase()}`}>{status}</span>
       </td>
       <td className="num">
-        {lease.displayStatus === "Draft" && (
-          <button
-            type="button"
-            className="btn-small"
-            aria-label={`Sign lease ${lease.id}`}
-            disabled={busy}
-            onClick={onSign}
-          >
-            Sign
-          </button>
-        )}
-        {lease.displayStatus === "Signed" &&
-          (cancelling ? (
-            <CancelConfirmation
-              leaseId={lease.id}
-              busy={busy}
-              onConfirm={onConfirmCancel}
-              onBack={onKeep}
-            />
-          ) : (
-            <button
-              type="button"
-              className="btn-small ghost"
-              aria-label={`Cancel lease ${lease.id}`}
-              onClick={onStartCancel}
-            >
-              Cancel
-            </button>
-          ))}
-        {lease.displayStatus === "Active" && (
+        {discarding && lease.displayStatus === "Draft" ? (
+          <TypedConfirmation
+            wording={discardWording(lease.id)}
+            busy={busy}
+            onConfirm={onConfirmDiscard}
+            onBack={onKeepDraft}
+          />
+        ) : (
           <>
-            {lease.hasPendingRenewal ? (
-              <span className="lease-note">Renewal pending</span>
-            ) : (
+            {lease.displayStatus === "Draft" && (
+              <>
+                <button
+                  type="button"
+                  className="btn-small"
+                  aria-label={`Sign lease ${lease.id}`}
+                  disabled={busy}
+                  onClick={onSign}
+                >
+                  Sign
+                </button>
+                <button
+                  type="button"
+                  className="btn-small ghost"
+                  aria-label={`Discard lease ${lease.id}`}
+                  disabled={busy}
+                  onClick={onStartDiscard}
+                >
+                  Discard
+                </button>
+              </>
+            )}
+            {lease.displayStatus === "Signed" &&
+              (cancelling ? (
+                <TypedConfirmation
+                  wording={cancelWording(lease.id)}
+                  busy={busy}
+                  onConfirm={onConfirmCancel}
+                  onBack={onKeep}
+                />
+              ) : (
+                <button
+                  type="button"
+                  className="btn-small ghost"
+                  aria-label={`Cancel lease ${lease.id}`}
+                  onClick={onStartCancel}
+                >
+                  Cancel
+                </button>
+              ))}
+            {lease.displayStatus === "Active" && (
+              <>
+                {lease.hasPendingRenewal ? (
+                  <span className="lease-note">Renewal pending</span>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn-small ghost"
+                    aria-label={`Renew lease ${lease.id}`}
+                    disabled={busy}
+                    onClick={onRenew}
+                  >
+                    Renew
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn-small ghost"
+                  aria-label={`End lease ${lease.id}`}
+                  disabled={busy}
+                  onClick={onEnd}
+                >
+                  End
+                </button>
+              </>
+            )}
+            {RENT_CHANGEABLE.has(lease.displayStatus) && (
               <button
                 type="button"
                 className="btn-small ghost"
-                aria-label={`Renew lease ${lease.id}`}
+                aria-label={`Change rent for lease ${lease.id}`}
                 disabled={busy}
-                onClick={onRenew}
+                onClick={onChangeRent}
               >
-                Renew
+                Change rent
               </button>
             )}
-            <button
-              type="button"
-              className="btn-small ghost"
-              aria-label={`End lease ${lease.id}`}
-              disabled={busy}
-              onClick={onEnd}
-            >
-              End
-            </button>
           </>
-        )}
-        {RENT_CHANGEABLE.has(lease.displayStatus) && (
-          <button
-            type="button"
-            className="btn-small ghost"
-            aria-label={`Change rent for lease ${lease.id}`}
-            disabled={busy}
-            onClick={onChangeRent}
-          >
-            Change rent
-          </button>
         )}
       </td>
     </tr>
   );
 }
 
-interface CancelConfirmationProps {
-  leaseId: number;
+interface TypedConfirmationProps {
+  wording: ConfirmationWording;
   busy: boolean;
   onConfirm: () => void;
   onBack: () => void;
 }
 
-function CancelConfirmation({ leaseId, busy, onConfirm, onBack }: CancelConfirmationProps) {
+function TypedConfirmation({ wording, busy, onConfirm, onBack }: TypedConfirmationProps) {
   const [typed, setTyped] = useState("");
-  const expected = confirmationText(leaseId);
-  const confirmed = typed === expected;
+  const confirmed = typed === wording.phrase;
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -408,17 +471,17 @@ function CancelConfirmation({ leaseId, busy, onConfirm, onBack }: CancelConfirma
   };
 
   return (
-    <form className="lease-cancel" aria-label={`Cancel lease ${leaseId}`} onSubmit={submit}>
+    <form className="lease-cancel" aria-label={wording.formName} onSubmit={submit}>
       <label>
-        Type <strong>{expected}</strong> to cancel this lease
+        Type <strong>{wording.phrase}</strong> {wording.purpose}
         <input autoComplete="off" value={typed} onChange={(event) => setTyped(event.target.value)} />
       </label>
       <div className="leases-form-actions">
         <button type="submit" className="btn-small" disabled={busy || !confirmed}>
-          Confirm cancellation
+          {wording.submitLabel}
         </button>
         <button type="button" className="btn-small ghost" onClick={onBack} disabled={busy}>
-          Keep lease
+          {wording.backLabel}
         </button>
       </div>
     </form>
