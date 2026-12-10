@@ -11,9 +11,9 @@ use rentbook_app_lib::commands::properties::{
 use rentbook_app_lib::commands::tenants::{add_tenant_in, edit_tenant_in};
 use rentbook_app_lib::error::{CommandError, ErrorKind};
 use rentbook_app_lib::session::Session;
-use rentbook_core::billing::domain::{LeaseLedger, PostOutcome};
+use rentbook_core::billing::domain::EntryKind;
 use rentbook_core::leasing::domain::TenantDetails;
-use rentbook_core::shared::{Currency, FixedClock, LeaseId, Money, RentPeriod};
+use rentbook_core::shared::{FixedClock, LeaseId, RentPeriod};
 use rentbook_vault::Argon2Params;
 use tempfile::TempDir;
 use time::{Date, Month};
@@ -205,40 +205,39 @@ fn active_lease(session: &Session) -> u64 {
     lease
 }
 
-fn post_rent_for(session: &Session, lease: u64, period: &str) {
-    session
+fn assert_rent_charged(session: &Session, lease: u64, period: &str) {
+    let period = RentPeriod::parse(period).unwrap();
+    let ledger = session
         .with_store(|store, _| {
             store
                 .run(
                     |tx| {
-                        let ils = Currency::new("ILS").unwrap();
-                        let rent = Money::new(450_000, ils, ils).unwrap();
-                        let period = RentPeriod::parse(period).unwrap();
-                        let mut ledger = LeaseLedger::new(LeaseId::from_raw(lease), ils);
-                        let outcome = ledger
-                            .post_rent_charge(
-                                period,
-                                Date::from_calendar_date(2026, Month::February, 1).unwrap(),
-                                rent,
-                            )
-                            .unwrap();
-                        assert!(matches!(outcome, PostOutcome::Posted(_)));
-                        tx.parts().1.save(ledger)?;
-                        Ok(((), Vec::<()>::new()))
+                        let ledger = tx.parts().1.get(LeaseId::from_raw(lease))?;
+                        Ok((ledger, Vec::<()>::new()))
                     },
                     &[],
                 )
                 .map_err(|_| CommandError::internal())
         })
+        .unwrap()
         .unwrap();
+    let charges = ledger
+        .entries()
+        .iter()
+        .filter(|entry| entry.kind() == EntryKind::RentCharge && entry.period() == Some(period))
+        .count();
+    assert_eq!(charges, 1);
 }
 
 #[test]
 fn changing_the_rent_from_a_month_already_charged_is_refused_as_retroactive() {
     let dir = TempDir::new().unwrap();
-    let session = unlocked(dir.path());
+    let session = unlocked_on(
+        dir.path(),
+        Date::from_calendar_date(2026, Month::February, 10).unwrap(),
+    );
     let lease = active_lease(&session);
-    post_rent_for(&session, lease, "2026-02");
+    assert_rent_charged(&session, lease, "2026-02");
 
     assert_eq!(
         change_rent_in(&session, lease, "2026-02", 480_000),

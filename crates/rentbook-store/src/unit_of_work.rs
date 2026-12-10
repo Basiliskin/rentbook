@@ -1,5 +1,7 @@
 use rentbook_core::application::{AppError, EventHandler, UnitOfWorkTransaction};
-use rentbook_core::billing::application::{LeaseLedgerRepository, LedgerRepositoryError};
+use rentbook_core::billing::application::{
+    LeaseLedgerRepository, LeaseTrackingRepository, LedgerRepositoryError,
+};
 use rentbook_core::billing::domain::LeaseLedger;
 use rentbook_core::leasing::application::{
     LeaseRepository, LeaseRepositoryError, TenantRepository, TenantRepositoryError,
@@ -11,8 +13,8 @@ use rentbook_core::shared::{Currency, LeaseId, PropertyId, TenantId, UnitId};
 use rusqlite::Connection;
 
 use crate::{
-    SqliteLeaseLedgerRepository, SqliteLeaseRepository, SqlitePropertyRepository,
-    SqliteTenantRepository,
+    SqliteLeaseLedgerRepository, SqliteLeaseRepository, SqliteLeaseTrackingRepository,
+    SqlitePropertyRepository, SqliteTenantRepository,
 };
 
 /// Runs one command and its event handlers inside a single SQLite transaction on a borrowed
@@ -44,6 +46,7 @@ impl<'c> SqliteUnitOfWork<'c> {
             let mut views = SqliteTransaction {
                 leases: SqliteLeaseRepository::new(&tx, self.installation),
                 ledgers: SqliteLeaseLedgerRepository::new(&tx, self.installation),
+                tracking: SqliteLeaseTrackingRepository::new(&tx, self.installation),
                 properties: SqlitePropertyRepository::new(&tx),
                 tenants: SqliteTenantRepository::new(&tx),
             };
@@ -67,6 +70,7 @@ fn storage_fault(error: rusqlite::Error) -> AppError {
 struct SqliteTransaction<'t> {
     leases: SqliteLeaseRepository<'t>,
     ledgers: SqliteLeaseLedgerRepository<'t>,
+    tracking: SqliteLeaseTrackingRepository<'t>,
     properties: SqlitePropertyRepository<'t>,
     tenants: SqliteTenantRepository<'t>,
 }
@@ -92,6 +96,16 @@ impl UnitOfWorkTransaction for SqliteTransaction<'_> {
         &dyn TenantRepository,
     ) {
         (&mut self.leases, &self.properties, &self.tenants)
+    }
+
+    fn rent_posting(
+        &mut self,
+    ) -> (
+        &mut dyn LeaseRepository,
+        &mut dyn LeaseLedgerRepository,
+        &mut dyn LeaseTrackingRepository,
+    ) {
+        (&mut self.leases, &mut self.ledgers, &mut self.tracking)
     }
 }
 

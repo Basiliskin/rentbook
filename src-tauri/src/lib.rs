@@ -57,6 +57,10 @@ pub fn run() {
             commands::leases::end_lease,
             commands::leases::change_rent,
             commands::overview::get_overview_summary,
+            commands::billing::post_due_rent,
+            commands::billing::set_tracking_start,
+            commands::billing::preview_payment,
+            commands::billing::record_payment,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the Rentbook app");

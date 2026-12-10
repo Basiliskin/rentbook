@@ -191,9 +191,9 @@ fn a_rent_change_from_a_month_already_begun_is_the_current_rent_from_that_month(
     let dir = TempDir::new().unwrap();
     let session = unlocked_on(dir.path(), day(2026, Month::May, 10));
     let lease = signed_lease(&session, "Flat A", "2026-01-01", "2026-12-31");
-    activate(&session);
 
     change_rent_in(&session, lease, "2026-04", 480_000).unwrap();
+    activate(&session);
 
     let row = list_leases_in(&session)
         .unwrap()

@@ -1,6 +1,6 @@
 use thiserror::Error;
 
-use crate::billing::application::LedgerRepositoryError;
+use crate::billing::application::{LeaseTrackingRepositoryError, LedgerRepositoryError};
 use crate::billing::domain::BillingError;
 use crate::leasing::application::{LeaseRepositoryError, TenantRepositoryError};
 use crate::leasing::domain::LeasingError;
@@ -65,6 +65,14 @@ impl From<LedgerRepositoryError> for AppError {
     }
 }
 
+impl From<LeaseTrackingRepositoryError> for AppError {
+    fn from(error: LeaseTrackingRepositoryError) -> Self {
+        match error {
+            LeaseTrackingRepositoryError::Storage(message) => AppError::Storage(message),
+        }
+    }
+}
+
 impl From<PropertyRepositoryError> for AppError {
     fn from(error: PropertyRepositoryError) -> Self {
         match error {
@@ -96,6 +104,10 @@ mod tests {
         assert_eq!(
             AppError::from(LedgerRepositoryError::Storage("corrupt page".into())),
             AppError::Storage("corrupt page".into())
+        );
+        assert_eq!(
+            AppError::from(LeaseTrackingRepositoryError::Storage("locked".into())),
+            AppError::Storage("locked".into())
         );
     }
 

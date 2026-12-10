@@ -24,6 +24,10 @@ const COMMANDS: &[&str] = &[
     "end_lease",
     "change_rent",
     "get_overview_summary",
+    "post_due_rent",
+    "set_tracking_start",
+    "preview_payment",
+    "record_payment",
 ];
 
 fn main() {

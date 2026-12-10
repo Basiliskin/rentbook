@@ -1,4 +1,5 @@
 use rentbook_core::application::AppError;
+use rentbook_core::billing::domain::BillingError;
 use rentbook_core::leasing::domain::LeasingError;
 use rentbook_core::properties::domain::PropertiesError;
 use rentbook_vault::VaultError;
@@ -48,6 +49,13 @@ pub enum ErrorKind {
     RenewalOnDifferentUnit,
     RenewalAlreadyPending,
     RenewalStartsInPast,
+    TrackingStartBeforeTermStart,
+    TrackingStartInFuture,
+    TrackingStartAlreadySet,
+    LeaseNeedsTrackingStart,
+    PaymentBeforeTrackingStart,
+    NonPositivePayment,
+    LeaseNotBilledYet,
 }
 
 /// What the webview sees of a failure: a stable kind to branch on and text to show.
@@ -156,7 +164,8 @@ impl From<AppError> for CommandError {
                 Self::domain("a record with that number already exists")
             }
             AppError::Leasing(error) => leasing_refusal(error),
-            AppError::Billing(_) | AppError::Period(_) => {
+            AppError::Billing(error) => billing_refusal(error),
+            AppError::Period(_) => {
                 Self::domain("the change breaks one of the rules for these records")
             }
             AppError::HandlerFailed(_) => Self::internal(),
@@ -229,6 +238,40 @@ fn leasing_refusal(error: LeasingError) -> CommandError {
         LeasingError::InvalidTransition { operation, .. } => {
             CommandError::new(ErrorKind::InvalidTransition, transition_refusal(operation))
         }
+        _ => CommandError::domain("the change breaks one of the rules for these records"),
+    }
+}
+
+fn billing_refusal(error: BillingError) -> CommandError {
+    match error {
+        BillingError::TrackingStartBeforeTermStart => CommandError::new(
+            ErrorKind::TrackingStartBeforeTermStart,
+            "the tracking start cannot be before the lease starts",
+        ),
+        BillingError::TrackingStartInFuture => CommandError::new(
+            ErrorKind::TrackingStartInFuture,
+            "the tracking start cannot be in the future",
+        ),
+        BillingError::TrackingStartAlreadySet => CommandError::new(
+            ErrorKind::TrackingStartAlreadySet,
+            "this lease already has a tracking start",
+        ),
+        BillingError::LeaseNeedsTrackingStart => CommandError::new(
+            ErrorKind::LeaseNeedsTrackingStart,
+            "this lease needs a tracking start before payments can be recorded",
+        ),
+        BillingError::DatedBeforeOpeningBalance { .. } => CommandError::new(
+            ErrorKind::PaymentBeforeTrackingStart,
+            "a payment cannot be dated before the lease's tracking start",
+        ),
+        BillingError::NonPositivePayment(_) => CommandError::new(
+            ErrorKind::NonPositivePayment,
+            "a payment must be more than zero",
+        ),
+        BillingError::LeaseNotBilledYet => CommandError::new(
+            ErrorKind::LeaseNotBilledYet,
+            "payments can be recorded once the lease has started",
+        ),
         _ => CommandError::domain("the change breaks one of the rules for these records"),
     }
 }

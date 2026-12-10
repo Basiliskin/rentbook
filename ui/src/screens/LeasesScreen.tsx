@@ -5,18 +5,21 @@ import {
   type ErrorKind,
   type LeaseDisplayStatus,
   type LeaseRowDto,
-  type LeaseTerms,
   type PropertyDto,
   type TenantDto,
 } from "../ipc/contract";
 import type { Call } from "../ipc/invoke";
 import { formatAddress } from "./address";
 import { ChangeRentForm, changeRentRefusal } from "./ChangeRentForm";
+import { DraftLeaseForm } from "./DraftLeaseForm";
 import { EndLeaseForm, endLeaseRefusal } from "./EndLeaseForm";
 import { tenantNames, unitName } from "./leaseDisplay";
-import { formatMinor, toMinorUnits } from "./money";
+import { formatMinor } from "./money";
+import { PostRentButton } from "./PostRentButton";
+import { RecordPaymentForm, recordPaymentRefusal } from "./RecordPaymentForm";
 import { RenewForm, renewLeaseRefusal } from "./RenewForm";
 import { SlideOver } from "./SlideOver";
+import { TrackingStartForm, trackingStartRefusal } from "./TrackingStartForm";
 
 interface LeasesScreenProps {
   call: Call;
@@ -53,9 +56,14 @@ type Panel =
   | { kind: "draft" }
   | { kind: "end"; lease: LeaseRowDto }
   | { kind: "changeRent"; lease: LeaseRowDto }
-  | { kind: "renew"; lease: LeaseRowDto };
+  | { kind: "renew"; lease: LeaseRowDto }
+  | { kind: "recordPayment"; lease: LeaseRowDto }
+  | { kind: "setTrackingStart"; lease: LeaseRowDto };
 
 const RENT_CHANGEABLE: ReadonlySet<LeaseDisplayStatus> = new Set(["Draft", "Signed", "Active"]);
+
+const canRecordPayment = (lease: LeaseRowDto) =>
+  (lease.displayStatus === "Active" || lease.displayStatus === "Ended") && !lease.needsTrackingStart;
 
 interface ConfirmationWording {
   phrase: string;
@@ -177,6 +185,7 @@ export function LeasesScreen({ call, openRequest = 0 }: LeasesScreenProps) {
       <h2 id="leases-title" className="leases-title">
         Leases
       </h2>
+      <PostRentButton call={call} />
       {error && (
         <p className="leases-error" role="alert">
           {error}
@@ -236,6 +245,8 @@ export function LeasesScreen({ call, openRequest = 0 }: LeasesScreenProps) {
                     onEnd={() => openPanel({ kind: "end", lease })}
                     onChangeRent={() => openPanel({ kind: "changeRent", lease })}
                     onRenew={() => openPanel({ kind: "renew", lease })}
+                    onSetTrackingStart={() => openPanel({ kind: "setTrackingStart", lease })}
+                    onRecordPayment={() => openPanel({ kind: "recordPayment", lease })}
                   />
                 ))}
               </tbody>
@@ -245,13 +256,18 @@ export function LeasesScreen({ call, openRequest = 0 }: LeasesScreenProps) {
       )}
       {panel?.kind === "draft" && records && (
         <SlideOver title="Draft lease" refusal={panelRefusal} onClose={closePanel}>
-          <DraftForm
+          <DraftLeaseForm
             properties={records.properties}
             tenants={records.tenants}
             busy={busy}
             onInvalid={setPanelRefusal}
             onCancel={closePanel}
-            onSubmit={(terms) => submitPanel(() => call("draft_lease", { terms }), refusalText)}
+            onSubmit={(terms) =>
+              submitPanel(
+                () => call("draft_lease", { terms }),
+                (failure) => trackingStartRefusal(failure, refusalText),
+              )
+            }
           />
         </SlideOver>
       )}
@@ -303,6 +319,41 @@ export function LeasesScreen({ call, openRequest = 0 }: LeasesScreenProps) {
           />
         </SlideOver>
       )}
+      {panel?.kind === "recordPayment" && records && (
+        <SlideOver title="Record payment" refusal={panelRefusal} onClose={closePanel}>
+          <RecordPaymentForm
+            call={call}
+            leaseId={panel.lease.id}
+            currency={panel.lease.currency}
+            unit={unitName(records.properties, panel.lease.unitId)}
+            tenants={tenantNames(records.tenants, panel.lease.tenantIds)}
+            busy={busy}
+            onRefusal={setPanelRefusal}
+            onCancel={closePanel}
+            onSubmit={(payment) =>
+              submitPanel(() => call("record_payment", { leaseId: panel.lease.id, ...payment }), recordPaymentRefusal)
+            }
+          />
+        </SlideOver>
+      )}
+      {panel?.kind === "setTrackingStart" && records && (
+        <SlideOver title="Set tracking start" refusal={panelRefusal} onClose={closePanel}>
+          <TrackingStartForm
+            unit={unitName(records.properties, panel.lease.unitId)}
+            tenants={tenantNames(records.tenants, panel.lease.tenantIds)}
+            leaseStart={panel.lease.start}
+            busy={busy}
+            onInvalid={setPanelRefusal}
+            onCancel={closePanel}
+            onSubmit={(tracking) =>
+              submitPanel(
+                () => call("set_tracking_start", { leaseId: panel.lease.id, ...tracking }),
+                trackingStartRefusal,
+              )
+            }
+          />
+        </SlideOver>
+      )}
     </section>
   );
 }
@@ -323,6 +374,8 @@ interface LeaseRowProps {
   onEnd: () => void;
   onChangeRent: () => void;
   onRenew: () => void;
+  onSetTrackingStart: () => void;
+  onRecordPayment: () => void;
 }
 
 function LeaseRow({
@@ -341,6 +394,8 @@ function LeaseRow({
   onEnd,
   onChangeRent,
   onRenew,
+  onSetTrackingStart,
+  onRecordPayment,
 }: LeaseRowProps) {
   const place = unitPlace(records.properties, lease.unitId);
   const status = lease.isHoldover ? "Holdover" : lease.displayStatus;
@@ -357,6 +412,7 @@ function LeaseRow({
       <td className="num">{formatMinor(lease.currentRent, lease.currency)}</td>
       <td>
         <span className={`pill pill-${status.toLowerCase()}`}>{status}</span>
+        {lease.needsTrackingStart && <span className="pill pill-needs-tracking">Needs tracking start</span>}
       </td>
       <td className="num">
         {discarding && lease.displayStatus === "Draft" ? (
@@ -368,6 +424,17 @@ function LeaseRow({
           />
         ) : (
           <>
+            {lease.needsTrackingStart && (
+              <button
+                type="button"
+                className="btn-small"
+                aria-label={`Set tracking start for lease ${lease.id}`}
+                disabled={busy}
+                onClick={onSetTrackingStart}
+              >
+                Set tracking start
+              </button>
+            )}
             {lease.displayStatus === "Draft" && (
               <>
                 <button
@@ -434,6 +501,17 @@ function LeaseRow({
                 </button>
               </>
             )}
+            {canRecordPayment(lease) && (
+              <button
+                type="button"
+                className="btn-small"
+                aria-label={`Record payment for lease ${lease.id}`}
+                disabled={busy}
+                onClick={onRecordPayment}
+              >
+                Record payment
+              </button>
+            )}
             {RENT_CHANGEABLE.has(lease.displayStatus) && (
               <button
                 type="button"
@@ -482,123 +560,6 @@ function TypedConfirmation({ wording, busy, onConfirm, onBack }: TypedConfirmati
         </button>
         <button type="button" className="btn-small ghost" onClick={onBack} disabled={busy}>
           {wording.backLabel}
-        </button>
-      </div>
-    </form>
-  );
-}
-
-interface DraftFormProps {
-  properties: PropertyDto[];
-  tenants: TenantDto[];
-  busy: boolean;
-  onInvalid: (message: string) => void;
-  onSubmit: (terms: LeaseTerms) => void;
-  onCancel: () => void;
-}
-
-function DraftForm({ properties, tenants, busy, onInvalid, onSubmit, onCancel }: DraftFormProps) {
-  const [unitId, setUnitId] = useState("");
-  const [tenantIds, setTenantIds] = useState<number[]>([]);
-  const [start, setStart] = useState("");
-  const [end, setEnd] = useState("");
-  const [rent, setRent] = useState("");
-  const [dueDay, setDueDay] = useState("1");
-  const [deposit, setDeposit] = useState("0");
-
-  const toggleTenant = (tenantId: number) =>
-    setTenantIds((chosen) =>
-      chosen.includes(tenantId) ? chosen.filter((id) => id !== tenantId) : [...chosen, tenantId],
-    );
-
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    const rentMinor = toMinorUnits(rent);
-    const depositMinor = toMinorUnits(deposit);
-    if (unitId === "" || tenantIds.length === 0) {
-      onInvalid("Choose a unit and at least one tenant.");
-      return;
-    }
-    if (rentMinor === null || depositMinor === null) {
-      onInvalid("Enter rent and deposit as plain amounts such as 4500 or 4500.50.");
-      return;
-    }
-    onSubmit({
-      unitId: Number(unitId),
-      tenantIds,
-      start,
-      end,
-      rent: rentMinor,
-      dueDay: Number(dueDay),
-      deposit: depositMinor,
-    });
-  };
-
-  return (
-    <form className="slide-over-form" aria-label="Draft lease" onSubmit={submit}>
-      <label className="span2">
-        Unit
-        <select value={unitId} onChange={(event) => setUnitId(event.target.value)}>
-          <option value="">Choose a unit</option>
-          {properties.flatMap((property) =>
-            property.units.map((unit) => (
-              <option key={unit.id} value={unit.id}>
-                {unitName(properties, unit.id)}
-              </option>
-            )),
-          )}
-        </select>
-      </label>
-      <fieldset className="leases-tenants span2">
-        <legend>Tenants</legend>
-        {tenants.length === 0 && <p>Add a tenant first.</p>}
-        {tenants.map((tenant) => (
-          <label key={tenant.id}>
-            <input
-              type="checkbox"
-              checked={tenantIds.includes(tenant.id)}
-              onChange={() => toggleTenant(tenant.id)}
-            />
-            {tenant.displayName}
-          </label>
-        ))}
-      </fieldset>
-      <label>
-        Monthly rent
-        <input inputMode="decimal" value={rent} onChange={(event) => setRent(event.target.value)} />
-      </label>
-      <label>
-        Deposit
-        <input
-          inputMode="decimal"
-          value={deposit}
-          onChange={(event) => setDeposit(event.target.value)}
-        />
-      </label>
-      <label>
-        Start date
-        <input type="date" value={start} onChange={(event) => setStart(event.target.value)} />
-      </label>
-      <label>
-        End date
-        <input type="date" value={end} onChange={(event) => setEnd(event.target.value)} />
-      </label>
-      <label>
-        Due day of the month
-        <input
-          type="number"
-          min={1}
-          max={28}
-          value={dueDay}
-          onChange={(event) => setDueDay(event.target.value)}
-        />
-      </label>
-      <div className="leases-form-actions span2">
-        <button type="submit" className="btn-primary" disabled={busy}>
-          Save draft
-        </button>
-        <button type="button" className="btn-secondary" onClick={onCancel} disabled={busy}>
-          Cancel
         </button>
       </div>
     </form>

@@ -3,8 +3,11 @@ use std::collections::HashMap;
 use proptest::prelude::*;
 use rentbook_core::application::contract::{InMemoryTenants, KnownUnits};
 use rentbook_core::application::{AppError, InMemoryUnitOfWork};
-use rentbook_core::billing::application::{post_due_rent, LedgerLastPostedRentPeriod};
-use rentbook_core::billing::domain::{EntryKind, LeaseLedger};
+use rentbook_core::billing::application::{
+    post_due_rent, LeaseTrackingRepository, LeaseTrackingRepositoryError,
+    LedgerLastPostedRentPeriod,
+};
+use rentbook_core::billing::domain::{EntryKind, LeaseLedger, LeaseTracking};
 use rentbook_core::leasing::application::{
     activate_due_leases, change_rent, draft_lease, sign_lease, RepositoryLeaseTerms,
 };
@@ -22,6 +25,27 @@ const HOLDOVER_LEASE: u64 = 2;
 struct Run {
     days_later: i64,
     rent_change: Option<i64>,
+}
+
+/// No lease has a tracking record, so every lease bills from its term start.
+struct NoTracking;
+
+impl LeaseTrackingRepository for NoTracking {
+    fn get(&self, _: LeaseId) -> Result<Option<LeaseTracking>, LeaseTrackingRepositoryError> {
+        Ok(None)
+    }
+
+    fn put(&mut self, _: LeaseId, _: LeaseTracking) -> Result<(), LeaseTrackingRepositoryError> {
+        Ok(())
+    }
+
+    fn remove(&mut self, _: LeaseId) -> Result<(), LeaseTrackingRepositoryError> {
+        Ok(())
+    }
+
+    fn held_lease_ids(&self) -> Result<Vec<LeaseId>, LeaseTrackingRepositoryError> {
+        Ok(Vec::new())
+    }
 }
 
 fn run() -> impl Strategy<Value = Run> {
@@ -112,7 +136,12 @@ fn post_run(
                     amount,
                 )?);
             }
-            let posted = post_due_rent(&RepositoryLeaseTerms(&*leases), ledgers, &clock)?;
+            let posted = post_due_rent(
+                &RepositoryLeaseTerms(&*leases),
+                ledgers,
+                &mut NoTracking,
+                &clock,
+            )?;
             Ok((posted, events))
         },
         &[],

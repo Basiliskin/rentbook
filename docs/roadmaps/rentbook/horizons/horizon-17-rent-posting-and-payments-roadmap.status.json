@@ -1,0 +1,537 @@
+{
+  "roadmapFile": "docs/roadmaps/rentbook/horizons/horizon-17-rent-posting-and-payments-roadmap.json",
+  "roadmapTask": "rentbook: add tracking start and opening balance to lease entry, post due rent in the app, and record payments with a per-lease ledger view",
+  "createdAt": "2026-12-10T08:54:00Z",
+  "updatedAt": "2026-12-10T13:09:16Z",
+  "roadmapRevision": 1,
+  "phases": [
+    {
+      "phaseId": "billing-lease-tracking-core",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-10T09:07:37Z",
+      "baseRef": "6810f31fb20e534a80c3f1b768789d3b62438939",
+      "baseDirty": true,
+      "notes": "Already dirty at start: docs/roadmaps/rentbook/* memory and horizon-17 roadmap files (planning output). Changed: billing/domain/{lease_tracking.rs (new), errors.rs, mod.rs}, billing/application/{ports.rs, rent_poster.rs, tracking_start.rs (new), fake_tracking.rs (new, cfg(test)), mod.rs}, application/error.rs, tests/{arrears.rs, rent_poster_properties.rs}. Adds Billing LeaseTracking (Held|Pending), LeaseTrackingRepository port, set_tracking_start/record_new_lease_tracking/apply_pending_opening_balance; post_due_rent skips Held and writes a Pending opening balance first.",
+      "unplannedFiles": [
+        "crates/rentbook-core/src/billing/application/fake_tracking.rs"
+      ],
+      "completedAt": "2026-12-10T09:13:53Z",
+      "gateRun": [
+        {
+          "name": "cargo-test-workspace (g1,g6)",
+          "command": "cargo test --workspace",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "cargo-clippy (g6)",
+          "command": "cargo clippy --workspace --all-targets -- -D warnings",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "cargo-fmt (g6)",
+          "command": "cargo fmt --check",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "ui-typecheck-test-build (g2,g5)",
+          "command": "cd ui && npm run typecheck && npm test && npm run build",
+          "exit": 0,
+          "pass": true
+        }
+      ],
+      "gradeResult": {
+        "phaseId": "billing-lease-tracking-core",
+        "dimensionScores": [
+          {
+            "dimensionId": "ac-two-year-lease-no-past-rent",
+            "score": 9,
+            "pass": true,
+            "evidence": "Exact entries [OB 0, RentCharge 2026-12], no arrears row, second post Ok(0), tracking_start kept. Not 10: only a current-period tracking start is covered."
+          },
+          {
+            "dimensionId": "ac-post-twice-one-charge",
+            "score": 8,
+            "pass": true,
+            "evidence": "inv_b2 test: Ok(2) then Ok(0), one OB, one charge per period; old test unchanged. Held at 8: record removed before ledger save, relies on the tracking repo joining the transaction."
+          },
+          {
+            "dimensionId": "held-and-set-once-rules",
+            "score": 9,
+            "pass": true,
+            "evidence": "inv_b11 no ledger for Held while other lease billed; inv_b10 refusals; inclusive bounds tested both ends; any-sign OB; Ended Held lease posts 05..07 only."
+          },
+          {
+            "dimensionId": "core-layer-purity",
+            "score": 9,
+            "pass": true,
+            "evidence": "No rusqlite/serde/tauri; Cargo.toml unchanged; id-free messages; From<LeaseTrackingRepositoryError> for AppError with test."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "apply_pending_opening_balance removes the Pending record before the caller saves the ledger; tracking is outside the unit of work in this phase, so the store phase must make it transactional.",
+        "sizeChecks": []
+      }
+    },
+    {
+      "phaseId": "store-lease-tracking-migration",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-10T09:14:44Z",
+      "baseRef": "6810f31fb20e534a80c3f1b768789d3b62438939",
+      "baseDirty": true,
+      "notes": "Already dirty at start: crates/rentbook-core/src/application/error.rs,crates/rentbook-core/src/billing/application/mod.rs,crates/rentbook-core/src/billing/application/ports.rs,crates/rentbook-core/src/billing/application/rent_poster.rs,crates/rentbook-core/src/billing/domain/errors.rs,crates/rentbook-core/src/billing/domain/mod.rs,crates/rentbook-core/tests/arrears.rs,crates/rentbook-core/tests/rent_poster_properties.rs,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/state.md,crates/rentbook-core/src/billing/application/fake_tracking.rs,crates/rentbook-core/src/billing/application/tracking_start.rs,crates/rentbook-core/src/billing/domain/lease_tracking.rs,docs/roadmaps/rentbook/MAP.md,docs/roadmaps/rentbook/archive/discoveries-landed.md,docs/roadmaps/rentbook/horizons/horizon-17-rent-posting-and-payments-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-17-rent-posting-and-payments-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-17-rent-posting-and-payments-roadmap.rev0.json,docs/roadmaps/rentbook/horizons/horizon-17-rent-posting-and-payments-roadmap.rev0.md,docs/roadmaps/rentbook/horizons/horizon-17-rent-posting-and-payments-roadmap.review.md,docs/roadmaps/rentbook/horizons/horizon-17-rent-posting-and-payments-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-17-rent-posting-and-payments-roadmap.status.last_good.json | Changed: crates/rentbook-store/src/migrations/0007_billing_lease_tracking.sql (new), crates/rentbook-store/src/migrations/mod.rs, crates/rentbook-store/src/lease_tracking_repository.rs (new), crates/rentbook-store/src/lib.rs, crates/rentbook-store/src/unit_of_work.rs, crates/rentbook-core/src/application/unit_of_work.rs, crates/rentbook-core/src/application/contract.rs, crates/rentbook-store/tests/unit_of_work_contract.rs, crates/rentbook-store/tests/held_lease_migration.rs (new), crates/rentbook-store/tests/lease_tracking_repository.rs (new), crates/rentbook-store/tests/ledger_repository.rs, crates/rentbook-store/tests/lease_repository.rs. Migration 0007 adds billing_lease_tracking and marks existing leases HELD; SqliteLeaseTrackingRepository plus a staged in-memory tracking store behind UnitOfWorkTransaction::rent_posting(); 3 new contract cases plus committed_tracking() on the harness; old-vault and import tests; repository round-trip tests. No amendments. | Graded: 4/4 dimensions at 9 (min 8). Compensation known: before a release ships 0007, delete the SQL file and restore [Migration; 5]; after, forward migration 0008 dropping billing_lease_tracking; never edit 0007.",
+      "unplannedFiles": [
+        "crates/rentbook-store/tests/lease_tracking_repository.rs"
+      ],
+      "completedAt": "2026-12-10T09:21:11Z",
+      "gateRun": [
+        {
+          "name": "cargo-test",
+          "command": "cargo test --workspace",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "cargo-clippy",
+          "command": "cargo clippy --workspace --all-targets -- -D warnings",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "cargo-fmt",
+          "command": "cargo fmt --check",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "ui",
+          "command": "cd ui && npm run typecheck && npm test && npm run build",
+          "exit": 0,
+          "pass": true
+        }
+      ],
+      "gradeResult": {
+        "phaseId": "store-lease-tracking-migration",
+        "dimensionScores": [
+          {
+            "dimensionId": "old-vault-leases-come-back-held",
+            "score": 9,
+            "pass": true,
+            "evidence": "held_lease_migration.rs: [..5] vault, raw-SQL leases 1,2 come back Held; v7 recorded once; replaced/removed records not re-marked; post-0007 lease has no record; import path covered."
+          },
+          {
+            "dimensionId": "tracking-row-mapping-round-trip",
+            "score": 9,
+            "pass": true,
+            "evidence": "lease_tracking_repository.rs: +/-/0 balances round-trip; raw row text/integer; unknown and incomplete state are Storage errors; upsert and remove leave billing_entry count unchanged."
+          },
+          {
+            "dimensionId": "uow-staging-and-rollback",
+            "score": 9,
+            "pass": true,
+            "evidence": "3 contract cases pass for in-memory and SqliteHarness; in-memory tracking is a Stage applied on commit; parts() unchanged."
+          },
+          {
+            "dimensionId": "migration-safety",
+            "score": 9,
+            "pass": true,
+            "evidence": "Only migrations/mod.rs changed among existing migrations; [Migration; 6] with v7 last; CHECK and no FK; no SQL in core or src-tauri; version asserts updated to 7."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "0007 marks Draft leases HELD and discard_lease does not yet remove tracking rows; next_id is MAX(id)+1, so discarding the top-id Draft lets a new lease inherit a stale HELD row until tracking-start-commands lands.",
+        "sizeChecks": [
+          {
+            "what": "billing_lease_tracking rows, one per lease",
+            "math": "~60 B x few hundred leases (estimate) = tens of KB",
+            "limit": "SQLite size; held_lease_ids Vec trivial",
+            "ok": true
+          }
+        ],
+        "simplerPath": ""
+      }
+    },
+    {
+      "phaseId": "post-due-rent-on-unlock",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-10T09:28:49Z",
+      "baseRef": "6810f31fb20e534a80c3f1b768789d3b62438939",
+      "baseDirty": true,
+      "notes": "already dirty at start (phases 1-2 + memory, uncommitted): crates/rentbook-core/src/application/contract.rs crates/rentbook-core/src/application/error.rs crates/rentbook-core/src/application/unit_of_work.rs crates/rentbook-core/src/billing/application/mod.rs crates/rentbook-core/src/billing/application/ports.rs crates/rentbook-core/src/billing/application/rent_poster.rs crates/rentbook-core/src/billing/domain/errors.rs crates/rentbook-core/src/billing/domain/mod.rs crates/rentbook-core/tests/arrears.rs crates/rentbook-core/tests/rent_poster_properties.rs crates/rentbook-store/src/lib.rs crates/rentbook-store/src/migrations/mod.rs crates/rentbook-store/src/unit_of_work.rs crates/rentbook-store/tests/lease_repository.rs crates/rentbook-store/tests/ledger_repository.rs crates/rentbook-store/tests/unit_of_work_contract.rs docs/roadmaps/rentbook/blockers.md docs/roadmaps/rentbook/decisions.md docs/roadmaps/rentbook/discoveries.md docs/roadmaps/rentbook/state.md crates/rentbook-core/src/billing/application/fake_tracking.rs crates/rentbook-core/src/billing/application/tracking_start.rs crates/rentbook-core/src/billing/domain/lease_tracking.rs crates/rentbook-store/src/lease_tracking_repository.rs crates/rentbook-store/src/migrations/0007_billing_lease_tracking.sql crates/rentbook-store/tests/held_lease_migration.rs crates/rentbook-store/tests/lease_tracking_repository.rs docs/roadmaps/rentbook/MAP.md docs/roadmaps/rentbook/archive/discoveries-landed.md docs/roadmaps/rentbook/horizons/horizon-17-rent-posting-and-payments-roadmap.json docs/roadmaps/rentbook/horizons/horizon-17-rent-posting-and-payments-roadmap.md docs/roadmaps/rentbook/horizons/horizon-17-rent-posting-and-payments-roadmap.rev0.json docs/roadmaps/rentbook/horizons/horizon-17-rent-posting-and-payments-roadmap.rev0.md docs/roadmaps/rentbook/horizons/horizon-17-rent-posting-and-payments-roadmap.review.md docs/roadmaps/rentbook/horizons/horizon-17-rent-posting-and-payments-roadmap.status.json docs/roadmaps/rentbook/horizons/horizon-17-rent-posting-and-payments-roadmap.status.last_good.json  || Changed: src-tauri/src/session.rs, src-tauri/src/commands/billing.rs (new), src-tauri/src/commands/mod.rs, src-tauri/src/lib.rs, src-tauri/build.rs, src-tauri/capabilities/default.json, src-tauri/tests/commands.rs (25->26), src-tauri/tests/rent_posting_commands.rs (new), src-tauri/tests/leasing_refusals.rs, src-tauri/tests/lease_lifecycle_commands.rs, ui/src/ipc/contract.ts, src-tauri/permissions/autogenerated/post_due_rent.toml (generated by tauri build, same as the other committed autogenerated permission files). Change: Session::open runs post_due_rent in a second store.run after activation; posting_warning maps a failure to an id-free warning joined into activation_warning (Opened unchanged); new post_due_rent command returns {posted}. Old tests: lifecycle rent-change test now changes rent while Signed then activates (asserts unchanged); refusals retroactive test pins today to 2026-02-10 and checks unlock charged 2026-02 instead of hand-building a clashing ledger. || Post-grade: moved the monthlyRent comment in contract.ts back above OverviewSummaryDto (grader nit; typecheck green).",
+      "unplannedFiles": [
+        "src-tauri/permissions/autogenerated/post_due_rent.toml"
+      ],
+      "completedAt": "2026-12-10T09:34:37Z",
+      "gateRun": "cargo-test: pass; cargo-clippy: pass; cargo-fmt: pass; ui typecheck+test+build: pass",
+      "gradeResult": {
+        "phaseId": "post-due-rent-on-unlock",
+        "dimensionScores": [
+          {
+            "dimensionId": "ac-command-posts-once",
+            "score": 9,
+            "pass": true,
+            "evidence": "inv_b2 test: relock, post_due_rent_in twice -> posted 0 both; relock again; charged_periods == 2026-01..2026-05 exactly; unique index 0003_billing.sql:20 kept."
+          },
+          {
+            "dimensionId": "unlock-never-blocked-by-posting",
+            "score": 9,
+            "pass": true,
+            "evidence": "Posting is its own store.run after activation; result goes to posting_warning (no ?); unit tests cover Ok(0/1/80)=None, id-free Err, joined warnings; Opened unchanged."
+          },
+          {
+            "dimensionId": "posting-keeps-leases-and-old-tests",
+            "score": 8,
+            "pass": true,
+            "evidence": "Status-unchanged test over holdover/Active/Signed/Draft; Locked refusal; refusals test keeps both asserts with today pinned; lifecycle test removes no assert but now changes rent while Signed instead of moving the month later."
+          },
+          {
+            "dimensionId": "interface-calls-core-through-uow",
+            "score": 9,
+            "pass": true,
+            "evidence": "Both call sites use tx.rent_posting() + RepositoryLeaseTerms; no SQL/rusqlite in src-tauri/src; DTO serializes {posted}; error.rs unchanged. Posting closure duplicated in session.rs and billing.rs."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "The posting store.run closure is copied in session.rs and commands/billing.rs and can drift; the lifecycle rent-change test now changes rent on a Signed lease, so a begun-month change on an Active lease is covered only by its refusal.",
+        "answers": {
+          "rightProblem": "Every Unlocked entry goes through open(), which now posts after activation; the command reruns the same use case.",
+          "simplest": "One new file and two small free functions; no new ports or Opened fields. Only the duplicated closure could be shared.",
+          "reliable": "Separate transaction after activation; idempotent via core check + unique index, proven by inv_b2; errors logged to stderr.",
+          "fitsRepo": "Mirrors the h10 activation_warning pattern and the commands/leases.rs use_cases alias; registered in all three command lists (25->26)."
+        },
+        "sizeChecks": [
+          {
+            "what": "RentCharge rows appended per lease by unlock posting",
+            "math": "100 leases x 120 months = 12,000 rows x ~100 B ~= 1.2 MB",
+            "limit": "SQLite database; per-unlock work is in-memory per ledger",
+            "ok": true
+          }
+        ],
+        "lessonsApplied": [],
+        "evidence": [
+          "src-tauri/src/session.rs",
+          "src-tauri/src/commands/billing.rs",
+          "src-tauri/tests/rent_posting_commands.rs",
+          "crates/rentbook-store/src/migrations/0003_billing.sql:20"
+        ]
+      }
+    },
+    {
+      "phaseId": "tracking-start-commands",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-10T09:36:04.297410+00:00",
+      "baseRef": "6810f31fb20e534a80c3f1b768789d3b62438939",
+      "baseDirty": true,
+      "notes": "Changed: src-tauri/src/commands/leases.rs (DraftLeaseTerms {flatten LeaseTerms, trackingStart, openingBalance} with From<LeaseTerms>; draft_lease_in takes impl Into<DraftLeaseTerms> and records the Pending tracking in the same store.run; discard_lease_in removes the tracking record; list_leases_in sets needsTrackingStart from held_lease_ids; parse_date/iso_date/installation_money pub(super)), src-tauri/src/commands/billing.rs (set_tracking_start command + set_tracking_start_in, openingBalance Option -> 0), src-tauri/src/error.rs (3 ErrorKinds appended + billing_refusal), build.rs/lib.rs/capabilities (registration), tests/commands.rs (count 26->27, LeaseRowDto literals), new tests/tracking_start_commands.rs (14 tests), ui/src/ipc/contract.ts (DraftLeaseTerms, set_tracking_start, needsTrackingStart, ERROR_KINDS), leaseFixture.ts + 3 ui test literals. lease_lifecycle_commands.rs / leasing_refusals.rs / rent_posting_commands.rs needed no change because draft_lease_in accepts impl Into<DraftLeaseTerms>. Files already dirty at start (uncommitted h17 phases 0-2): build.rs, capabilities/default.json, commands/mod.rs, lib.rs, tests/commands.rs, contract.ts, commands/billing.rs (untracked).",
+      "unplannedFiles": [
+        "src-tauri/permissions/autogenerated/set_tracking_start.toml (generated by tauri-build from build.rs COMMANDS)"
+      ],
+      "gateRun": "cargo fmt --check; cargo clippy --workspace --all-targets -- -D warnings; cargo test --workspace; cd ui && npm run typecheck && npm test && npm run build — all green (grader helper)",
+      "completedAt": "2026-12-10T09:42:26.176035+00:00",
+      "gradeResult": {
+        "phaseId": "tracking-start-commands",
+        "dimensionScores": [
+          {
+            "dimensionId": "ac-entered-lease-posts-no-past-rent",
+            "score": 9,
+            "pass": true,
+            "evidence": "2-year-old lease, trackingStart=current period, OB 0: exactly 1 RentCharge, OB 0, no arrears row; camelCase JSON deserialize test; no-field lease billed from term.start"
+          },
+          {
+            "dimensionId": "held-rows-and-set-once",
+            "score": 9,
+            "pass": true,
+            "evidence": "old vault (migrations()[..5]) lists needsTrackingStart true, fresh draft false; inv_b10 second call TrackingStartAlreadySet; BeforeTermStart/InFuture/Validation; id-free messages"
+          },
+          {
+            "dimensionId": "one-transaction-and-discard-cleanup",
+            "score": 9,
+            "pass": true,
+            "evidence": "tracking written in same store.run as draft (refusal leaves no Draft); discard removes record, reused id posts from own term.start; renewal takes plain LeaseTerms; no SQL in src-tauri/src"
+          },
+          {
+            "dimensionId": "refusal-mapping-stays-redacted",
+            "score": 9,
+            "pass": true,
+            "evidence": "3 kinds appended; billing_refusal maps only those; NonPositivePayment/OpeningBalanceNotFirst -> Domain generic text; contract.ts + 4 ui literals updated, ui gates green"
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "list_leases_in builds rows with lease_row (needs_tracking_start: false) then overwrites the field, unlike has_pending_renewal which is a parameter; a future lease_row caller could forget the override.",
+        "sizeChecks": [
+          {
+            "what": "held lease-id set per list_leases call",
+            "math": "8 B x <1000 leases ~ <8 KB",
+            "limit": "process memory",
+            "ok": true
+          },
+          {
+            "what": "one tracking row per tracked lease",
+            "math": "bounded by lease count (<1000)",
+            "limit": "SQLite",
+            "ok": true
+          }
+        ],
+        "simplerPath": ""
+      }
+    },
+    {
+      "phaseId": "tracking-start-ui",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-10T10:40:06+00:00",
+      "baseRef": "6810f31fb20e534a80c3f1b768789d3b62438939",
+      "baseDirty": true,
+      "notes": "Changed: ui/src/screens/LeasesScreen.tsx (inline DraftForm removed -> 531 lines; 'setTrackingStart' Panel kind via SlideOver+submitPanel; Held rows get 'Needs tracking start' pill + 'Set tracking start' button from needsTrackingStart; PostRentButton mounted under the title; draft refusals go through trackingStartRefusal then refusalText), new ui/src/screens/DraftLeaseForm.tsx (moved DraftForm + optional tracking start/opening balance, sent only when filled, Credit negated after toMinorUnits), new TrackingStartForm.tsx (TrackingStartFields, openingBalanceMinor, trackingStartRefusal, panel form; blank amount -> null), new PostRentButton.tsx (post_due_rent, shows Rust count/refusal, disabled + ref guard while running), leases.css (+54 lines: pill-needs-tracking, tracking-start fieldset, post-rent), new TrackingStartPanels.test.tsx (18 tests), new PostRentButton.test.tsx (7 tests). LeasesScreen.test.tsx unchanged. Files already dirty at start: ui/src/ipc/contract.ts, leaseFixture.ts and other uncommitted h17 phase 0-3 files (not touched).",
+      "completedAt": "2026-12-10T10:44:24+00:00",
+      "gateRun": "cd ui && npm run typecheck && npm test && npm run build; cargo test --workspace; cargo clippy --workspace --all-targets -- -D warnings; cargo fmt --check — all green (grader helper)",
+      "gradeResult": {
+        "phaseId": "tracking-start-ui",
+        "dimensionScores": [
+          {
+            "dimensionId": "draft-form-sends-exact-fields",
+            "score": 9,
+            "pass": true,
+            "evidence": "500 Owed 50000, Credit -50000, 0 -> 0 (no -0); blank omits both keys; -500/1,000/abc/5.555 refused with no call; LeasesScreen.test.tsx unchanged"
+          },
+          {
+            "dimensionId": "held-row-affordances",
+            "score": 9,
+            "pass": true,
+            "evidence": "pill+button only on needsTrackingStart row; panel sends {leaseId,trackingStart,openingBalance:-12050} then reloads; 3 refusals shown in open panel; setTrackingStart Panel kind via SlideOver"
+          },
+          {
+            "dimensionId": "post-rent-shows-rust-count",
+            "score": 9,
+            "pass": true,
+            "evidence": "posted 3/1/0 shown exactly; refusal shows alert, no count; double click -> one call, disabled while pending"
+          },
+          {
+            "dimensionId": "ui-layer-and-csp",
+            "score": 9,
+            "pass": true,
+            "evidence": "no style=/<style/new Date( in new files; rules in leases.css (208 lines); DraftForm moved; LeasesScreen.tsx 606 -> 531"
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": ".pill-needs-tracking repeats .pill-vacant's warn colours; draft form's 'amount needs a tracking start' check duplicates a rule Rust presumably also enforces.",
+        "sizeChecks": []
+      }
+    },
+    {
+      "phaseId": "payment-commands",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-10T12:35:14Z",
+      "baseRef": "6810f31fb20e534a80c3f1b768789d3b62438939",
+      "baseDirty": true,
+      "notes": "Changed: crates/rentbook-core/src/billing/application/lease_account.rs (new: Payment, PaymentSplit, PaymentAllocation, preview_payment, record_lease_payment + 8 core tests incl. inv_b12_*), billing/application/mod.rs, src-tauri/src/commands/billing.rs (preview_payment/record_payment + DTOs), src-tauri/src/error.rs (4 ErrorKinds + billing_refusal arms), lib.rs, build.rs, capabilities/default.json, tests/commands.rs (27->29), tests/payment_commands.rs (new, 12 tests), tests/tracking_start_commands.rs (mapping test no longer uses NonPositivePayment as a Domain example), ui/src/ipc/contract.ts. Amendment 1: date/amount/payer grouped into a Payment value (clippy too_many_arguments). baseDirty: phases 1-5 of this horizon are uncommitted, so git diff vs baseRef also shows their files.",
+      "amendments": [
+        {
+          "at": "2026-12-10T12:36:15Z",
+          "by": "execute",
+          "reason": "changes[0..1] give record_lease_payment 8 parameters (terms, ledgers, tracking, lease_id, date, amount, payer, today); clippy::too_many_arguments (limit 7) fails cargo clippy -D warnings (guard g6) and a lint-disable is forbidden. date/amount/payer are grouped into one Payment value, used by both functions so the preview runs the identical record_payment call.",
+          "grounding": "clippy default too-many-arguments-threshold = 7; no clippy.toml or allow(clippy::too_many_arguments) in the repo; guard g6 runs clippy --all-targets -D warnings",
+          "before": {
+            "changes": [
+              "In lease_account.rs add preview_payment(terms: &dyn LeaseTermsQuery, ledgers, tracking, lease_id, date, amount, today) -> PaymentSplit { allocations: Vec<{charge_id, period: Option<RentPeriod>, amount}>, credit: Money }. Before loading any ledger it refuses a Held lease with LeaseNeedsTrackingStart and a lease that terms.leases_to_post(today) does not list (Draft or Signed) with LeaseNotBilledYet (variant added in billing-lease-tracking-core). It then loads the ledger (or a new one in the amount's currency), applies any Pending opening balance with apply_pending_opening_balance, clones the ledger, calls record_payment on the clone, and reads the allocation records appended after the original allocations().len(), keeping only applied ones (Released records are filtered out), plus unallocated(new_id). period is None when the charge is a positive OpeningBalance.",
+              "Add record_lease_payment(terms, ledgers, tracking, lease_id, date, amount, payer, today) in the same module and declare the module in billing/application/mod.rs. It runs the same checks and steps on the real ledger, saves it, removes the tracking record if a Pending opening balance was applied, and returns the PaymentSplit actually saved. Other refusals come from the ledger: DatedBeforeOpeningBalance (before tracking start), NonPositivePayment and CurrencyMismatch.",
+              "Core unit tests in lease_account.rs cover preview == saved for a ledger with an OpeningBalance, charges and a partial payment (the allocation against a positive OpeningBalance has period None); the Held refusal; the LeaseNotBilledYet refusal on a Draft lease with nothing written; the currency mismatch; and a payment on a Pending lease leaving the OpeningBalance as entry 1 and the Payment as entry 2 with the record removed.",
+              "In commands/billing.rs add preview_payment(leaseId, amount, date) and record_payment(leaseId, amount, date, paidBy) (paidBy maps to the existing payer field), with DTOs. Call the core functions through the existing `use_cases` alias (preview_payment shares the core name, E0255 otherwise). They build Money in the installation currency, use parse_date/iso_date, and run in store.run through rent_posting(), passing RepositoryLeaseTerms(leases) and the session clock's today.",
+              "Append ErrorKinds LeaseNeedsTrackingStart, PaymentBeforeTrackingStart, NonPositivePayment and LeaseNotBilledYet, in that order, to error.rs and extend billing_refusal to map each from its BillingError variant. CurrencyMismatch and any other BillingError still map to Domain.",
+              "Register the two commands in build.rs, generate_handler! and capabilities, and bump the commands.rs count from 27 to 29.",
+              "Mirror the two commands, their arg keys, the PaymentSplit DTO ({ allocations: { chargeId, period: string | null, amount }[], credit }) and the four new ERROR_KINDS, in the same order, in contract.ts.",
+              "Write src-tauri/tests/payment_commands.rs. Cover: preview then record give identical allocations, oldest charge first, with the remainder as Credit; a preview leaves the stored ledger and a Pending record unchanged; a Held lease is refused; a Draft is refused with LeaseNotBilledYet and no ledger is created, and after discarding the Draft a new lease reusing its id is still refused with nothing inherited; a payment before the tracking start is refused; amount 0 is refused; the handoff: open an old vault built with migrations()[..5] holding an Active lease, call set_tracking_start (record becomes Pending), call record_payment before post_due_rent, assert through tx.rent_posting() that the OpeningBalance is entry 1 and the Payment entry 2, then post_due_rent_in succeeds with exactly one OpeningBalance.",
+              "Name the new rule INV-B12 (no payment is recorded or previewed on a Held lease or a lease not yet billed, i.e. Draft or Signed) and name its core refusal tests inv_b12_held_lease_refuses_payment and inv_b12_unbilled_lease_refuses_payment."
+            ]
+          },
+          "after": {
+            "changes": [
+              "In lease_account.rs add preview_payment(terms: &dyn LeaseTermsQuery, ledgers, tracking, lease_id, payment: Payment { date, amount, payer }, today) -> PaymentSplit { allocations: Vec<{charge_id, period: Option<RentPeriod>, amount}>, credit: Money }. Refusals, ledger load, Pending opening balance (applied via apply_pending_opening_balance on a scratch copy of the tracking record so storage is untouched), clone + record_payment on the clone, Applied-only allocations after the original len(), credit = unallocated(new_id) — all as planned; period is None for a positive OpeningBalance.",
+              "Add record_lease_payment(terms, ledgers, tracking, lease_id, payment: Payment, today) in the same module (Payment { date, amount, payer } replaces the three separate date/amount/payer parameters) and declare the module in billing/application/mod.rs. It runs the same checks and steps on the real ledger, saves it, removes the tracking record if a Pending opening balance was applied, and returns the PaymentSplit actually saved. Other refusals come from the ledger: DatedBeforeOpeningBalance, NonPositivePayment and CurrencyMismatch.",
+              "Core unit tests in lease_account.rs cover preview == saved for a ledger with an OpeningBalance, charges and a partial payment (the allocation against a positive OpeningBalance has period None); the Held refusal; the LeaseNotBilledYet refusal on a Draft lease with nothing written; the currency mismatch; and a payment on a Pending lease leaving the OpeningBalance as entry 1 and the Payment as entry 2 with the record removed.",
+              "In commands/billing.rs add preview_payment(leaseId, amount, date) and record_payment(leaseId, amount, date, paidBy) (paidBy maps to the existing payer field), with DTOs. Call the core functions through the existing `use_cases` alias (preview_payment shares the core name, E0255 otherwise). They build Money in the installation currency, use parse_date/iso_date, and run in store.run through rent_posting(), passing RepositoryLeaseTerms(leases) and the session clock's today.",
+              "Append ErrorKinds LeaseNeedsTrackingStart, PaymentBeforeTrackingStart, NonPositivePayment and LeaseNotBilledYet, in that order, to error.rs and extend billing_refusal to map each from its BillingError variant. CurrencyMismatch and any other BillingError still map to Domain.",
+              "Register the two commands in build.rs, generate_handler! and capabilities, and bump the commands.rs count from 27 to 29.",
+              "Mirror the two commands, their arg keys, the PaymentSplit DTO ({ allocations: { chargeId, period: string | null, amount }[], credit }) and the four new ERROR_KINDS, in the same order, in contract.ts.",
+              "Write src-tauri/tests/payment_commands.rs. Cover: preview then record give identical allocations, oldest charge first, with the remainder as Credit; a preview leaves the stored ledger and a Pending record unchanged; a Held lease is refused; a Draft is refused with LeaseNotBilledYet and no ledger is created, and after discarding the Draft a new lease reusing its id is still refused with nothing inherited; a payment before the tracking start is refused; amount 0 is refused; the handoff: open an old vault built with migrations()[..5] holding an Active lease, call set_tracking_start (record becomes Pending), call record_payment before post_due_rent, assert through tx.rent_posting() that the OpeningBalance is entry 1 and the Payment entry 2, then post_due_rent_in succeeds with exactly one OpeningBalance.",
+              "Name the new rule INV-B12 (no payment is recorded or previewed on a Held lease or a lease not yet billed, i.e. Draft or Signed) and name its core refusal tests inv_b12_held_lease_refuses_payment and inv_b12_unbilled_lease_refuses_payment."
+            ]
+          }
+        }
+      ],
+      "unplannedFiles": [
+        "src-tauri/tests/tracking_start_commands.rs"
+      ],
+      "completedAt": "2026-12-10T12:44:34Z",
+      "gradeResult": {
+        "phaseId": "payment-commands",
+        "overallPass": true,
+        "dimensionScores": [
+          {
+            "dimensionId": "preview-equals-saved-and-writes-nothing",
+            "score": 10,
+            "pass": true,
+            "evidence": "pay() clones and calls record_payment on the clone; preview==record proven on part-paid charge AND with pre-existing Credit (the named 10 extra); stored ledger/tracking unchanged after preview"
+          },
+          {
+            "dimensionId": "payment-refusals-typed-and-id-free",
+            "score": 9,
+            "pass": true,
+            "evidence": "Held/LeaseNotBilledYet checked before ledger load; Held, Draft, Signed, discard-reuse, before-start, 0/-ve all tested with id-free messages; mapping by variant; not 10: CurrencyMismatch and discard-reuse each tested at one level only"
+          },
+          {
+            "dimensionId": "pending-opening-balance-handoff",
+            "score": 10,
+            "pass": true,
+            "evidence": "old-vault test: OB entry 1, Payment entry 2, record gone, posting then succeeds with one OB; same handoff pinned in core (both proofs = 10 bar)"
+          },
+          {
+            "dimensionId": "payment-split-shape",
+            "score": 9,
+            "pass": true,
+            "evidence": "slice from original len, Applied filter, period None for OB, credit == unallocated, JSON period null asserted; not 10: no dedicated Released-record test"
+          },
+          {
+            "dimensionId": "core-uses-ports-command-adapts",
+            "score": 9,
+            "pass": true,
+            "evidence": "core imports only crate/time; commands use use_cases alias, RepositoryLeaseTerms, installation currency, blank paidBy -> None; clippy clean"
+          }
+        ]
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "error.rs maps every BillingError::DatedBeforeOpeningBalance to a payment-only message; a later write-off/adjustment command raising it would be told 'a payment cannot be dated...'.",
+        "sizeChecks": [
+          {
+            "what": "ledger rows per lease loaded+cloned per preview/record",
+            "math": "~3 rows/month x 12 x 50 years ~ 1,800 rows, well under 1 MB",
+            "limit": "process memory",
+            "ok": true
+          }
+        ],
+        "simplerPath": ""
+      },
+      "gateRun": "cargo test --workspace; cargo clippy --workspace --all-targets -- -D warnings; cargo fmt --check; cd ui && npm run typecheck && npm test && npm run build"
+    },
+    {
+      "phaseId": "record-payment-panel",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-10T13:06:19Z",
+      "baseRef": "6810f31fb20e534a80c3f1b768789d3b62438939",
+      "baseDirty": true,
+      "notes": "Base dirty: 67 paths from earlier uncommitted h17 phases; of this phase's files only ui/src/screens/LeasesScreen.tsx was already dirty (tracking-start-ui changes). Changed: ui/src/screens/RecordPaymentForm.tsx (new), ui/src/screens/RecordPaymentForm.test.tsx (new), ui/src/styles/screens/ledger.css (new), ui/src/styles/index.css, ui/src/screens/LeasesScreen.tsx (recordPayment Panel kind, row button on Active/Ended not needing tracking start, SlideOver mount). RecordPaymentForm owns Amount/Date/Paid by, calls preview_payment and shows the split as returned (null period = Opening balance), clears it on any edit and ignores a preview answered after an edit; save goes through LeasesScreen submitPanel -> record_payment.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-10T13:09:16Z",
+      "gateRun": [
+        {
+          "name": "ui-typecheck",
+          "command": "cd ui && npm run typecheck",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "ui-test",
+          "command": "cd ui && npm test",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "ui-build",
+          "command": "cd ui && npm run build",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "cargo-test",
+          "command": "cargo test --workspace",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "cargo-clippy",
+          "command": "cargo clippy --workspace --all-targets -- -D warnings",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "cargo-fmt",
+          "command": "cargo fmt --check",
+          "exit": 0,
+          "pass": true
+        }
+      ],
+      "gradeResult": {
+        "phaseId": "record-payment-panel",
+        "dimensionScores": [
+          {
+            "dimensionId": "preview-then-save-flow",
+            "score": 10,
+            "pass": true,
+            "evidence": "Preview args, formatted rows and credit tested; each field edit clears preview; save sends paidBy, closes and reloads; blank payer null. 10 over 9: stale-answer guard with its own test."
+          },
+          {
+            "dimensionId": "preview-is-display-only",
+            "score": 9,
+            "pass": true,
+            "evidence": "No arithmetic on returned amounts; order preserved and tested; null period = Opening balance tested; types from contract.ts. 9: 'No open charges.' branch untested."
+          },
+          {
+            "dimensionId": "payment-refusals-shown-in-panel",
+            "score": 10,
+            "pass": true,
+            "evidence": "All four kinds tested from both preview and save; dialog stays open with values kept; no allocation on refused preview — meets the 10 bar."
+          },
+          {
+            "dimensionId": "record-payment-row-action-and-csp",
+            "score": 10,
+            "pass": true,
+            "evidence": "canRecordPayment = Active||Ended && !needsTrackingStart; parameterized test over all five statuses incl. Cancelled — meets the 10 bar; Panel kind + SlideOver; ledger.css imported; no inline styles."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "A preview refusal arriving after an edit is still shown, and an edit does not clear the refusal alert, so it can describe values already changed. Minor; no wrong-money risk.",
+        "sizeChecks": [],
+        "lessonsApplied": []
+      }
+    },
+    {
+      "phaseId": "record-payment-slice",
+      "status": "dropped",
+      "attempts": 0,
+      "notes": "Revision 1: split into payment-commands + record-payment-panel (16 files / 6 inputs over the small-slice limit)."
+    },
+    {
+      "phaseId": "lease-ledger-slice",
+      "status": "dropped",
+      "attempts": 0,
+      "notes": "Revision 1: moved to horizon 18 by the user (keeps horizon at 7 phases; was itself 12 files / 5 inputs)."
+    }
+  ]
+}

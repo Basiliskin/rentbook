@@ -4,7 +4,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use rentbook_core::application::{AppError, UnitOfWorkTransaction};
-use rentbook_core::leasing::application::{activate_due_leases, LeaseRepository};
+use rentbook_core::billing::application::post_due_rent;
+use rentbook_core::leasing::application::{
+    activate_due_leases, LeaseRepository, RepositoryLeaseTerms,
+};
+use rentbook_core::leasing::domain::LeasingEvent;
 use rentbook_core::shared::{Clock, Currency, LeaseId};
 use rentbook_store::SqliteUnitOfWork;
 use rentbook_vault::{
@@ -39,8 +43,8 @@ pub enum SessionStatus {
     Unlocked,
 }
 
-/// What opening the vault reports besides success. A failed lease activation never keeps the
-/// vault closed; it comes back here as a message to show.
+/// What opening the vault reports besides success. A failed lease activation or rent posting
+/// never keeps the vault closed; it comes back here as a message to show.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Opened {
@@ -49,6 +53,8 @@ pub struct Opened {
 
 const ACTIVATION_WARNING: &str =
     "Leases due to start could not be marked active. Your records are open; lock and unlock to try again.";
+
+const POSTING_WARNING: &str = "Rent could not be posted; use Post rent on the Leases page.";
 
 struct SharedClock(Arc<dyn ActivityClock>);
 
@@ -267,11 +273,16 @@ impl Session {
 
     fn open(&self, state: &mut SessionState, vault: UnlockedVault) -> Opened {
         *state = SessionState::Unlocked(vault);
-        let activation_warning = match state {
-            SessionState::Unlocked(vault) => self.activate_due_leases(vault),
-            _ => None,
+        let warnings = match state {
+            SessionState::Unlocked(vault) => [
+                self.activate_due_leases(vault),
+                posting_warning(self.post_due_rent(vault)),
+            ],
+            _ => [None, None],
         };
-        Opened { activation_warning }
+        Opened {
+            activation_warning: join_warnings(warnings),
+        }
     }
 
     fn activate_due_leases(&self, vault: &mut UnlockedVault) -> Option<String> {
@@ -287,6 +298,23 @@ impl Session {
             &[],
         );
         activation_warning(run)
+    }
+
+    /// Runs after activation, in its own transaction, so newly active leases are billed on this
+    /// unlock and a posting failure leaves activation in place.
+    fn post_due_rent(&self, vault: &mut UnlockedVault) -> Result<usize, AppError> {
+        let clock = &*self.date_clock;
+        let currency = vault.installation_currency();
+        let mut store = SqliteUnitOfWork::new(vault.connection_mut(), currency);
+        store.run(
+            |tx| {
+                let (leases, ledgers, tracking) = tx.rent_posting();
+                let posted =
+                    post_due_rent(&RepositoryLeaseTerms(leases), ledgers, tracking, clock)?;
+                Ok((posted, Vec::<LeasingEvent>::new()))
+            },
+            &[],
+        )
     }
 }
 
@@ -334,6 +362,21 @@ fn activation_warning(run: Result<Vec<SkippedLease>, AppError>) -> Option<String
         Ok(skipped) if skipped.is_empty() => None,
         Ok(skipped) => Some(skipped_warning(&skipped)),
     }
+}
+
+fn posting_warning(run: Result<usize, AppError>) -> Option<String> {
+    match run {
+        Ok(_) => None,
+        Err(error) => {
+            eprintln!("rentbook: rent posting failed: {error}");
+            Some(POSTING_WARNING.to_owned())
+        }
+    }
+}
+
+fn join_warnings(warnings: [Option<String>; 2]) -> Option<String> {
+    let present: Vec<String> = warnings.into_iter().flatten().collect();
+    (!present.is_empty()).then(|| present.join(" "))
 }
 
 fn skipped_warning(skipped: &[SkippedLease]) -> String {
@@ -409,6 +452,49 @@ mod tests {
         assert!(warning.contains("unit Garden flat (Invented Tenant, Second Invented)"));
         assert!(warning.contains("unit Rooftop (Third Invented)"));
         assert!(warning.contains("End lease"));
+    }
+
+    #[test]
+    fn a_successful_posting_run_has_no_warning_whatever_it_posted() {
+        for posted in [0, 1, 80] {
+            assert_eq!(posting_warning(Ok(posted)), None);
+        }
+    }
+
+    #[test]
+    fn a_failed_posting_run_points_to_post_rent_without_ids_or_storage_details() {
+        let warning = posting_warning(Err(AppError::HandlerFailed(
+            "lease 42 at /tmp/vault".into(),
+        )))
+        .unwrap();
+
+        assert!(warning.contains("Post rent"));
+        assert!(!warning.chars().any(|c| c.is_ascii_digit()));
+        assert!(!warning.contains('/'));
+        assert!(!warning.contains("HandlerFailed"));
+    }
+
+    #[test]
+    fn activation_and_posting_failures_are_both_reported_in_one_warning() {
+        let warning = join_warnings([
+            activation_warning(Err(AppError::HandlerFailed("disk gone".into()))),
+            posting_warning(Err(AppError::HandlerFailed("disk gone".into()))),
+        ])
+        .unwrap();
+
+        assert!(warning.contains(ACTIVATION_WARNING));
+        assert!(warning.contains(POSTING_WARNING));
+    }
+
+    #[test]
+    fn only_the_posting_failure_is_reported_when_activation_was_clean() {
+        let warning = join_warnings([
+            None,
+            posting_warning(Err(AppError::HandlerFailed("x".into()))),
+        ]);
+
+        assert_eq!(warning.as_deref(), Some(POSTING_WARNING));
+        assert_eq!(join_warnings([None, None]), None);
     }
 
     #[test]

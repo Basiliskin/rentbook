@@ -51,6 +51,13 @@ export const ERROR_KINDS = [
   "RenewalOnDifferentUnit",
   "RenewalAlreadyPending",
   "RenewalStartsInPast",
+  "TrackingStartBeforeTermStart",
+  "TrackingStartInFuture",
+  "TrackingStartAlreadySet",
+  "LeaseNeedsTrackingStart",
+  "PaymentBeforeTrackingStart",
+  "NonPositivePayment",
+  "LeaseNotBilledYet",
 ] as const;
 export type ErrorKind = (typeof ERROR_KINDS)[number];
 
@@ -130,6 +137,7 @@ export interface LeaseRowDto {
   renewalStart: string | null;
   renewalEnd: string | null;
   hasPendingRenewal: boolean;
+  needsTrackingStart: boolean;
 }
 
 // Display only: building the summary never changes a lease.
@@ -150,6 +158,24 @@ export type AttentionItemDto =
       tenantNames: string[];
       daysLeft: number;
     };
+
+export interface PostRentResultDto {
+  posted: number;
+}
+
+// Computed by the core: the charges a payment settles, oldest first, and what is left as credit.
+// Amounts are integer minor units in the installation currency; period is `YYYY-MM`, null for
+// an opening balance.
+export interface PaymentAllocationDto {
+  chargeId: number;
+  period: string | null;
+  amount: number;
+}
+
+export interface PaymentSplitDto {
+  allocations: PaymentAllocationDto[];
+  credit: number;
+}
 
 // monthlyRent is integer minor units in `currency`.
 export interface OverviewSummaryDto {
@@ -172,6 +198,13 @@ export interface LeaseTerms {
   deposit: number;
 }
 
+// For a lease already running when entered: the day billing starts and the balance carried in,
+// in signed minor units (positive owed, negative credit).
+export interface DraftLeaseTerms extends LeaseTerms {
+  trackingStart?: string;
+  openingBalance?: number;
+}
+
 // Argument keys are camelCase: Tauri 2 renames snake_case Rust parameters by default.
 export interface Commands {
   session_state: { args: NoArgs; result: SessionStatus };
@@ -191,7 +224,7 @@ export interface Commands {
   add_tenant: { args: TenantFields; result: number };
   edit_tenant: { args: { tenantId: number } & TenantFields; result: void };
   list_leases: { args: NoArgs; result: LeaseRowDto[] };
-  draft_lease: { args: { terms: LeaseTerms }; result: number };
+  draft_lease: { args: { terms: DraftLeaseTerms }; result: number };
   draft_renewal: { args: { priorLeaseId: number; terms: LeaseTerms }; result: number };
   sign_lease: { args: { leaseId: number }; result: void };
   cancel_lease: { args: { leaseId: number }; result: void };
@@ -202,6 +235,19 @@ export interface Commands {
     result: void;
   };
   get_overview_summary: { args: NoArgs; result: OverviewSummaryDto };
+  post_due_rent: { args: NoArgs; result: PostRentResultDto };
+  set_tracking_start: {
+    args: { leaseId: number; trackingStart: string; openingBalance: number | null };
+    result: void;
+  };
+  preview_payment: {
+    args: { leaseId: number; amount: number; date: string };
+    result: PaymentSplitDto;
+  };
+  record_payment: {
+    args: { leaseId: number; amount: number; date: string; paidBy: string | null };
+    result: PaymentSplitDto;
+  };
 }
 
 export type CommandName = keyof Commands;
@@ -236,6 +282,10 @@ export const COMMAND_ARG_KEYS: {
   end_lease: ["leaseId", "actualEnd"],
   change_rent: ["leaseId", "effectiveFrom", "amountMinor"],
   get_overview_summary: [],
+  post_due_rent: [],
+  set_tracking_start: ["leaseId", "trackingStart", "openingBalance"],
+  preview_payment: ["leaseId", "amount", "date"],
+  record_payment: ["leaseId", "amount", "date", "paidBy"],
 };
 
 export function isCommandError(value: unknown): value is CommandError {

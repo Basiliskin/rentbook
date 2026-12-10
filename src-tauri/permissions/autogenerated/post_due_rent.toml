@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-post-due-rent"
+description = "Enables the post_due_rent command without any pre-configured scope."
+commands.allow = ["post_due_rent"]
+
+[[permission]]
+identifier = "deny-post-due-rent"
+description = "Denies the post_due_rent command without any pre-configured scope."
+commands.deny = ["post_due_rent"]

@@ -230,6 +230,7 @@ function lease(id: number, tenantIds: number[], displayStatus: LeaseDisplayStatu
     renewalStart: null,
     renewalEnd: null,
     hasPendingRenewal: false,
+    needsTrackingStart: false,
   };
 }
 

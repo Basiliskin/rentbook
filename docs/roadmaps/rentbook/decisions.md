@@ -108,3 +108,14 @@
 - 2026-12-09 | horizon 16 | Discard confirms with an inline typed phrase in the lease row ('discard lease N'), same pattern as Cancel; refusals show in the page-level alert like Cancel's — user-confirmed
 - 2026-12-09 | horizon 16 | Discard adds no invariant id: Draft-only discard is the existing Lease::can_discard (test can_discard_only_a_draft); INV-L19 stays the next free leasing id
 - 2026-12-09 | horizon 16 | Owed manual tauri:dev runs (h11-h16) are done by the user outside the horizons; planning continues without waiting for them — user-confirmed
+- 2026-12-10 | horizon 17 | A Billing-owned LeaseTracking record per lease (Held | Pending(tracking start, opening balance)) in table billing_lease_tracking (migration 0007); Leasing gets no tracking field — user-confirmed
+- 2026-12-10 | horizon 17 | Leases existing before migration 0007 are Held: posting skips them, rows show needs tracking start, set_tracking_start works only while Held and the ledger is empty — user-confirmed
+- 2026-12-10 | horizon 17 | A new lease's tracking start + opening balance wait as Pending until first post or payment writes the OpeningBalance first; discard_lease deletes the record; no ledger at entry — user-confirmed
+- 2026-12-10 | horizon 17 | Tracking start must satisfy term.start <= tracking start <= today; a tracking start without an amount means opening balance 0; renewals take no opening balance — user-confirmed
+- 2026-12-10 | horizon 17 | Rent posts on every unlock after activation in its own transaction (all-or-nothing); a failure is joined into the unlock warning text, never an error; plus a Post rent button on Leases — user-confirmed
+- 2026-12-10 | horizon 17 | Payments: oldest-first only, 'Paid by' maps to payer (no note), preview = record_payment on a cloned ledger; refused on Held, Draft or Signed leases in the core — user-confirmed
+- 2026-12-10 | horizon 17 | INV-B11 = a Held lease gets no RentCharge; next free billing id is INV-B12
+- 2026-12-10 | horizon 17 | The ledger view shows a Pending opening balance as a marked first line, computed by the core and never stored — user-confirmed
+- 2026-12-10 | horizon 17 | Old-vault checks are automated (store + app tests over a vault built with the older migrations), replacing owed manual tauri:dev runs for that case — user-confirmed
+- 2026-12-10 | horizon 17 | Per-lease ledger view moved to horizon 18 (user, REPLAN rev 1); horizon 18 extends lease_account.rs, commands/billing.rs, ledger.css; h17 line on Pending opening-balance line still binds
+- 2026-12-10 | horizon 17 | INV-B12 = no payment is recorded or previewed on a Held or not-yet-billed (Draft/Signed) lease; next free billing id is INV-B13

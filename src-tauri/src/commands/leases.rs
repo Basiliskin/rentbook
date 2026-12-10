@@ -2,13 +2,13 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use rentbook_core::application::{AppError, UnitOfWorkTransaction};
-use rentbook_core::billing::application::LedgerLastPostedRentPeriod;
+use rentbook_core::billing::application::{record_new_lease_tracking, LedgerLastPostedRentPeriod};
 use rentbook_core::leasing::application::{self as use_cases, LeaseRepository};
 use rentbook_core::leasing::domain::{
     suggested_renewal_term, EndReason, Lease, LeaseStatus, LeasingError, LeasingEvent, NewLease,
 };
 use rentbook_core::properties::application::RepositoryUnitLookup;
-use rentbook_core::shared::{DateRange, LeaseId, Money, RentPeriod, TenantId, UnitId};
+use rentbook_core::shared::{Currency, DateRange, LeaseId, Money, RentPeriod, TenantId, UnitId};
 use rentbook_store::SqliteUnitOfWork;
 use serde::{Deserialize, Serialize};
 use tauri::async_runtime::spawn_blocking;
@@ -45,6 +45,7 @@ pub struct LeaseRowDto {
     pub renewal_start: Option<String>,
     pub renewal_end: Option<String>,
     pub has_pending_renewal: bool,
+    pub needs_tracking_start: bool,
 }
 
 /// The terms a landlord enters for a new lease. Amounts are integer minor units in the
@@ -61,6 +62,27 @@ pub struct LeaseTerms {
     pub deposit: i64,
 }
 
+/// A new lease's terms plus, for a lease already running before it is entered, the day billing
+/// starts and the balance carried in (signed minor units: positive owed, negative credit).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftLeaseTerms {
+    #[serde(flatten)]
+    pub terms: LeaseTerms,
+    pub tracking_start: Option<String>,
+    pub opening_balance: Option<i64>,
+}
+
+impl From<LeaseTerms> for DraftLeaseTerms {
+    fn from(terms: LeaseTerms) -> Self {
+        Self {
+            terms,
+            tracking_start: None,
+            opening_balance: None,
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn list_leases(
     session: State<'_, Arc<Session>>,
@@ -74,7 +96,7 @@ pub async fn list_leases(
 #[tauri::command]
 pub async fn draft_lease(
     session: State<'_, Arc<Session>>,
-    terms: LeaseTerms,
+    terms: DraftLeaseTerms,
 ) -> Result<u64, CommandError> {
     let session = Arc::clone(&session);
     spawn_blocking(move || draft_lease_in(&session, terms))
@@ -153,26 +175,73 @@ pub async fn change_rent(
 }
 
 /// Every lease, ordered by id, with status, holdover, rent and the suggested renewal term as
-/// of the session's today.
+/// of the session's today, and whether billing waits for its tracking start.
 pub fn list_leases_in(session: &Session) -> Result<Vec<LeaseRowDto>, CommandError> {
     session.with_store(|store, today| {
-        let mut leases = on_leases(store, |tx| Ok((tx.parts().0.all()?, Vec::new())))?;
+        let (mut leases, held) = on_leases(store, |tx| {
+            let leases = tx.parts().0.all()?;
+            let held: HashSet<LeaseId> =
+                tx.rent_posting().2.held_lease_ids()?.into_iter().collect();
+            Ok(((leases, held), Vec::new()))
+        })?;
         leases.sort_by_key(Lease::id);
         let pending = predecessors_with_pending_renewal(&leases);
         Ok(leases
             .iter()
-            .map(|lease| lease_row(lease, today, pending.contains(&lease.id())))
+            .map(|lease| {
+                let mut row = lease_row(lease, today, pending.contains(&lease.id()));
+                row.needs_tracking_start = held.contains(&lease.id());
+                row
+            })
             .collect())
     })
 }
 
-/// Drafts in the installation currency; the unit and tenant checks and the insert are one run.
-pub fn draft_lease_in(session: &Session, terms: LeaseTerms) -> Result<u64, CommandError> {
+/// Drafts in the installation currency; the unit and tenant checks, the insert and any tracking
+/// start are one run, so a refused tracking start leaves no Draft behind.
+pub fn draft_lease_in(
+    session: &Session,
+    terms: impl Into<DraftLeaseTerms>,
+) -> Result<u64, CommandError> {
+    let DraftLeaseTerms {
+        terms,
+        tracking_start,
+        opening_balance,
+    } = terms.into();
     let term = parse_term(&terms.start, &terms.end)?;
-    session.with_store(|store, _| {
+    let tracking_start = match (tracking_start, opening_balance) {
+        (Some(start), balance) => Some((parse_date(&start)?, balance.unwrap_or(0))),
+        (None, Some(_)) => {
+            return Err(CommandError::validation(
+                "enter a tracking start with the opening balance",
+            ))
+        }
+        (None, None) => None,
+    };
+    session.with_store(|store, today| {
+        let currency = store.installation();
+        let tracking_start = tracking_start
+            .map(|(start, minor)| {
+                Ok::<_, CommandError>((start, installation_money(minor, currency)?))
+            })
+            .transpose()?;
         draft_in(store, &terms, term, |tx, new| {
+            let (lease_id, term_start) = (new.id, new.term.start());
             let (leases, properties, tenants) = tx.lease_drafting();
-            use_cases::draft_lease(leases, &RepositoryUnitLookup(properties), tenants, new)
+            let events =
+                use_cases::draft_lease(leases, &RepositoryUnitLookup(properties), tenants, new)?;
+            if let Some((start, opening_balance)) = tracking_start {
+                let tracking = tx.rent_posting().2;
+                record_new_lease_tracking(
+                    tracking,
+                    lease_id,
+                    term_start,
+                    start,
+                    opening_balance,
+                    today,
+                )?;
+            }
+            Ok(events)
         })
     })
 }
@@ -218,11 +287,14 @@ pub fn cancel_lease_in(session: &Session, lease_id: u64) -> Result<(), CommandEr
     })
 }
 
-/// Only a Draft lease can be discarded; it is removed with its tenants and rent schedule.
+/// Only a Draft lease can be discarded; it is removed with its tenants, rent schedule and
+/// tracking start, so a later lease reusing its id inherits none of them.
 pub fn discard_lease_in(session: &Session, lease_id: u64) -> Result<(), CommandError> {
+    let lease_id = LeaseId::from_raw(lease_id);
     session.with_store(|store, _today| {
         on_leases(store, |tx| {
-            let events = use_cases::discard_lease(tx.parts().0, LeaseId::from_raw(lease_id))?;
+            let events = use_cases::discard_lease(tx.parts().0, lease_id)?;
+            tx.rent_posting().2.remove(lease_id)?;
             Ok(((), events))
         })
     })
@@ -278,7 +350,7 @@ fn draft_in(
     draft: impl FnOnce(&mut dyn UnitOfWorkTransaction, NewLease) -> Result<Vec<LeasingEvent>, AppError>,
 ) -> Result<u64, CommandError> {
     let currency = store.installation();
-    let money = |minor| Money::new(minor, currency, currency).map_err(|_| CommandError::internal());
+    let money = |minor| installation_money(minor, currency);
     let (rent, deposit) = (money(terms.rent)?, money(terms.deposit)?);
     on_leases(store, |tx| {
         let id = LeaseRepository::next_id(tx)?;
@@ -299,6 +371,10 @@ fn draft_in(
         let events = draft(tx, new)?;
         Ok((id.raw(), events))
     })
+}
+
+pub(super) fn installation_money(minor: i64, currency: Currency) -> Result<Money, CommandError> {
+    Money::new(minor, currency, currency).map_err(|_| CommandError::internal())
 }
 
 fn on_leases<T>(
@@ -337,6 +413,7 @@ fn lease_row(lease: &Lease, today: Date, has_pending_renewal: bool) -> LeaseRowD
         renewal_start: renewal.map(|range| iso_date(range.start())),
         renewal_end: renewal.map(|range| iso_date(range.end())),
         has_pending_renewal,
+        needs_tracking_start: false,
     }
 }
 
@@ -350,7 +427,7 @@ fn display_status(lease: &Lease) -> LeaseDisplayStatus {
     }
 }
 
-fn iso_date(date: Date) -> String {
+pub(super) fn iso_date(date: Date) -> String {
     format!(
         "{:04}-{:02}-{:02}",
         date.year(),
@@ -365,7 +442,7 @@ fn parse_term(start: &str, end: &str) -> Result<DateRange, CommandError> {
         .map_err(|_| AppError::from(LeasingError::TermStartNotBeforeEnd { start, end }).into())
 }
 
-fn parse_date(text: &str) -> Result<Date, CommandError> {
+pub(super) fn parse_date(text: &str) -> Result<Date, CommandError> {
     let invalid = || CommandError::validation("enter each date as YYYY-MM-DD");
     let mut parts = text.trim().splitn(3, '-');
     let mut next = || parts.next().ok_or_else(invalid);

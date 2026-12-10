@@ -1,0 +1,239 @@
+use std::sync::Arc;
+
+use rentbook_core::application::AppError;
+use rentbook_core::billing::application::{self as use_cases, Payment, PaymentSplit};
+use rentbook_core::leasing::application::RepositoryLeaseTerms;
+use rentbook_core::leasing::domain::LeasingEvent;
+use rentbook_core::shared::{FixedClock, LeaseId};
+use serde::Serialize;
+use tauri::async_runtime::spawn_blocking;
+use tauri::State;
+
+use super::join_failed;
+use super::leases::{installation_money, parse_date};
+use crate::error::CommandError;
+use crate::session::Session;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PostRentResultDto {
+    pub posted: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PaymentAllocationDto {
+    pub charge_id: u64,
+    pub period: Option<String>,
+    pub amount: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PaymentSplitDto {
+    pub allocations: Vec<PaymentAllocationDto>,
+    pub credit: i64,
+}
+
+impl From<PaymentSplit> for PaymentSplitDto {
+    fn from(split: PaymentSplit) -> Self {
+        Self {
+            allocations: split
+                .allocations
+                .into_iter()
+                .map(|allocation| PaymentAllocationDto {
+                    charge_id: allocation.charge_id.raw(),
+                    period: allocation.period.map(|period| period.to_string()),
+                    amount: allocation.amount.minor(),
+                })
+                .collect(),
+            credit: split.credit.minor(),
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn post_due_rent(
+    session: State<'_, Arc<Session>>,
+) -> Result<PostRentResultDto, CommandError> {
+    let session = Arc::clone(&session);
+    spawn_blocking(move || post_due_rent_in(&session))
+        .await
+        .map_err(join_failed)?
+}
+
+#[tauri::command]
+pub async fn set_tracking_start(
+    session: State<'_, Arc<Session>>,
+    lease_id: u64,
+    tracking_start: String,
+    opening_balance: Option<i64>,
+) -> Result<(), CommandError> {
+    let session = Arc::clone(&session);
+    spawn_blocking(move || {
+        set_tracking_start_in(&session, lease_id, &tracking_start, opening_balance)
+    })
+    .await
+    .map_err(join_failed)?
+}
+
+#[tauri::command]
+pub async fn preview_payment(
+    session: State<'_, Arc<Session>>,
+    lease_id: u64,
+    amount: i64,
+    date: String,
+) -> Result<PaymentSplitDto, CommandError> {
+    let session = Arc::clone(&session);
+    spawn_blocking(move || preview_payment_in(&session, lease_id, amount, &date))
+        .await
+        .map_err(join_failed)?
+}
+
+#[tauri::command]
+pub async fn record_payment(
+    session: State<'_, Arc<Session>>,
+    lease_id: u64,
+    amount: i64,
+    date: String,
+    paid_by: Option<String>,
+) -> Result<PaymentSplitDto, CommandError> {
+    let session = Arc::clone(&session);
+    spawn_blocking(move || record_payment_in(&session, lease_id, amount, &date, paid_by))
+        .await
+        .map_err(join_failed)?
+}
+
+/// Posts every rent charge due as of the session's today; a charge already posted is not
+/// posted again, so `posted` counts only new ones.
+pub fn post_due_rent_in(session: &Session) -> Result<PostRentResultDto, CommandError> {
+    session.with_store(|store, today| {
+        let clock = FixedClock::new(today);
+        let posted = store.run(
+            |tx| {
+                let (leases, ledgers, tracking) = tx.rent_posting();
+                let posted = use_cases::post_due_rent(
+                    &RepositoryLeaseTerms(leases),
+                    ledgers,
+                    tracking,
+                    &clock,
+                )?;
+                Ok((posted, Vec::<LeasingEvent>::new()))
+            },
+            &[],
+        )?;
+        Ok(PostRentResultDto { posted })
+    })
+}
+
+/// Gives a lease the migration left Held the day billing starts and the balance carried in
+/// (signed minor units; none means 0). Allowed once, before the lease's ledger has any entry.
+pub fn set_tracking_start_in(
+    session: &Session,
+    lease_id: u64,
+    tracking_start: &str,
+    opening_balance: Option<i64>,
+) -> Result<(), CommandError> {
+    let tracking_start = parse_date(tracking_start)?;
+    let lease_id = LeaseId::from_raw(lease_id);
+    session.with_store(|store, today| {
+        let opening_balance =
+            installation_money(opening_balance.unwrap_or(0), store.installation())?;
+        store.run(
+            |tx| {
+                let (leases, ledgers, tracking) = tx.rent_posting();
+                let lease = leases
+                    .get(lease_id)?
+                    .ok_or(AppError::LeaseNotFound(lease_id))?;
+                use_cases::set_tracking_start(
+                    tracking,
+                    &*ledgers,
+                    lease_id,
+                    lease.term().start(),
+                    tracking_start,
+                    opening_balance,
+                    today,
+                )?;
+                Ok(((), Vec::<LeasingEvent>::new()))
+            },
+            &[],
+        )?;
+        Ok(())
+    })
+}
+
+/// How a payment of `amount` (minor units, installation currency) on `date` would be split;
+/// nothing is stored.
+pub fn preview_payment_in(
+    session: &Session,
+    lease_id: u64,
+    amount: i64,
+    date: &str,
+) -> Result<PaymentSplitDto, CommandError> {
+    let date = parse_date(date)?;
+    let lease_id = LeaseId::from_raw(lease_id);
+    session.with_store(|store, today| {
+        let amount = installation_money(amount, store.installation())?;
+        let payment = Payment {
+            date,
+            amount,
+            payer: None,
+        };
+        let split = store.run(
+            |tx| {
+                let (leases, ledgers, tracking) = tx.rent_posting();
+                let split = use_cases::preview_payment(
+                    &RepositoryLeaseTerms(leases),
+                    &*ledgers,
+                    &*tracking,
+                    lease_id,
+                    payment,
+                    today,
+                )?;
+                Ok((split, Vec::<LeasingEvent>::new()))
+            },
+            &[],
+        )?;
+        Ok(split.into())
+    })
+}
+
+/// Records a payment and returns how it was split, the same split `preview_payment_in` shows.
+/// A blank `paid_by` is stored as no payer.
+pub fn record_payment_in(
+    session: &Session,
+    lease_id: u64,
+    amount: i64,
+    date: &str,
+    paid_by: Option<String>,
+) -> Result<PaymentSplitDto, CommandError> {
+    let date = parse_date(date)?;
+    let payer = paid_by
+        .map(|name| name.trim().to_owned())
+        .filter(|name| !name.is_empty());
+    let lease_id = LeaseId::from_raw(lease_id);
+    session.with_store(|store, today| {
+        let amount = installation_money(amount, store.installation())?;
+        let payment = Payment {
+            date,
+            amount,
+            payer,
+        };
+        let split = store.run(
+            |tx| {
+                let (leases, ledgers, tracking) = tx.rent_posting();
+                let split = use_cases::record_lease_payment(
+                    &RepositoryLeaseTerms(leases),
+                    ledgers,
+                    tracking,
+                    lease_id,
+                    payment,
+                    today,
+                )?;
+                Ok((split, Vec::<LeasingEvent>::new()))
+            },
+            &[],
+        )?;
+        Ok(split.into())
+    })
+}

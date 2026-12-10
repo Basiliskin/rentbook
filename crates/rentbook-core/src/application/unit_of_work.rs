@@ -1,7 +1,10 @@
 use std::collections::BTreeMap;
 
-use crate::billing::application::{LeaseLedgerRepository, LedgerRepositoryError};
-use crate::billing::domain::LeaseLedger;
+use crate::billing::application::{
+    LeaseLedgerRepository, LeaseTrackingRepository, LeaseTrackingRepositoryError,
+    LedgerRepositoryError,
+};
+use crate::billing::domain::{LeaseLedger, LeaseTracking};
 use crate::leasing::application::{
     LeaseRepository, LeaseRepositoryError, TenantRepository, TenantRepositoryError,
 };
@@ -50,6 +53,15 @@ pub trait UnitOfWorkTransaction:
         &dyn PropertyRepository,
         &dyn TenantRepository,
     );
+
+    /// The lease, ledger and tracking stores rent posting and payments change together.
+    fn rent_posting(
+        &mut self,
+    ) -> (
+        &mut dyn LeaseRepository,
+        &mut dyn LeaseLedgerRepository,
+        &mut dyn LeaseTrackingRepository,
+    );
 }
 
 /// Holds the committed stores. Each `run` stages changes on top of them and swaps them in only
@@ -58,6 +70,7 @@ pub trait UnitOfWorkTransaction:
 pub struct InMemoryUnitOfWork {
     leases: BTreeMap<LeaseId, Lease>,
     ledgers: BTreeMap<LeaseId, LeaseLedger>,
+    tracking: BTreeMap<LeaseId, LeaseTracking>,
     properties: BTreeMap<PropertyId, Property>,
     tenants: BTreeMap<TenantId, Tenant>,
 }
@@ -78,6 +91,7 @@ impl InMemoryUnitOfWork {
         let mut transaction = Transaction {
             leases: Stage::over(&self.leases),
             ledgers: Stage::over(&self.ledgers),
+            tracking: Stage::over(&self.tracking),
             properties: Stage::over(&self.properties),
             tenants: Stage::over(&self.tenants),
         };
@@ -89,10 +103,12 @@ impl InMemoryUnitOfWork {
         }
         let leases = transaction.leases.changes;
         let ledgers = transaction.ledgers.changes;
+        let tracking = transaction.tracking.changes;
         let properties = transaction.properties.changes;
         let tenants = transaction.tenants.changes;
         apply(&mut self.leases, leases);
         apply(&mut self.ledgers, ledgers);
+        apply(&mut self.tracking, tracking);
         apply(&mut self.properties, properties);
         apply(&mut self.tenants, tenants);
         Ok(value)
@@ -121,6 +137,7 @@ fn apply<K: Ord, V>(committed: &mut BTreeMap<K, V>, changes: BTreeMap<K, Option<
 pub struct Transaction<'a> {
     leases: Stage<'a, LeaseId, Lease>,
     ledgers: Stage<'a, LeaseId, LeaseLedger>,
+    tracking: Stage<'a, LeaseId, LeaseTracking>,
     properties: Stage<'a, PropertyId, Property>,
     tenants: Stage<'a, TenantId, Tenant>,
 }
@@ -152,6 +169,16 @@ impl UnitOfWorkTransaction for Transaction<'_> {
         &dyn TenantRepository,
     ) {
         (&mut self.leases, &self.properties, &self.tenants)
+    }
+
+    fn rent_posting(
+        &mut self,
+    ) -> (
+        &mut dyn LeaseRepository,
+        &mut dyn LeaseLedgerRepository,
+        &mut dyn LeaseTrackingRepository,
+    ) {
+        (&mut self.leases, &mut self.ledgers, &mut self.tracking)
     }
 }
 
@@ -286,7 +313,7 @@ impl<'a, K: Ord + Copy, V: Clone> Stage<'a, K, V> {
         self.changes.insert(id, Some(value));
     }
 
-    fn values(&self) -> Vec<V> {
+    fn merged(&self) -> BTreeMap<K, &V> {
         let mut merged: BTreeMap<K, &V> = self.committed.iter().map(|(id, v)| (*id, v)).collect();
         for (id, change) in &self.changes {
             match change {
@@ -294,7 +321,11 @@ impl<'a, K: Ord + Copy, V: Clone> Stage<'a, K, V> {
                 None => merged.remove(id),
             };
         }
-        merged.into_values().cloned().collect()
+        merged
+    }
+
+    fn values(&self) -> Vec<V> {
+        self.merged().into_values().cloned().collect()
     }
 
     /// Counts staged removals too, so an id removed in this run is not handed out again.
@@ -363,6 +394,38 @@ impl LeaseLedgerRepository for Stage<'_, LeaseId, LeaseLedger> {
 
     fn all(&self) -> Result<Vec<LeaseLedger>, LedgerRepositoryError> {
         Ok(self.values())
+    }
+}
+
+impl LeaseTrackingRepository for Stage<'_, LeaseId, LeaseTracking> {
+    fn get(
+        &self,
+        lease_id: LeaseId,
+    ) -> Result<Option<LeaseTracking>, LeaseTrackingRepositoryError> {
+        Ok(Stage::get(self, lease_id))
+    }
+
+    fn put(
+        &mut self,
+        lease_id: LeaseId,
+        tracking: LeaseTracking,
+    ) -> Result<(), LeaseTrackingRepositoryError> {
+        Stage::put(self, lease_id, tracking);
+        Ok(())
+    }
+
+    fn remove(&mut self, lease_id: LeaseId) -> Result<(), LeaseTrackingRepositoryError> {
+        self.changes.insert(lease_id, None);
+        Ok(())
+    }
+
+    fn held_lease_ids(&self) -> Result<Vec<LeaseId>, LeaseTrackingRepositoryError> {
+        Ok(self
+            .merged()
+            .into_iter()
+            .filter(|(_, tracking)| **tracking == LeaseTracking::Held)
+            .map(|(id, _)| id)
+            .collect())
     }
 }
 
@@ -477,6 +540,10 @@ mod tests {
 
         fn committed_ledgers(&self) -> Vec<LeaseLedger> {
             self.ledgers.values().cloned().collect()
+        }
+
+        fn committed_tracking(&self) -> Vec<(LeaseId, LeaseTracking)> {
+            self.tracking.iter().map(|(id, t)| (*id, *t)).collect()
         }
 
         fn committed_properties(&self) -> Vec<Property> {

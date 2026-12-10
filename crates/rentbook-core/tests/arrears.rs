@@ -1,9 +1,10 @@
 use rentbook_core::application::contract::{InMemoryTenants, KnownUnits};
 use rentbook_core::application::{AppError, InMemoryUnitOfWork};
 use rentbook_core::billing::application::{
-    arrears, post_due_rent, write_off, ArrearsRow, OverdueCharge,
+    arrears, post_due_rent, write_off, ArrearsRow, LeaseTrackingRepository,
+    LeaseTrackingRepositoryError, OverdueCharge,
 };
-use rentbook_core::billing::domain::{BillingError, EntryKind, LeaseLedger};
+use rentbook_core::billing::domain::{BillingError, EntryKind, LeaseLedger, LeaseTracking};
 use rentbook_core::leasing::application::{
     activate_due_leases, draft_lease, end_lease, sign_lease, RepositoryLeaseTerms,
 };
@@ -15,6 +16,27 @@ use time::macros::date;
 use time::Date;
 
 const TODAY: Date = date!(2026 - 06 - 10);
+
+/// No lease has a tracking record, so every lease bills from its term start.
+struct NoTracking;
+
+impl LeaseTrackingRepository for NoTracking {
+    fn get(&self, _: LeaseId) -> Result<Option<LeaseTracking>, LeaseTrackingRepositoryError> {
+        Ok(None)
+    }
+
+    fn put(&mut self, _: LeaseId, _: LeaseTracking) -> Result<(), LeaseTrackingRepositoryError> {
+        Ok(())
+    }
+
+    fn remove(&mut self, _: LeaseId) -> Result<(), LeaseTrackingRepositoryError> {
+        Ok(())
+    }
+
+    fn held_lease_ids(&self) -> Result<Vec<LeaseId>, LeaseTrackingRepositoryError> {
+        Ok(Vec::new())
+    }
+}
 
 fn ils() -> Currency {
     Currency::new("ILS").unwrap()
@@ -89,6 +111,7 @@ fn post_rent(uow: &mut InMemoryUnitOfWork, today: Date) -> usize {
             let posted = post_due_rent(
                 &RepositoryLeaseTerms(&*leases),
                 ledgers,
+                &mut NoTracking,
                 &FixedClock::new(today),
             )?;
             Ok((posted, Vec::<()>::new()))

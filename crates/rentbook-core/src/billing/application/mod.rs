@@ -1,14 +1,27 @@
-//! Billing application layer: the ports Billing owns, rent posting, write-offs and the
-//! Arrears view.
+//! Billing application layer: the ports Billing owns, rent posting, tracking starts,
+//! payments, write-offs and the Arrears view.
 
 mod arrears;
+#[cfg(test)]
+mod fake_tracking;
 mod last_posted_rent_period;
+mod lease_account;
 mod ports;
 mod rent_poster;
+mod tracking_start;
 mod write_off;
 
 pub use arrears::{arrears, ArrearsRow, OverdueCharge};
 pub use last_posted_rent_period::{LastPostedRentPeriodQuery, LedgerLastPostedRentPeriod};
-pub use ports::{LeaseLedgerRepository, LedgerRepositoryError};
+pub use lease_account::{
+    preview_payment, record_lease_payment, Payment, PaymentAllocation, PaymentSplit,
+};
+pub use ports::{
+    LeaseLedgerRepository, LeaseTrackingRepository, LeaseTrackingRepositoryError,
+    LedgerRepositoryError,
+};
 pub use rent_poster::post_due_rent;
+pub use tracking_start::{
+    apply_pending_opening_balance, record_new_lease_tracking, set_tracking_start,
+};
 pub use write_off::write_off;

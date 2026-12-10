@@ -431,6 +431,7 @@ function lease(
     renewalStart: null,
     renewalEnd: null,
     hasPendingRenewal: false,
+    needsTrackingStart: false,
   };
 }
 

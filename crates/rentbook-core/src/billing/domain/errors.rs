@@ -46,6 +46,16 @@ pub enum BillingError {
     RentAlreadyPosted(RentPeriod),
     #[error("stored ledger parts are inconsistent: {0}")]
     InconsistentParts(InconsistentLedgerParts),
+    #[error("the tracking start cannot be before the lease starts")]
+    TrackingStartBeforeTermStart,
+    #[error("the tracking start cannot be in the future")]
+    TrackingStartInFuture,
+    #[error("this lease already has a tracking start")]
+    TrackingStartAlreadySet,
+    #[error("this lease needs a tracking start before it can be billed")]
+    LeaseNeedsTrackingStart,
+    #[error("this lease is not billed yet")]
+    LeaseNotBilledYet,
 }
 
 /// What was wrong with a stored ledger that no command could have produced.

@@ -1,3 +1,4 @@
+pub mod billing;
 pub mod leases;
 pub mod lock;
 pub mod overview;

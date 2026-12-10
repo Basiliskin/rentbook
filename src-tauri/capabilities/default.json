@@ -28,6 +28,10 @@
     "allow-discard-lease",
     "allow-end-lease",
     "allow-change-rent",
-    "allow-get-overview-summary"
+    "allow-get-overview-summary",
+    "allow-post-due-rent",
+    "allow-set-tracking-start",
+    "allow-preview-payment",
+    "allow-record-payment"
   ]
 }

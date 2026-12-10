@@ -152,3 +152,57 @@ td.num .btn-small + .btn-small {
   color: var(--ink-2);
   font-size: 0.82rem;
 }
+
+.pill.pill-needs-tracking {
+  margin-left: 0.35rem;
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.tracking-start {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.tracking-start legend {
+  margin-bottom: 0.35rem;
+  color: var(--ink-2);
+  font-size: 0.82rem;
+  font-weight: 500;
+}
+
+.tracking-start-side {
+  display: flex;
+  gap: 1rem;
+}
+
+.slide-over-form .tracking-start-side label {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--ink);
+  font-size: 0.9rem;
+}
+
+.slide-over-form .tracking-start-side input {
+  padding: 0;
+}
+
+.post-rent {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.post-rent p {
+  margin: 0;
+  font-size: 0.88rem;
+}
+
+.post-rent-result {
+  color: var(--ink-2);
+}

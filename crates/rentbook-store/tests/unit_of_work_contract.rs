@@ -1,15 +1,15 @@
 use rentbook_core::application::contract::UnitOfWorkHarness;
 use rentbook_core::application::{AppError, EventHandler, UnitOfWorkTransaction};
-use rentbook_core::billing::application::LeaseLedgerRepository;
-use rentbook_core::billing::domain::LeaseLedger;
+use rentbook_core::billing::application::{LeaseLedgerRepository, LeaseTrackingRepository};
+use rentbook_core::billing::domain::{LeaseLedger, LeaseTracking};
 use rentbook_core::leasing::application::{LeaseRepository, TenantRepository};
 use rentbook_core::leasing::domain::{Lease, NewLease, Tenant};
 use rentbook_core::properties::application::PropertyRepository;
 use rentbook_core::properties::domain::Property;
 use rentbook_core::shared::{Currency, DateRange, LeaseId, Money, RentPeriod, TenantId, UnitId};
 use rentbook_store::{
-    migrations, SqliteLeaseLedgerRepository, SqliteLeaseRepository, SqlitePropertyRepository,
-    SqliteTenantRepository, SqliteUnitOfWork,
+    migrations, SqliteLeaseLedgerRepository, SqliteLeaseRepository, SqliteLeaseTrackingRepository,
+    SqlitePropertyRepository, SqliteTenantRepository, SqliteUnitOfWork,
 };
 use rentbook_vault::{
     begin_setup, confirm_setup_with, unlock_with_password_with, Argon2Params, UnlockedVault,
@@ -65,6 +65,25 @@ impl UnitOfWorkHarness for SqliteHarness {
     fn committed_ledgers(&self) -> Vec<LeaseLedger> {
         let repo = SqliteLeaseLedgerRepository::new(self.vault.connection(), ils());
         LeaseLedgerRepository::all(&repo).unwrap()
+    }
+
+    fn committed_tracking(&self) -> Vec<(LeaseId, LeaseTracking)> {
+        let repo = SqliteLeaseTrackingRepository::new(self.vault.connection(), ils());
+        let ids: Vec<i64> = self
+            .vault
+            .connection()
+            .prepare("SELECT lease_id FROM billing_lease_tracking ORDER BY lease_id")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        ids.into_iter()
+            .map(|raw| {
+                let lease_id = LeaseId::from_raw(raw as u64);
+                (lease_id, repo.get(lease_id).unwrap().unwrap())
+            })
+            .collect()
     }
 
     fn committed_properties(&self) -> Vec<Property> {

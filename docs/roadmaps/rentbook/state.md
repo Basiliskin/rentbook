@@ -33,3 +33,6 @@
 - 2026-12-09 | horizon 15 | completed | 5 phases (renewal-drafting): renewal rules INV-L16–L18, draft_renewal command, lease row renewal fields, Renew panel; 0 amendments, 0 overrides
 - 2026-12-09 | horizon 16 | planned | 2 phases (discard-draft-lease); gate passed after direct fixes: 0 blockers, 1 major fixed (discard refusal routed past shared refusalText), 3 minors fixed
 - 2026-12-10 | horizon 16 | completed | 2 phases (discard-draft-lease): discard_lease command, Discard action on Draft rows with typed confirmation; 0 amendments, 0 overrides
+- 2026-12-10 | horizon 17 | planned | 7 phases (rent-posting-and-payments); gate passed after heal: 0 blockers, 5 majors healed (payment/ledger regrouped into feature slices, user-confirmed), 2 size debts accepted
+- 2026-12-10 | horizon 17 | replanned | revise-phases, 2 phases revised (record-payment-slice split into payment-commands + record-payment-panel; lease-ledger-slice to horizon 18) — REVIEW blast-radius blocker
+- 2026-12-10 | horizon 17 | completed | 7 phases done (2 dropped at replan); 1 amendment, 0 overrides; rent posts on unlock, tracking start set, payments previewed and recorded from Leases

@@ -5,7 +5,7 @@
 use time::{Date, Month};
 
 use crate::billing::application::LeaseLedgerRepository;
-use crate::billing::domain::LeaseLedger;
+use crate::billing::domain::{LeaseLedger, LeaseTracking};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::leasing::application::{
@@ -43,6 +43,9 @@ pub trait UnitOfWorkHarness: Sized {
 
     /// Every committed ledger, in `LeaseId` order.
     fn committed_ledgers(&self) -> Vec<LeaseLedger>;
+
+    /// Every committed lease tracking record, in `LeaseId` order.
+    fn committed_tracking(&self) -> Vec<(LeaseId, LeaseTracking)>;
 
     /// Every committed property, in `PropertyId` order.
     fn committed_properties(&self) -> Vec<Property>;
@@ -94,6 +97,9 @@ macro_rules! unit_of_work_contract {
             saving_a_property_or_tenant_never_inserted_is_not_found,
             next_ids_count_committed_and_staged_rows_including_staged_removals,
             draft_lease_sees_a_unit_and_tenant_added_earlier_in_the_same_run,
+            tracking_put_is_read_back_in_the_same_run_and_committed_with_it,
+            failing_run_leaves_committed_tracking_unchanged,
+            removing_tracking_hides_a_committed_record,
         );
     };
     (@cases $harness:ty; $($case:ident),+ $(,)?) => {
@@ -811,6 +817,96 @@ pub fn draft_lease_sees_a_unit_and_tenant_added_earlier_in_the_same_run<H: UnitO
     assert_eq!(leases[0].status(), LeaseStatus::Draft);
     assert_eq!(harness.committed_properties().len(), 1);
     assert_eq!(harness.committed_tenants().len(), 1);
+}
+
+fn pending(start: Date, opening_minor: i64) -> LeaseTracking {
+    LeaseTracking::Pending {
+        tracking_start: start,
+        opening_balance: shekels(opening_minor),
+    }
+}
+
+fn seeded_with_tracking<H: UnitOfWorkHarness>(records: Vec<(LeaseId, LeaseTracking)>) -> H {
+    let mut harness = H::empty();
+    harness
+        .run(
+            |tx| {
+                let (_, _, tracking) = tx.rent_posting();
+                for (lease_id, record) in records {
+                    tracking.put(lease_id, record)?;
+                }
+                Ok(((), no_events()))
+            },
+            no_handlers(),
+        )
+        .expect("seeding tracking records");
+    harness
+}
+
+pub fn tracking_put_is_read_back_in_the_same_run_and_committed_with_it<H: UnitOfWorkHarness>() {
+    let mut harness: H = seeded_with_tracking(vec![(id(1), LeaseTracking::Held)]);
+    let april = pending(day(2026, Month::April, 1), -50_000);
+
+    harness
+        .run(
+            |tx| {
+                let (_, _, tracking) = tx.rent_posting();
+                tracking.put(id(1), april)?;
+                tracking.put(id(2), LeaseTracking::Held)?;
+                assert_eq!(tracking.get(id(1)), Ok(Some(april)));
+                assert_eq!(tracking.held_lease_ids(), Ok(vec![id(2)]));
+                Ok(((), no_events()))
+            },
+            no_handlers(),
+        )
+        .unwrap();
+
+    assert_eq!(
+        harness.committed_tracking(),
+        vec![(id(1), april), (id(2), LeaseTracking::Held)]
+    );
+}
+
+pub fn failing_run_leaves_committed_tracking_unchanged<H: UnitOfWorkHarness>() {
+    let mut harness: H = seeded_with_tracking(vec![
+        (id(1), LeaseTracking::Held),
+        (id(2), pending(day(2026, Month::April, 1), 120_000)),
+    ]);
+    let before = harness.committed_tracking();
+
+    let result: Result<(), AppError> = harness.run(
+        |tx| {
+            let (_, _, tracking) = tx.rent_posting();
+            tracking.put(id(1), pending(day(2026, Month::May, 1), 0))?;
+            tracking.remove(id(2))?;
+            tracking.put(id(3), LeaseTracking::Held)?;
+            Err(AppError::LeaseNotFound(id(99)))
+        },
+        no_handlers(),
+    );
+
+    assert_eq!(result, Err(AppError::LeaseNotFound(id(99))));
+    assert_eq!(harness.committed_tracking(), before);
+}
+
+pub fn removing_tracking_hides_a_committed_record<H: UnitOfWorkHarness>() {
+    let may = pending(day(2026, Month::May, 1), 0);
+    let mut harness: H = seeded_with_tracking(vec![(id(1), LeaseTracking::Held), (id(2), may)]);
+
+    harness
+        .run(
+            |tx| {
+                let (_, _, tracking) = tx.rent_posting();
+                tracking.remove(id(1))?;
+                assert_eq!(tracking.get(id(1)), Ok(None));
+                assert_eq!(tracking.held_lease_ids(), Ok(vec![]));
+                Ok(((), no_events()))
+            },
+            no_handlers(),
+        )
+        .unwrap();
+
+    assert_eq!(harness.committed_tracking(), vec![(id(2), may)]);
 }
 
 /// A unit lookup that knows exactly the given unit ids.
