@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { reportUserActivity, watchForAutoLock } from "./activity";
 import { errorKind, errorMessage, type SessionStatus } from "./ipc/contract";
-import { call, type Call } from "./ipc/invoke";
+import { call, callRaw, type Call, type RawCall } from "./ipc/invoke";
 import { RecoveryScreen, type RecoveryStep } from "./screens/RecoveryScreen";
 import { SetupScreen } from "./screens/SetupScreen";
 import { ShellScreen } from "./screens/ShellScreen";
@@ -65,6 +65,17 @@ export function App() {
     }
   }, []);
 
+  const guardedCallRaw = useCallback<RawCall>(async (command, bytes, headers) => {
+    try {
+      return await callRaw(command, bytes, headers);
+    } catch (failure) {
+      if (errorKind(failure) === "Locked") {
+        setView({ name: "unlock" });
+      }
+      throw failure;
+    }
+  }, []);
+
   useEffect(() => {
     let active = true;
     call("session_state").then(
@@ -117,7 +128,7 @@ export function App() {
 
   return (
     <main className={view.name === "home" ? "app" : "app app-padded"}>
-      {renderView(view, activationWarning, guardedCall, navigation)}
+      {renderView(view, activationWarning, guardedCall, guardedCallRaw, navigation)}
     </main>
   );
 }
@@ -126,6 +137,7 @@ function renderView(
   view: View,
   activationWarning: string | null,
   guardedCall: Call,
+  guardedCallRaw: RawCall,
   navigation: Navigation,
 ) {
   const { showHome, showUnlock, showRecoveryWords, showNewPassword } = navigation;
@@ -152,6 +164,7 @@ function renderView(
       return (
         <ShellScreen
           call={guardedCall}
+          callRaw={guardedCallRaw}
           activationWarning={activationWarning}
           onLocked={showUnlock}
         />

@@ -3,6 +3,7 @@ use std::sync::Arc;
 
 use rentbook_core::application::{AppError, UnitOfWorkTransaction};
 use rentbook_core::billing::application::{record_new_lease_tracking, LedgerLastPostedRentPeriod};
+use rentbook_core::documents::application::remove_lease_documents;
 use rentbook_core::leasing::application::{self as use_cases, LeaseRepository};
 use rentbook_core::leasing::domain::{
     suggested_renewal_term, EndReason, Lease, LeaseStatus, LeasingError, LeasingEvent, NewLease,
@@ -287,16 +288,22 @@ pub fn cancel_lease_in(session: &Session, lease_id: u64) -> Result<(), CommandEr
     })
 }
 
-/// Only a Draft lease can be discarded; it is removed with its tenants, rent schedule and
-/// tracking start, so a later lease reusing its id inherits none of them.
+/// Only a Draft lease can be discarded; it is removed with its tenants, rent schedule, tracking
+/// start and documents, so a later lease reusing its id inherits none of them. Document files
+/// nothing else uses are removed after the commit, and a failed removal is ignored.
 pub fn discard_lease_in(session: &Session, lease_id: u64) -> Result<(), CommandError> {
     let lease_id = LeaseId::from_raw(lease_id);
-    session.with_store(|store, _today| {
-        on_leases(store, |tx| {
+    session.with_store_and_blobs(|store, blobs, _today| {
+        let released = on_leases(store, |tx| {
             let events = use_cases::discard_lease(tx.parts().0, lease_id)?;
             tx.rent_posting().2.remove(lease_id)?;
-            Ok(((), events))
-        })
+            let released = remove_lease_documents(tx.documents().0, lease_id)?;
+            Ok((released, events))
+        })?;
+        for address in &released {
+            let _ = blobs.remove(address);
+        }
+        Ok(())
     })
 }
 

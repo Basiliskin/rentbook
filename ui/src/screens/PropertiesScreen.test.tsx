@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { CommandName, LeaseRowDto, PropertyDto, TenantDto } from "../ipc/contract";
 import { SUPPORTED_COUNTRIES } from "../ipc/countries";
 import type { Call } from "../ipc/invoke";
+import { noRawCall } from "./leaseFixture";
 import { PropertiesScreen } from "./PropertiesScreen";
 
 afterEach(cleanup);
@@ -62,7 +63,7 @@ function renderProperties(
     if (command === "list_leases") return Promise.resolve(leases);
     return answers[command]?.(args) ?? Promise.resolve(undefined);
   });
-  render(<PropertiesScreen call={call as unknown as Call} openRequest={openRequest} />);
+  render(<PropertiesScreen call={call as unknown as Call} callRaw={noRawCall} openRequest={openRequest} />);
   return call;
 }
 
@@ -335,7 +336,7 @@ test("other refusals show the message the app sent", async () => {
 
 test("a failed load is reported instead of an empty list", async () => {
   const call = vi.fn(() => Promise.reject({ kind: "Locked", message: "the vault is locked" }));
-  render(<PropertiesScreen call={call as unknown as Call} />);
+  render(<PropertiesScreen call={call as unknown as Call} callRaw={noRawCall} />);
 
   expect((await screen.findByRole("alert")).textContent).toBe("the vault is locked");
   expect(screen.queryByRole("dialog")).toBeNull();
@@ -465,4 +466,19 @@ test("each unit's status pill, tenant and rent come from the lease that sets the
   expect(unitRow("Flat 4")).toEqual({ tenant: "Cy Invented", rent: "1000.00 EUR", status: "Draft" });
   expect(unitRow("Flat 5")).toEqual({ tenant: "—", rent: "—", status: "Vacant" });
   expect(screen.getByText("Holdover").className).toBe("pill pill-holdover");
+});
+
+test("Documents on a property card and on a unit row each open that entity's documents", async () => {
+  const call = renderProperties([[HAIFA]], { list_documents: () => Promise.resolve([]) });
+  const documentCalls = () => call.mock.calls.filter(([command]) => command === "list_documents");
+
+  fireEvent.click(await screen.findByRole("button", { name: "Documents for Invented St 12, Haifa, IL" }));
+  expect(await within(panel()).findByText("No documents yet.")).not.toBeNull();
+  expect(documentCalls().at(-1)?.[1]).toEqual({ kind: "property", entityId: 1 });
+
+  fireEvent.keyDown(panel(), { key: "Escape" });
+  fireEvent.click(screen.getByRole("button", { name: "Documents for unit Flat A" }));
+  expect(await within(panel()).findByText("No documents yet.")).not.toBeNull();
+  expect(documentCalls().at(-1)?.[1]).toEqual({ kind: "unit", entityId: 3 });
+  expect(documentCalls()).toHaveLength(2);
 });

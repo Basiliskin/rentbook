@@ -1,16 +1,18 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { CommandName, OverviewSummaryDto, SessionStatus } from "./ipc/contract";
+import type { CommandName, OverviewSummaryDto, PropertyDto, SessionStatus } from "./ipc/contract";
 import { App } from "./App";
 
-vi.mock("./ipc/invoke", () => ({ call: vi.fn() }));
-const { call } = await import("./ipc/invoke");
+vi.mock("./ipc/invoke", () => ({ call: vi.fn(), callRaw: vi.fn() }));
+const { call, callRaw } = await import("./ipc/invoke");
 const callMock = vi.mocked(call);
+const callRawMock = vi.mocked(callRaw);
 
 type Handlers = Partial<Record<CommandName, () => Promise<unknown>>>;
 
 let status: SessionStatus;
 let handlers: Handlers;
+let properties: PropertyDto[];
 
 const OPENING_COMMANDS: CommandName[] = ["confirm_setup", "unlock_with_password", "set_new_password"];
 
@@ -37,12 +39,15 @@ beforeEach(() => {
   vi.useFakeTimers();
   status = "unlocked";
   handlers = {};
+  properties = [];
   callMock.mockReset();
+  callRawMock.mockReset();
   callMock.mockImplementation(((command: CommandName) => {
     const handler = handlers[command];
     if (handler) return handler();
     if (command === "session_state") return Promise.resolve(status);
-    if (command === "list_properties") return Promise.resolve([]);
+    if (command === "list_properties") return Promise.resolve(properties);
+    if (command === "list_documents") return Promise.resolve([]);
     if (command === "list_tenants") return Promise.resolve([]);
     if (command === "list_leases") return Promise.resolve([]);
     if (command === "get_overview_summary") return Promise.resolve(SUMMARY);
@@ -205,6 +210,37 @@ test("a Locked refusal while saving from the Add property panel returns to Unloc
   fireEvent.submit(screen.getByRole("form", { name: "Add property" }));
   await act(async () => {});
   expect(calls("add_property")).toBe(1);
+  expect(heading("Unlock Rentbook")).not.toBeNull();
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("a Locked refusal while attaching a document returns to Unlock with no panel left", async () => {
+  properties = [
+    {
+      id: 1,
+      address: {
+        street: "Invented St",
+        houseNumber: "12",
+        city: "Haifa",
+        postalCode: null,
+        country: "IL",
+        needsReview: false,
+        preservedLines: [],
+      },
+      units: [],
+    },
+  ];
+  callRawMock.mockRejectedValue({ kind: "Locked", message: "the vault is locked" });
+  await launch();
+  fireEvent.click(screen.getByRole("button", { name: "Properties" }));
+  await act(async () => {});
+  fireEvent.click(screen.getByRole("button", { name: /^Documents for / }));
+  await act(async () => {});
+
+  const file = new File([new Uint8Array([1, 2, 3])], "lease.pdf", { type: "application/pdf" });
+  fireEvent.change(screen.getByLabelText("Attach a file"), { target: { files: [file] } });
+  await act(async () => {});
+  expect(callRawMock).toHaveBeenCalledTimes(1);
   expect(heading("Unlock Rentbook")).not.toBeNull();
   expect(screen.queryByRole("dialog")).toBeNull();
 });

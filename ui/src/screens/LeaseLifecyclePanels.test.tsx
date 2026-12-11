@@ -4,14 +4,14 @@ import type { CommandName, LeaseRowDto } from "../ipc/contract";
 import type { Call } from "../ipc/invoke";
 import { LeasesScreen } from "./LeasesScreen";
 import { minorToInput, toMinorUnits } from "./money";
-import { type Answer, callsOf, fakeCall, lease } from "./leaseFixture";
+import { type Answer, callsOf, fakeCall, lease, noRawCall } from "./leaseFixture";
 
 afterEach(cleanup);
 
 function renderLeases(lists: LeaseRowDto[][], answers: Partial<Record<CommandName, Answer>> = {}) {
   const call = fakeCall(lists, answers);
-  const view = render(<LeasesScreen call={call as unknown as Call} />);
-  const openDraft = () => view.rerender(<LeasesScreen call={call as unknown as Call} openRequest={1} />);
+  const view = render(<LeasesScreen call={call as unknown as Call} callRaw={noRawCall} />);
+  const openDraft = () => view.rerender(<LeasesScreen call={call as unknown as Call} callRaw={noRawCall} openRequest={1} />);
   return { call, openDraft };
 }
 

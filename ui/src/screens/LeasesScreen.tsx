@@ -8,9 +8,10 @@ import {
   type PropertyDto,
   type TenantDto,
 } from "../ipc/contract";
-import type { Call } from "../ipc/invoke";
+import type { Call, RawCall } from "../ipc/invoke";
 import { formatAddress } from "./address";
 import { ChangeRentForm, changeRentRefusal } from "./ChangeRentForm";
+import { DocumentsPanel } from "./DocumentsPanel";
 import { DraftLeaseForm } from "./DraftLeaseForm";
 import { EndLeaseForm, endLeaseRefusal } from "./EndLeaseForm";
 import { tenantNames, unitName } from "./leaseDisplay";
@@ -24,6 +25,7 @@ import { TrackingStartForm, trackingStartRefusal } from "./TrackingStartForm";
 
 interface LeasesScreenProps {
   call: Call;
+  callRaw: RawCall;
   openRequest?: number;
 }
 
@@ -60,7 +62,8 @@ type Panel =
   | { kind: "renew"; lease: LeaseRowDto }
   | { kind: "recordPayment"; lease: LeaseRowDto }
   | { kind: "setTrackingStart"; lease: LeaseRowDto }
-  | { kind: "ledger"; lease: LeaseRowDto };
+  | { kind: "ledger"; lease: LeaseRowDto }
+  | { kind: "documents"; lease: LeaseRowDto };
 
 const RENT_CHANGEABLE: ReadonlySet<LeaseDisplayStatus> = new Set(["Draft", "Signed", "Active"]);
 
@@ -113,7 +116,7 @@ function unitPlace(properties: PropertyDto[], unitId: number) {
   return { label: `Unit ${unitId}`, address: null };
 }
 
-export function LeasesScreen({ call, openRequest = 0 }: LeasesScreenProps) {
+export function LeasesScreen({ call, callRaw, openRequest = 0 }: LeasesScreenProps) {
   const [records, setRecords] = useState<Records | null>(null);
   const [filter, setFilter] = useState<Filter>("All");
   const [cancellingId, setCancellingId] = useState<number | null>(null);
@@ -250,6 +253,7 @@ export function LeasesScreen({ call, openRequest = 0 }: LeasesScreenProps) {
                     onSetTrackingStart={() => openPanel({ kind: "setTrackingStart", lease })}
                     onRecordPayment={() => openPanel({ kind: "recordPayment", lease })}
                     onLedger={() => openPanel({ kind: "ledger", lease })}
+                    onDocuments={() => openPanel({ kind: "documents", lease })}
                   />
                 ))}
               </tbody>
@@ -367,6 +371,17 @@ export function LeasesScreen({ call, openRequest = 0 }: LeasesScreenProps) {
           />
         </SlideOver>
       )}
+      {panel?.kind === "documents" && (
+        <SlideOver title="Documents" refusal={panelRefusal} onClose={closePanel}>
+          <DocumentsPanel
+            call={call}
+            callRaw={callRaw}
+            entityKind="lease"
+            entityId={panel.lease.id}
+            onRefusal={setPanelRefusal}
+          />
+        </SlideOver>
+      )}
     </section>
   );
 }
@@ -390,6 +405,7 @@ interface LeaseRowProps {
   onSetTrackingStart: () => void;
   onRecordPayment: () => void;
   onLedger: () => void;
+  onDocuments: () => void;
 }
 
 function LeaseRow({
@@ -411,6 +427,7 @@ function LeaseRow({
   onSetTrackingStart,
   onRecordPayment,
   onLedger,
+  onDocuments,
 }: LeaseRowProps) {
   const place = unitPlace(records.properties, lease.unitId);
   const status = lease.isHoldover ? "Holdover" : lease.displayStatus;
@@ -545,6 +562,14 @@ function LeaseRow({
               onClick={onLedger}
             >
               Ledger
+            </button>
+            <button
+              type="button"
+              className="btn-small ghost"
+              aria-label={`Documents for lease ${lease.id}`}
+              onClick={onDocuments}
+            >
+              Documents
             </button>
           </>
         )}

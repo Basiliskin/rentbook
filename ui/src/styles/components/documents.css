@@ -1,0 +1,80 @@
+.slide-over:has(.document-viewer) {
+  width: min(960px, 92vw);
+}
+
+.documents {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 1.25rem 1.5rem;
+}
+
+.documents-attach {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  color: var(--ink-2);
+  font-size: 0.82rem;
+  font-weight: 500;
+}
+
+.documents-loading,
+.documents-empty {
+  margin: 0;
+  color: var(--ink-3);
+  font-size: 0.9rem;
+}
+
+.documents-table {
+  margin-top: 0;
+}
+
+.documents-name {
+  overflow-wrap: anywhere;
+}
+
+.documents-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.35rem;
+}
+
+.documents-not-viewable {
+  color: var(--ink-3);
+  font-size: 0.8rem;
+}
+
+.documents-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.85rem;
+}
+
+.document-viewer {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  border-top: 1px solid var(--line);
+  padding-top: 1rem;
+}
+
+.document-viewer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  font-weight: 500;
+}
+
+.document-viewer-frame {
+  width: 100%;
+  height: 70vh;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg);
+  object-fit: contain;
+}

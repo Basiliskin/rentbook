@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, expect, test, vi } from "vitest";
 import type { CommandName, LeaseDisplayStatus, LeaseRowDto, TenantDto } from "../ipc/contract";
 import type { Call } from "../ipc/invoke";
+import { noRawCall } from "./leaseFixture";
 import { TenantsScreen } from "./TenantsScreen";
 
 afterEach(cleanup);
@@ -36,7 +37,7 @@ function renderTenants(
     if (command === "list_leases") return Promise.resolve(leases);
     return answers[command]?.(args) ?? Promise.resolve(undefined);
   });
-  render(<TenantsScreen call={call as unknown as Call} openRequest={openRequest} />);
+  render(<TenantsScreen call={call as unknown as Call} callRaw={noRawCall} openRequest={openRequest} />);
   return call;
 }
 
@@ -279,7 +280,7 @@ test("a failure loading leases is shown as an alert instead of a table", async (
     }
     return Promise.resolve(undefined);
   });
-  render(<TenantsScreen call={call as unknown as Call} />);
+  render(<TenantsScreen call={call as unknown as Call} callRaw={noRawCall} />);
 
   expect((await screen.findByRole("alert")).textContent).toBe("the leases could not be read");
   expect(screen.queryByRole("table")).toBeNull();
@@ -317,4 +318,13 @@ test("Cancel closes the Add tenant panel without saving", async () => {
   fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(call).not.toHaveBeenCalledWith("add_tenant", expect.anything());
+});
+
+test("Documents on a tenant row opens that tenant's documents", async () => {
+  const call = renderTenants([[DANA, OMER]], { list_documents: () => Promise.resolve([]) });
+
+  fireEvent.click(await screen.findByRole("button", { name: "Documents for tenant Omer Cohen" }));
+  expect(await within(panel()).findByText("No documents yet.")).not.toBeNull();
+  const documentCalls = call.mock.calls.filter(([command]) => command === "list_documents");
+  expect(documentCalls).toEqual([["list_documents", { kind: "tenant", entityId: 2 }]]);
 });

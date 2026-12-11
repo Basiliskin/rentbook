@@ -7,13 +7,15 @@ use crate::billing::application::{
     LedgerRepositoryError,
 };
 use crate::billing::domain::{LeaseLedger, LeaseTracking};
+use crate::documents::application::{DocumentRepository, DocumentRepositoryError};
+use crate::documents::domain::{BlobAddress, Document, EntityKind};
 use crate::leasing::application::{
     LeaseRepository, LeaseRepositoryError, TenantRepository, TenantRepositoryError,
 };
 use crate::leasing::domain::{Lease, Tenant};
 use crate::properties::application::{PropertyRepository, PropertyRepositoryError};
 use crate::properties::domain::Property;
-use crate::shared::{LeaseId, Money, PropertyId, TenantId, UnitId};
+use crate::shared::{DocumentId, LeaseId, Money, PropertyId, TenantId, UnitId};
 
 use super::error::AppError;
 
@@ -64,6 +66,16 @@ pub trait UnitOfWorkTransaction:
         &mut dyn LeaseLedgerRepository,
         &mut dyn LeaseTrackingRepository,
     );
+
+    /// The document store beside the stores that answer whether a linked record exists.
+    fn documents(
+        &mut self,
+    ) -> (
+        &mut dyn DocumentRepository,
+        &dyn PropertyRepository,
+        &dyn LeaseRepository,
+        &dyn TenantRepository,
+    );
 }
 
 /// Holds the committed stores. Each `run` stages changes on top of them and swaps them in only
@@ -75,6 +87,7 @@ pub struct InMemoryUnitOfWork {
     tracking: BTreeMap<LeaseId, LeaseTracking>,
     properties: BTreeMap<PropertyId, Property>,
     tenants: BTreeMap<TenantId, Tenant>,
+    documents: BTreeMap<DocumentId, Document>,
 }
 
 impl InMemoryUnitOfWork {
@@ -96,6 +109,7 @@ impl InMemoryUnitOfWork {
             tracking: Stage::over(&self.tracking),
             properties: Stage::over(&self.properties),
             tenants: Stage::over(&self.tenants),
+            documents: Stage::over(&self.documents),
         };
         let (value, events) = command(&mut transaction)?;
         for event in &events {
@@ -108,11 +122,13 @@ impl InMemoryUnitOfWork {
         let tracking = transaction.tracking.changes;
         let properties = transaction.properties.changes;
         let tenants = transaction.tenants.changes;
+        let documents = transaction.documents.changes;
         apply(&mut self.leases, leases);
         apply(&mut self.ledgers, ledgers);
         apply(&mut self.tracking, tracking);
         apply(&mut self.properties, properties);
         apply(&mut self.tenants, tenants);
+        apply(&mut self.documents, documents);
         Ok(value)
     }
 
@@ -142,6 +158,7 @@ pub struct Transaction<'a> {
     tracking: Stage<'a, LeaseId, LeaseTracking>,
     properties: Stage<'a, PropertyId, Property>,
     tenants: Stage<'a, TenantId, Tenant>,
+    documents: Stage<'a, DocumentId, Document>,
 }
 
 impl Transaction<'_> {
@@ -181,6 +198,22 @@ impl UnitOfWorkTransaction for Transaction<'_> {
         &mut dyn LeaseTrackingRepository,
     ) {
         (&mut self.leases, &mut self.ledgers, &mut self.tracking)
+    }
+
+    fn documents(
+        &mut self,
+    ) -> (
+        &mut dyn DocumentRepository,
+        &dyn PropertyRepository,
+        &dyn LeaseRepository,
+        &dyn TenantRepository,
+    ) {
+        (
+            &mut self.documents,
+            &self.properties,
+            &self.leases,
+            &self.tenants,
+        )
     }
 }
 
@@ -528,6 +561,50 @@ impl TenantRepository for Stage<'_, TenantId, Tenant> {
         Ok(TenantId::from_raw(after(
             self.highest_key().map(|id| id.raw()),
         )))
+    }
+}
+
+impl DocumentRepository for Stage<'_, DocumentId, Document> {
+    fn next_id(&self) -> Result<DocumentId, DocumentRepositoryError> {
+        Ok(DocumentId::from_raw(after(
+            self.highest_key().map(|id| id.raw()),
+        )))
+    }
+
+    fn get(&self, id: DocumentId) -> Result<Option<Document>, DocumentRepositoryError> {
+        Ok(Stage::get(self, id))
+    }
+
+    fn save(&mut self, document: &Document) -> Result<(), DocumentRepositoryError> {
+        self.put(document.id(), document.clone());
+        Ok(())
+    }
+
+    fn delete(&mut self, id: DocumentId) -> Result<(), DocumentRepositoryError> {
+        if !self.contains(id) {
+            return Err(DocumentRepositoryError::NotFound(id));
+        }
+        self.changes.insert(id, None);
+        Ok(())
+    }
+
+    fn list_for(
+        &self,
+        kind: EntityKind,
+        entity_id: u64,
+    ) -> Result<Vec<Document>, DocumentRepositoryError> {
+        Ok(self
+            .values()
+            .into_iter()
+            .filter(|document| document.is_linked_to(kind, entity_id))
+            .collect())
+    }
+
+    fn address_in_use(&self, address: &BlobAddress) -> Result<bool, DocumentRepositoryError> {
+        Ok(self
+            .merged()
+            .values()
+            .any(|document| document.blob_address() == address))
     }
 }
 

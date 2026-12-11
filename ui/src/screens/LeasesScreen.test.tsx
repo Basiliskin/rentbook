@@ -4,7 +4,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { CommandName, LeaseRowDto } from "../ipc/contract";
 import type { Call } from "../ipc/invoke";
 import { LeasesScreen } from "./LeasesScreen";
-import { type Answer, callsOf, fakeCall, lease } from "./leaseFixture";
+import { type Answer, callsOf, fakeCall, lease, noRawCall } from "./leaseFixture";
 import { toMinorUnits } from "./money";
 
 afterEach(cleanup);
@@ -16,7 +16,7 @@ function WithDraftAction({ call }: { call: Call }) {
       <button type="button" onClick={() => setOpenRequest((count) => count + 1)}>
         + Draft lease
       </button>
-      <LeasesScreen call={call} openRequest={openRequest} />
+      <LeasesScreen call={call} callRaw={noRawCall} openRequest={openRequest} />
     </>
   );
 }
@@ -507,4 +507,27 @@ test("a saved draft closes the panel and loads the leases again", async () => {
   await leaseRow(1);
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(callsOf(call, "list_leases")).toHaveLength(2);
+});
+
+test("Documents on a draft lease row opens that lease's documents", async () => {
+  const call = renderLeases([[lease({ id: 6, displayStatus: "Draft" }), lease({ id: 7, displayStatus: "Active" })]], {
+    list_documents: () => Promise.resolve([]),
+  });
+
+  const draft = await leaseRow(6);
+  fireEvent.click(within(draft).getByRole("button", { name: "Documents for lease 6" }));
+  const dialog = await screen.findByRole("dialog", { name: "Documents" });
+  expect(await within(dialog).findByText("No documents yet.")).not.toBeNull();
+  expect(callsOf(call, "list_documents")).toEqual([["list_documents", { kind: "lease", entityId: 6 }]]);
+});
+
+test("a draft lease keeps its Documents button until the typed discard confirmation shows", async () => {
+  renderLeases([[lease({ id: 6, displayStatus: "Draft" })]]);
+  const draft = await leaseRow(6);
+  expect(within(draft).getByRole("button", { name: "Documents for lease 6" })).not.toBeNull();
+
+  fireEvent.click(within(draft).getByRole("button", { name: "Discard lease 6" }));
+  expect(within(draft).queryByRole("button", { name: "Documents for lease 6" })).toBeNull();
+  fireEvent.click(within(draft).getByRole("button", { name: "Keep draft" }));
+  expect(within(draft).getByRole("button", { name: "Documents for lease 6" })).not.toBeNull();
 });

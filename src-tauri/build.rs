@@ -31,6 +31,10 @@ const COMMANDS: &[&str] = &[
     "get_lease_ledger",
     "get_arrears",
     "write_off_lease_debt",
+    "attach_document",
+    "list_documents",
+    "view_document",
+    "delete_document",
 ];
 
 fn main() {

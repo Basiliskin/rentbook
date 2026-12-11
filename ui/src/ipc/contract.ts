@@ -62,6 +62,11 @@ export const ERROR_KINDS = [
   "MissingWriteOffReason",
   "WriteOffExceedsOwed",
   "NoOpenCharge",
+  "DocumentTooLarge",
+  "DocumentNotViewable",
+  "DocumentFileMissing",
+  "UnknownLinkedEntity",
+  "DocumentNotFound",
 ] as const;
 export type ErrorKind = (typeof ERROR_KINDS)[number];
 
@@ -232,6 +237,27 @@ export interface ArrearsViewDto {
   inCredit: InCreditRowDto[];
 }
 
+export type DocumentEntityKind = "property" | "unit" | "lease" | "tenant";
+
+// addedAt is YYYY-MM-DD; viewableMime is null when the app cannot show the file.
+export interface DocumentDto {
+  id: number;
+  originalName: string;
+  size: number;
+  addedAt: string;
+  viewableMime: string | null;
+}
+
+// attach_document takes the file bytes as the raw request body and these as headers;
+// fileName is percent-encoded and byteLength must equal the body length.
+export interface AttachDocumentHeaders {
+  entityKind: DocumentEntityKind;
+  entityId: string;
+  fileName: string;
+  mime: string;
+  byteLength: string;
+}
+
 // monthlyRent is integer minor units in `currency`.
 export interface OverviewSummaryDto {
   monthlyRent: number;
@@ -313,6 +339,13 @@ export interface Commands {
     args: { leaseId: number; amount: number; reason: string };
     result: void;
   };
+  attach_document: { args: NoArgs; result: number };
+  list_documents: {
+    args: { kind: DocumentEntityKind; entityId: number };
+    result: DocumentDto[];
+  };
+  view_document: { args: { documentId: number }; result: ArrayBuffer };
+  delete_document: { args: { documentId: number }; result: void };
 }
 
 export type CommandName = keyof Commands;
@@ -354,6 +387,10 @@ export const COMMAND_ARG_KEYS: {
   get_lease_ledger: ["leaseId"],
   get_arrears: [],
   write_off_lease_debt: ["leaseId", "amount", "reason"],
+  attach_document: [],
+  list_documents: ["kind", "entityId"],
+  view_document: ["documentId"],
+  delete_document: ["documentId"],
 };
 
 export function isCommandError(value: unknown): value is CommandError {

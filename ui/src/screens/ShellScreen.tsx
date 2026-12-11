@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { errorKind, errorMessage } from "../ipc/contract";
-import type { Call } from "../ipc/invoke";
+import type { Call, RawCall } from "../ipc/invoke";
 import { ArrearsScreen } from "./ArrearsScreen";
 import { LeasesScreen } from "./LeasesScreen";
 import { OverviewScreen } from "./OverviewScreen";
@@ -17,11 +17,12 @@ const PAGE_ACTIONS: Partial<Record<Page, string>> = {
 
 interface ShellScreenProps {
   call: Call;
+  callRaw: RawCall;
   activationWarning: string | null;
   onLocked: () => void;
 }
 
-export function ShellScreen({ call, activationWarning, onLocked }: ShellScreenProps) {
+export function ShellScreen({ call, callRaw, activationWarning, onLocked }: ShellScreenProps) {
   const [page, setPage] = useState<Page>("Overview");
   const [error, setError] = useState<string | null>(null);
   const [openRequest, setOpenRequest] = useState(0);
@@ -65,9 +66,9 @@ export function ShellScreen({ call, activationWarning, onLocked }: ShellScreenPr
           </p>
         )}
         {page === "Overview" && <OverviewScreen call={call} onNavigate={navigate} />}
-        {page === "Properties" && <PropertiesScreen call={call} openRequest={openRequest} />}
-        {page === "Tenants" && <TenantsScreen call={call} openRequest={openRequest} />}
-        {page === "Leases" && <LeasesScreen call={call} openRequest={openRequest} />}
+        {page === "Properties" && <PropertiesScreen call={call} callRaw={callRaw} openRequest={openRequest} />}
+        {page === "Tenants" && <TenantsScreen call={call} callRaw={callRaw} openRequest={openRequest} />}
+        {page === "Leases" && <LeasesScreen call={call} callRaw={callRaw} openRequest={openRequest} />}
         {page === "Arrears" && <ArrearsScreen call={call} />}
       </div>
     </div>

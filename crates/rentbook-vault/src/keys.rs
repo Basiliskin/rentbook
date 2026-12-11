@@ -20,6 +20,8 @@ pub const WRAPPED_LEN: usize = NONCE_LEN + KEY_LEN + TAG_LEN;
 const DB_INFO: &[u8] = b"db";
 const BLOBS_INFO: &[u8] = b"blobs";
 const BACKUP_INFO: &[u8] = b"backup";
+const BLOB_AEAD_INFO: &[u8] = b"blob-aead";
+const BLOB_HMAC_INFO: &[u8] = b"blob-hmac";
 
 const PASSWORD_KDF: Algorithm = Algorithm::Argon2id;
 
@@ -31,9 +33,12 @@ fn random_bytes<const N: usize>() -> [u8; N] {
 
 macro_rules! secret_key {
     ($(#[$meta:meta])* $name:ident) => {
+        secret_key!(@ pub, $(#[$meta])* $name);
+    };
+    (@ $vis:vis, $(#[$meta:meta])* $name:ident) => {
         $(#[$meta])*
         #[derive(Zeroize, ZeroizeOnDrop)]
-        pub struct $name([u8; KEY_LEN]);
+        $vis struct $name([u8; KEY_LEN]);
 
         impl $name {
             #[allow(dead_code)]
@@ -65,6 +70,14 @@ secret_key!(
 secret_key!(
     /// Encrypts exported backups.
     BackupKey
+);
+secret_key!(@ pub(crate),
+    /// Seals and opens blob files.
+    BlobAeadKey
+);
+secret_key!(@ pub(crate),
+    /// Computes a blob's content address.
+    BlobHmacKey
 );
 secret_key!(
     /// Derived from the user's password; wraps the master key.
@@ -98,12 +111,26 @@ impl MasterKey {
     }
 
     fn expand(&self, info: &[u8]) -> [u8; KEY_LEN] {
-        let mut okm = [0u8; KEY_LEN];
-        Hkdf::<Sha256>::new(None, &self.0)
-            .expand(info, &mut okm)
-            .expect("32 bytes is a valid HKDF-SHA256 output length");
-        okm
+        hkdf_expand(&self.0, info)
     }
+}
+
+impl BlobsKey {
+    pub(crate) fn aead_key(&self) -> BlobAeadKey {
+        BlobAeadKey(hkdf_expand(&self.0, BLOB_AEAD_INFO))
+    }
+
+    pub(crate) fn hmac_key(&self) -> BlobHmacKey {
+        BlobHmacKey(hkdf_expand(&self.0, BLOB_HMAC_INFO))
+    }
+}
+
+fn hkdf_expand(ikm: &[u8; KEY_LEN], info: &[u8]) -> [u8; KEY_LEN] {
+    let mut okm = [0u8; KEY_LEN];
+    Hkdf::<Sha256>::new(None, ikm)
+        .expand(info, &mut okm)
+        .expect("32 bytes is a valid HKDF-SHA256 output length");
+    okm
 }
 
 impl RecoveryKey {
@@ -322,6 +349,26 @@ mod tests {
             hex(mk.backup_key().as_bytes()),
             "5b9fd7c8be9adf7ed709843feda39fc27aade978b941307d1ff340b8bb94c195"
         );
+    }
+
+    #[test]
+    fn inv_s18_blob_subkeys_match_known_answers_and_differ() {
+        let blobs = fixed_master_key().blobs_key();
+        let aead = blobs.aead_key();
+        let hmac = blobs.hmac_key();
+        assert_eq!(
+            hex(aead.as_bytes()),
+            "7b89f9bd1392f3787b4ebdcd15089544d90b443c5f5fe599b717299b8773e141"
+        );
+        assert_eq!(
+            hex(hmac.as_bytes()),
+            "2c2b2105195fdd1f848cce6de7d3293403a8432d980c6af02e7164c789a711e2"
+        );
+        assert_ne!(aead.as_bytes(), hmac.as_bytes());
+        assert_ne!(aead.as_bytes(), blobs.as_bytes());
+        assert_ne!(hmac.as_bytes(), blobs.as_bytes());
+        assert_eq!(format!("{aead:?}"), "BlobAeadKey(<redacted>)");
+        assert_eq!(format!("{hmac:?}"), "BlobHmacKey(<redacted>)");
     }
 
     #[test]

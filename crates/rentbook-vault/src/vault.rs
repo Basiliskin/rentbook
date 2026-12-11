@@ -17,6 +17,7 @@ use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use crate::activity_clock::{ActivityClock, SystemActivityClock};
+use crate::blob_store::Blobs;
 use crate::database::open_database;
 use crate::error::VaultError;
 use crate::keyfile::{replace_file_atomically, Keyfile};
@@ -146,6 +147,11 @@ impl UnlockedVault {
 
     pub fn connection_mut(&mut self) -> &mut Connection {
         &mut self.conn
+    }
+
+    /// The database connection and the document files together, for work that writes both.
+    pub fn store_parts(&mut self) -> (&mut Connection, Blobs<'_>) {
+        (&mut self.conn, Blobs::new(&self.dir, &self.master))
     }
 
     /// Re-wraps the master key under `new_password`; the database and the recovery words are untouched.

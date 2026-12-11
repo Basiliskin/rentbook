@@ -1,0 +1,376 @@
+use time::Date;
+
+use crate::shared::DocumentId;
+
+use super::errors::DocumentsError;
+
+pub const MAX_DOCUMENT_BYTES: u64 = 25 * 1024 * 1024;
+
+/// The kinds of record a document can be filed against. Adding one (a vendor, an expense) is one
+/// more variant here and one more arm wherever existence is checked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum EntityKind {
+    Property,
+    Unit,
+    Lease,
+    Tenant,
+}
+
+impl EntityKind {
+    pub fn as_text(self) -> &'static str {
+        match self {
+            EntityKind::Property => "property",
+            EntityKind::Unit => "unit",
+            EntityKind::Lease => "lease",
+            EntityKind::Tenant => "tenant",
+        }
+    }
+
+    pub fn parse(text: &str) -> Result<Self, DocumentsError> {
+        match text {
+            "property" => Ok(EntityKind::Property),
+            "unit" => Ok(EntityKind::Unit),
+            "lease" => Ok(EntityKind::Lease),
+            "tenant" => Ok(EntityKind::Tenant),
+            _ => Err(DocumentsError::UnknownEntityKind),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DocumentLink {
+    pub kind: EntityKind,
+    pub entity_id: u64,
+}
+
+/// The name of an encrypted blob file. Only lowercase hex is accepted, so a path joined from it
+/// stays inside the blobs folder and one file has exactly one address.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct BlobAddress(String);
+
+impl BlobAddress {
+    const LEN: usize = 64;
+
+    pub fn parse(text: &str) -> Result<Self, DocumentsError> {
+        let is_lower_hex = |b: &u8| b.is_ascii_digit() || (b'a'..=b'f').contains(b);
+        if text.len() == Self::LEN && text.as_bytes().iter().all(is_lower_hex) {
+            Ok(Self(text.to_owned()))
+        } else {
+            Err(DocumentsError::InvalidBlobAddress)
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+/// A file type the app can show in place, recognised from its leading bytes rather than from the
+/// name or the type the sender claimed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ViewableKind {
+    Png,
+    Jpeg,
+    Gif,
+    Webp,
+    Pdf,
+}
+
+impl ViewableKind {
+    pub fn sniff(bytes: &[u8]) -> Option<Self> {
+        if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+            Some(ViewableKind::Png)
+        } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+            Some(ViewableKind::Jpeg)
+        } else if bytes.starts_with(b"GIF87a") || bytes.starts_with(b"GIF89a") {
+            Some(ViewableKind::Gif)
+        } else if bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP") {
+            Some(ViewableKind::Webp)
+        } else if bytes.starts_with(b"%PDF") {
+            Some(ViewableKind::Pdf)
+        } else {
+            None
+        }
+    }
+
+    pub fn mime(self) -> &'static str {
+        match self {
+            ViewableKind::Png => "image/png",
+            ViewableKind::Jpeg => "image/jpeg",
+            ViewableKind::Gif => "image/gif",
+            ViewableKind::Webp => "image/webp",
+            ViewableKind::Pdf => "application/pdf",
+        }
+    }
+}
+
+/// What is known about the stored file itself, apart from when and where it was filed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentFile {
+    pub blob_address: BlobAddress,
+    pub size: u64,
+    pub mime: String,
+    pub original_name: String,
+    pub viewable_kind: Option<ViewableKind>,
+}
+
+/// Every value of a stored document, as `Document::restore` takes it back.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentParts {
+    pub id: DocumentId,
+    pub file: DocumentFile,
+    pub added_at: Date,
+    pub links: Vec<DocumentLink>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Document {
+    id: DocumentId,
+    file: DocumentFile,
+    added_at: Date,
+    links: Vec<DocumentLink>,
+}
+
+impl Document {
+    pub fn attach(
+        id: DocumentId,
+        file: DocumentFile,
+        added_at: Date,
+        link: DocumentLink,
+    ) -> Result<Self, DocumentsError> {
+        if file.size > MAX_DOCUMENT_BYTES {
+            return Err(DocumentsError::TooLarge);
+        }
+        let original_name = file.original_name.trim();
+        if original_name.is_empty() {
+            return Err(DocumentsError::EmptyName);
+        }
+        let file = DocumentFile {
+            original_name: original_name.to_owned(),
+            ..file
+        };
+        Ok(Self {
+            id,
+            file,
+            added_at,
+            links: vec![link],
+        })
+    }
+
+    pub fn restore(parts: DocumentParts) -> Self {
+        Self {
+            id: parts.id,
+            file: parts.file,
+            added_at: parts.added_at,
+            links: parts.links,
+        }
+    }
+
+    pub fn id(&self) -> DocumentId {
+        self.id
+    }
+
+    pub fn blob_address(&self) -> &BlobAddress {
+        &self.file.blob_address
+    }
+
+    pub fn size(&self) -> u64 {
+        self.file.size
+    }
+
+    pub fn mime(&self) -> &str {
+        &self.file.mime
+    }
+
+    pub fn original_name(&self) -> &str {
+        &self.file.original_name
+    }
+
+    pub fn viewable_kind(&self) -> Option<ViewableKind> {
+        self.file.viewable_kind
+    }
+
+    pub fn added_at(&self) -> Date {
+        self.added_at
+    }
+
+    pub fn links(&self) -> &[DocumentLink] {
+        &self.links
+    }
+
+    pub fn is_linked_to(&self, kind: EntityKind, entity_id: u64) -> bool {
+        self.links
+            .iter()
+            .any(|link| link.kind == kind && link.entity_id == entity_id)
+    }
+
+    pub fn remove_links_to(&mut self, kind: EntityKind, entity_id: u64) {
+        self.links
+            .retain(|link| !(link.kind == kind && link.entity_id == entity_id));
+    }
+
+    pub fn has_links(&self) -> bool {
+        !self.links.is_empty()
+    }
+
+    pub fn into_parts(self) -> DocumentParts {
+        DocumentParts {
+            id: self.id,
+            file: self.file,
+            added_at: self.added_at,
+            links: self.links,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use time::macros::date;
+
+    const ADDRESS: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    fn file(size: u64, name: &str) -> DocumentFile {
+        DocumentFile {
+            blob_address: BlobAddress::parse(ADDRESS).unwrap(),
+            size,
+            mime: "application/pdf".into(),
+            original_name: name.into(),
+            viewable_kind: Some(ViewableKind::Pdf),
+        }
+    }
+
+    fn lease_link() -> DocumentLink {
+        DocumentLink {
+            kind: EntityKind::Lease,
+            entity_id: 3,
+        }
+    }
+
+    fn attach(size: u64, name: &str) -> Result<Document, DocumentsError> {
+        Document::attach(
+            DocumentId::from_raw(1),
+            file(size, name),
+            date!(2026 - 03 - 01),
+            lease_link(),
+        )
+    }
+
+    #[test]
+    fn inv_d3_document_over_25_mib_is_refused() {
+        assert_eq!(MAX_DOCUMENT_BYTES, 26_214_400);
+        assert!(attach(26_214_400, "lease.pdf").is_ok());
+        assert_eq!(
+            attach(26_214_401, "lease.pdf"),
+            Err(DocumentsError::TooLarge)
+        );
+    }
+
+    #[test]
+    fn a_document_needs_a_name_and_keeps_it_trimmed() {
+        assert_eq!(attach(10, "   "), Err(DocumentsError::EmptyName));
+        let document = attach(10, "  signed lease.pdf ").unwrap();
+        assert_eq!(document.original_name(), "signed lease.pdf");
+        assert_eq!(document.links(), &[lease_link()]);
+    }
+
+    #[test]
+    fn removing_the_last_link_leaves_a_document_with_no_links() {
+        let mut document = attach(10, "lease.pdf").unwrap();
+        let tenant = DocumentLink {
+            kind: EntityKind::Tenant,
+            entity_id: 3,
+        };
+        let mut parts = document.clone().into_parts();
+        parts.links.push(tenant);
+        let mut shared = Document::restore(parts);
+
+        shared.remove_links_to(EntityKind::Lease, 3);
+        assert!(shared.has_links());
+        assert!(shared.is_linked_to(EntityKind::Tenant, 3));
+        assert!(!shared.is_linked_to(EntityKind::Lease, 3));
+
+        document.remove_links_to(EntityKind::Lease, 3);
+        assert!(!document.has_links());
+    }
+
+    #[test]
+    fn entity_kinds_round_trip_their_text_and_refuse_unknown_text() {
+        for kind in [
+            EntityKind::Property,
+            EntityKind::Unit,
+            EntityKind::Lease,
+            EntityKind::Tenant,
+        ] {
+            assert_eq!(EntityKind::parse(kind.as_text()), Ok(kind));
+        }
+        assert_eq!(
+            EntityKind::parse("vendor"),
+            Err(DocumentsError::UnknownEntityKind)
+        );
+        assert_eq!(
+            EntityKind::parse("Lease"),
+            Err(DocumentsError::UnknownEntityKind)
+        );
+    }
+
+    #[test]
+    fn blob_address_accepts_64_lowercase_hex_characters() {
+        assert_eq!(BlobAddress::parse(ADDRESS).unwrap().as_str(), ADDRESS);
+    }
+
+    #[test]
+    fn blob_address_refuses_anything_else() {
+        let refused = [
+            ADDRESS[..63].to_owned(),
+            format!("{ADDRESS}0"),
+            format!("A{}", &ADDRESS[1..]),
+            format!("../{}", &ADDRESS[3..]),
+            format!("{}/{}", &ADDRESS[..32], &ADDRESS[33..]),
+            format!("{}.{}", &ADDRESS[..32], &ADDRESS[33..]),
+            format!("{}g", &ADDRESS[..63]),
+            String::new(),
+        ];
+        for text in refused {
+            assert_eq!(
+                BlobAddress::parse(&text),
+                Err(DocumentsError::InvalidBlobAddress),
+                "{text:?} was accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn sniff_recognises_each_viewable_kind_by_its_leading_bytes() {
+        let cases: [(&[u8], ViewableKind); 6] = [
+            (b"\x89PNG\r\n\x1a\n rest", ViewableKind::Png),
+            (b"\xFF\xD8\xFF\xE0 rest", ViewableKind::Jpeg),
+            (b"GIF87a rest", ViewableKind::Gif),
+            (b"GIF89a rest", ViewableKind::Gif),
+            (b"RIFF\x10\x00\x00\x00WEBPVP8 ", ViewableKind::Webp),
+            (b"%PDF-1.7 rest", ViewableKind::Pdf),
+        ];
+        for (bytes, kind) in cases {
+            assert_eq!(ViewableKind::sniff(bytes), Some(kind));
+        }
+    }
+
+    #[test]
+    fn sniff_returns_none_for_other_and_short_input() {
+        assert_eq!(ViewableKind::sniff(b"just some notes\n"), None);
+        assert_eq!(ViewableKind::sniff(b""), None);
+        assert_eq!(ViewableKind::sniff(b"\x89PN"), None);
+        assert_eq!(ViewableKind::sniff(b"RIF"), None);
+        assert_eq!(ViewableKind::sniff(b"RIFF\x10\x00\x00\x00WAVEfmt "), None);
+        assert_eq!(ViewableKind::sniff(b"RIFF\x10\x00\x00\x00WEB"), None);
+    }
+
+    #[test]
+    fn each_viewable_kind_has_its_display_type() {
+        assert_eq!(ViewableKind::Png.mime(), "image/png");
+        assert_eq!(ViewableKind::Jpeg.mime(), "image/jpeg");
+        assert_eq!(ViewableKind::Gif.mime(), "image/gif");
+        assert_eq!(ViewableKind::Webp.mime(), "image/webp");
+        assert_eq!(ViewableKind::Pdf.mime(), "application/pdf");
+    }
+}

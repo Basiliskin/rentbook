@@ -1,5 +1,6 @@
 import { vi } from "vitest";
 import type { CommandName, LeaseRowDto, PropertyDto, TenantDto } from "../ipc/contract";
+import type { RawCall } from "../ipc/invoke";
 
 export const PROPERTY: PropertyDto = {
   id: 1,
@@ -63,3 +64,5 @@ export function fakeCall(lists: LeaseRowDto[][], answers: Partial<Record<Command
 
 export const callsOf = (call: ReturnType<typeof fakeCall>, name: CommandName) =>
   call.mock.calls.filter(([command]) => command === name);
+
+export const noRawCall: RawCall = () => Promise.reject(new Error("attach_document is not expected here"));

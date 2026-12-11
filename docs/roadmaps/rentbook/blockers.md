@@ -47,7 +47,7 @@
 - 2026-12-09 | horizon 14 | Where does a renewal's term end come from: a Rust-supplied suggestion, or typed by the landlord with no prefill? — resolved by decision 2026-12-09
 - 2026-12-09 | horizon 14 | Is 'one pending renewal per lease' only a UI gate (hasPendingRenewal), or also a core rule with its own refusal? — resolved by decision 2026-12-09
 - 2026-12-09 | horizon 14 | What does the landlord see when an undiscardable Draft renewal blocks Renew (discard is still deferred since h10)? — resolved by decision 2026-12-09
-- 2026-12-09 | horizon 14 | Manual tauri:dev check owed after h14: End lease and Change rent panels, and the unlock warning for a skipped lease, against a real vault — resolved by decision 2026-12-10 (h18: user does manual tauri:dev runs outside the horizons)
+- 2026-12-09 | horizon 14 | Manual tauri:dev check owed after h14: End lease and Change rent panels, and the unlock warning for a skipped lease, against a real vault — resolved by decision 2026-12-10 (h18: user — see horizon-14 roadmap.md
 - 2026-12-09 | horizon 15 | Once a Draft renewal exists and discard has no command, how does a landlord who made a mistake get Renew back? Can they get it back at all, apart from signing the renewal and then — see horizon-15 roadmap.md
 - 2026-12-09 | horizon 15 | Does the SQLite LeaseRepository::remove of a Draft lease delete its tenant and rent-schedule rows cleanly inside one transaction? The horizon-6 blocker about staged remove followed by — see horizon-15 roadmap.md
 - 2026-12-09 | horizon 15 | Does transition_refusal in src-tauri/src/error.rs have a 'discard' arm? Would a discard command's InvalidTransition fall into the generic message? — resolved h16: 'discard' arm added
@@ -55,3 +55,10 @@
 - 2026-12-09 | horizon 15 | When a Signed renewal is refused at Sign by LeaseOverlapPolicy, or stays Signed past its start until the next unlock, is the landlord confused in practice, or is it acceptable? This — see horizon-15 roadmap.md
 - 2026-12-09 | horizon 15 | Should an Overview 'Open' deep-link only switch pages and open the matching lease/panel, or also scroll to and highlight the record? And which attention item kinds need a target id? — see horizon-15 roadmap.md
 - 2026-12-09 | horizon 15 | Which lease fields would edit-lease change (Draft terms only? tenants? due day on Active?), and how would that interact with RentSchedule's no-retroactive-change rule and the new renewal rules?
+- 2026-12-11 | horizon 21 | Did a PDF render from an in-memory blob: URL in an iframe in WKWebView at the hand check, or did the Rust attach-only fallback ship? — see next-horizon-brief.md
+- 2026-12-11 | horizon 21 | How does the snapshot format carry blob bytes while old blob-free exports still open? — see next-horizon-brief.md
+- 2026-12-11 | horizon 21 | Can blob ciphertext be copied into an export as-is (same master key after import)? Untested — see next-horizon-brief.md
+- 2026-12-11 | horizon 21 | How large/slow is export_to with blobs inside, given it builds the sealed file in memory? — see next-horizon-brief.md
+- 2026-12-11 | horizon 21 | At export, should a Document with a missing blob file fail, skip with a warning, or be recorded as missing? Should orphan blobs be skipped?
+- 2026-12-11 | horizon 21 | After an import that restores blobs, how should a stray blobs/ folder be handled (profile_state/ensure_empty_profile ignore it)?
+- 2026-12-11 | horizon 21 | Do document refusals and the four pages' Documents buttons behave correctly against a real vault in tauri:dev (user's manual check)?

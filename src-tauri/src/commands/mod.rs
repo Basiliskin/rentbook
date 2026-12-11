@@ -1,5 +1,6 @@
 pub mod arrears;
 pub mod billing;
+pub mod documents;
 pub mod leases;
 pub mod lock;
 pub mod overview;

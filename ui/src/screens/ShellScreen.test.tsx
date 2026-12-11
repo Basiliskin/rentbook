@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { ArrearsViewDto, OverviewSummaryDto } from "../ipc/contract";
-import type { Call } from "../ipc/invoke";
+import type { Call, RawCall } from "../ipc/invoke";
 import { ShellScreen } from "./ShellScreen";
 
 afterEach(cleanup);
@@ -48,10 +48,12 @@ function callAnswering(lock: () => Promise<void>) {
 
 function renderShell(lock: () => Promise<void>, activationWarning: string | null = null) {
   const call = callAnswering(lock);
+  const callRaw = vi.fn();
   const onLocked = vi.fn();
   render(
     <ShellScreen
       call={call as unknown as Call}
+      callRaw={callRaw as unknown as RawCall}
       activationWarning={activationWarning}
       onLocked={onLocked}
     />,

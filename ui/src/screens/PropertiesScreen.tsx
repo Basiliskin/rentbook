@@ -10,15 +10,17 @@ import {
   type UnitDto,
   type UnitSpecs,
 } from "../ipc/contract";
-import type { Call } from "../ipc/invoke";
+import type { Call, RawCall } from "../ipc/invoke";
 import { formatAddress } from "./address";
 import { AddressForm } from "./AddressForm";
+import { DocumentsPanel } from "./DocumentsPanel";
 import { tenantNames, unitStatus } from "./leaseDisplay";
 import { formatMinor } from "./money";
 import { SlideOver } from "./SlideOver";
 
 interface PropertiesScreenProps {
   call: Call;
+  callRaw: RawCall;
   openRequest?: number;
 }
 
@@ -26,7 +28,8 @@ type Panel =
   | { kind: "addProperty" }
   | { kind: "editAddress"; propertyId: number }
   | { kind: "addUnit"; propertyId: number }
-  | { kind: "editUnit"; propertyId: number; unitId: number };
+  | { kind: "editUnit"; propertyId: number; unitId: number }
+  | { kind: "documents"; entityKind: "property" | "unit"; entityId: number };
 
 interface Records {
   properties: PropertyDto[];
@@ -48,7 +51,7 @@ function refusalText(failure: unknown): string {
   return REFUSALS[errorKind(failure)] ?? errorMessage(failure);
 }
 
-export function PropertiesScreen({ call, openRequest = 0 }: PropertiesScreenProps) {
+export function PropertiesScreen({ call, callRaw, openRequest = 0 }: PropertiesScreenProps) {
   const [records, setRecords] = useState<Records | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [panel, setPanel] = useState<Panel | null>(null);
@@ -128,8 +131,10 @@ export function PropertiesScreen({ call, openRequest = 0 }: PropertiesScreenProp
           panel={panel}
           properties={records?.properties ?? []}
           call={call}
+          callRaw={callRaw}
           busy={busy}
           refusal={refusal}
+          onRefusal={setRefusal}
           onSave={save}
           onClose={closePanel}
         />
@@ -168,6 +173,14 @@ function PropertyCard({ property, records, onOpen }: PropertyCardProps) {
           >
             + Add unit
           </button>
+          <button
+            type="button"
+            className="btn-secondary"
+            aria-label={`Documents for ${address}`}
+            onClick={() => onOpen({ kind: "documents", entityKind: "property", entityId: property.id })}
+          >
+            Documents
+          </button>
         </div>
       </div>
       {property.units.length === 0 ? (
@@ -191,6 +204,7 @@ function PropertyCard({ property, records, onOpen }: PropertyCardProps) {
                 unit={unit}
                 records={records}
                 onEdit={() => onOpen({ kind: "editUnit", propertyId: property.id, unitId: unit.id })}
+                onDocuments={() => onOpen({ kind: "documents", entityKind: "unit", entityId: unit.id })}
               />
             ))}
           </tbody>
@@ -200,7 +214,14 @@ function PropertyCard({ property, records, onOpen }: PropertyCardProps) {
   );
 }
 
-function UnitRow({ unit, records, onEdit }: { unit: UnitDto; records: Records; onEdit: () => void }) {
+interface UnitRowProps {
+  unit: UnitDto;
+  records: Records;
+  onEdit: () => void;
+  onDocuments: () => void;
+}
+
+function UnitRow({ unit, records, onEdit, onDocuments }: UnitRowProps) {
   const { status, lease } = unitStatus(unit.id, records.leases);
   return (
     <tr>
@@ -220,6 +241,14 @@ function UnitRow({ unit, records, onEdit }: { unit: UnitDto; records: Records; o
         >
           Edit
         </button>
+        <button
+          type="button"
+          className="btn-ghost"
+          aria-label={`Documents for unit ${unit.label}`}
+          onClick={onDocuments}
+        >
+          Documents
+        </button>
       </td>
     </tr>
   );
@@ -229,13 +258,39 @@ interface PanelContentProps {
   panel: Panel;
   properties: PropertyDto[];
   call: Call;
+  callRaw: RawCall;
   busy: boolean;
   refusal: string | null;
+  onRefusal: (message: string | null) => void;
   onSave: (change: () => Promise<unknown>) => Promise<boolean>;
   onClose: () => void;
 }
 
-function PanelContent({ panel, properties, call, busy, refusal, onSave, onClose }: PanelContentProps) {
+function PanelContent({
+  panel,
+  properties,
+  call,
+  callRaw,
+  busy,
+  refusal,
+  onRefusal,
+  onSave,
+  onClose,
+}: PanelContentProps) {
+  if (panel.kind === "documents") {
+    return (
+      <SlideOver title="Documents" refusal={refusal} onClose={onClose}>
+        <DocumentsPanel
+          call={call}
+          callRaw={callRaw}
+          entityKind={panel.entityKind}
+          entityId={panel.entityId}
+          onRefusal={onRefusal}
+        />
+      </SlideOver>
+    );
+  }
+
   if (panel.kind === "addProperty") {
     return (
       <SlideOver title="Add property" refusal={refusal} onClose={onClose}>

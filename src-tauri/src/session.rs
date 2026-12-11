@@ -12,8 +12,8 @@ use rentbook_core::leasing::domain::LeasingEvent;
 use rentbook_core::shared::{Clock, Currency, LeaseId};
 use rentbook_store::SqliteUnitOfWork;
 use rentbook_vault::{
-    ActivityClock, Argon2Params, LockOutcome, PendingSetup, ProfileState, RecoveredLockOutcome,
-    RecoveredVault, SystemActivityClock, UnlockedVault,
+    ActivityClock, Argon2Params, Blobs, LockOutcome, PendingSetup, ProfileState,
+    RecoveredLockOutcome, RecoveredVault, SystemActivityClock, UnlockedVault,
 };
 use serde::Serialize;
 use time::Date;
@@ -198,8 +198,21 @@ impl Session {
         &self,
         work: impl FnOnce(&mut SqliteUnitOfWork<'_>, Date) -> Result<T, CommandError>,
     ) -> Result<T, CommandError> {
+        self.with_store_and_blobs(|store, _blobs, today| work(store, today))
+    }
+
+    /// [`Session::with_store`] plus the open vault's document files, for work that writes both.
+    pub fn with_store_and_blobs<T>(
+        &self,
+        work: impl FnOnce(&mut SqliteUnitOfWork<'_>, Blobs<'_>, Date) -> Result<T, CommandError>,
+    ) -> Result<T, CommandError> {
         match &mut *self.state() {
-            SessionState::Unlocked(vault) => self.lend_store(vault, work),
+            SessionState::Unlocked(vault) => {
+                let currency = vault.installation_currency();
+                let (conn, blobs) = vault.store_parts();
+                let mut store = SqliteUnitOfWork::new(conn, currency);
+                work(&mut store, blobs, self.date_clock.today())
+            }
             SessionState::Recovered(_) => Err(CommandError::wrong_state(
                 "set a new password before opening your records",
             )),
@@ -259,16 +272,6 @@ impl Session {
 
     fn attach_clock(&self, vault: UnlockedVault) -> UnlockedVault {
         vault.with_clock(SharedClock(self.clock.clone()))
-    }
-
-    fn lend_store<T>(
-        &self,
-        vault: &mut UnlockedVault,
-        work: impl FnOnce(&mut SqliteUnitOfWork<'_>, Date) -> Result<T, CommandError>,
-    ) -> Result<T, CommandError> {
-        let currency = vault.installation_currency();
-        let mut store = SqliteUnitOfWork::new(vault.connection_mut(), currency);
-        work(&mut store, self.date_clock.today())
     }
 
     fn open(&self, state: &mut SessionState, vault: UnlockedVault) -> Opened {

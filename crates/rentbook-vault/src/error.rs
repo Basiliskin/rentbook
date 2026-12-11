@@ -49,6 +49,12 @@ pub enum VaultError {
     SnapshotTampered,
     #[error("the database inside the export does not match its recorded size or checksum")]
     SnapshotDigestMismatch,
+    #[error("a document's encrypted file is missing")]
+    BlobMissing,
+    #[error("a document's encrypted file was changed, or does not belong to this vault")]
+    BlobTampered,
+    #[error("a document's content address is not valid")]
+    InvalidBlobAddress,
     #[error(transparent)]
     Io(#[from] std::io::Error),
     #[error(transparent)]

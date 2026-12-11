@@ -131,3 +131,10 @@
 - 2026-12-11 | horizon 20 | Write-off from Arrears stays limited to Ended leases (incl. Cancelled/Renewed); the Write off action shows only on Ended or Cancelled rows and Rust still refuses others — user-confirmed
 - 2026-12-11 | horizon 20 | Write-off amount is typed by the landlord with a required reason; the UI prefills nothing and computes no total — user-confirmed
 - 2026-12-11 | horizon 20 | After a successful write-off only the Arrears page reloads (get_arrears); other pages are not refreshed — user-confirmed
+- 2026-12-11 | horizon 21 | Documents MUST be added to encrypted export/import by the backup-screen horizon; snapshot.rs still rejects listed blob addresses — user-confirmed must-do
+- 2026-12-11 | horizon 21 | Images and PDFs are viewed in-app from in-memory blob: URLs; CSP adds blob: to img-src and frame-src only, pinned by src-tauri/tests/csp.rs — user-confirmed
+- 2026-12-11 | horizon 21 | PDF display is hand-checked by the user, not graded; if it fails, Rust marks Pdf not viewable (never a UI rule) — user-confirmed
+- 2026-12-11 | horizon 21 | Attach limit is 25 MB per file, enforced in Rust; attach sends byteLength and Rust refuses a body of another length — user-confirmed
+- 2026-12-11 | horizon 21 | Document links are (entity kind text, entity id) with no FK; a new kind (vendor, expense) is one EntityKind variant; no link role column until guarantees — user-confirmed
+- 2026-12-11 | horizon 21 | Blob files: HMAC-SHA256 content address + XChaCha20-Poly1305 under HKDF subkeys of BlobsKey, all inside rentbook-vault; blob put before DB commit, remove after commit best-effort
+- 2026-12-11 | horizon 21 | Documents panel is one shared component opened from Properties, Units, Leases and Tenants pages — user-confirmed

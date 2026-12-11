@@ -35,7 +35,7 @@ function rustArgKeys(command: string): string[] {
   const params = source.match(new RegExp(`fn ${command}\\(([\\s\\S]*?)\\)\\s*->`));
   if (!params) throw new Error(`cannot read parameters of ${command}`);
   return [...params[1].matchAll(/(\w+):\s*([^,]+)/g)]
-    .filter(([, , type]) => !type.trim().startsWith("State<"))
+    .filter(([, , type]) => !/^(State|Request)</.test(type.trim()))
     .map(([, name]) => snakeToCamel(name));
 }
 

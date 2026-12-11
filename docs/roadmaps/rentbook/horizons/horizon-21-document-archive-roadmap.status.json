@@ -1,0 +1,399 @@
+{
+  "roadmapFile": "docs/roadmaps/rentbook/horizons/horizon-21-document-archive-roadmap.json",
+  "roadmapTask": "Document archive: attach encrypted files to properties, units, leases, tenants (any existing and future entities, like vendors), view and delete them",
+  "createdAt": "2026-12-11T15:03:07Z",
+  "updatedAt": "2026-12-11T15:50:02Z",
+  "roadmapRevision": 1,
+  "phases": [
+    {
+      "phaseId": "add-documents-core",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-11T15:03:07Z",
+      "baseRef": "2ffd33979472f90d63c938692164dbf2c5c481d7",
+      "baseDirty": true,
+      "notes": " | Compensation: none declared; revert = git diff 2ffd339 on the listed files.",
+      "unplannedFiles": [
+        "crates/rentbook-core/src/shared/mod.rs",
+        "crates/rentbook-core/src/documents/application/linked_entities.rs"
+      ],
+      "amendments": [
+        {
+          "at": "2026-12-11T15:06:45Z",
+          "by": "execute",
+          "reason": "changes[6] and changes[11] list 8 and 9 positional parameters; the workspace runs clippy -D warnings (g6), whose too_many_arguments limit is 7, and the repo has no lint allows. The file fields (blob_address, size, mime, original_name, viewable_kind) are grouped as one DocumentFile value; same rules, same order of checks.",
+          "grounding": "grep -rn too_many_arguments crates src-tauri prints nothing; guard g6 runs cargo clippy --workspace --all-targets -- -D warnings",
+          "before": {
+            "changes": [
+              "Add pub const MAX_DOCUMENT_BYTES: u64 = 25 * 1024 * 1024 and a Document::attach(id, blob_address, size, mime, original_name, added_at: time::Date, viewable_kind, link) constructor that refuses size > MAX_DOCUMENT_BYTES (DocumentsError::TooLarge) and an empty original name. Add a restore(DocumentParts) for loading from storage, following Tenant::restore(TenantParts).",
+              "Add a LinkedEntityLookup that answers exists(kind, id) over the existing PropertyRepository::get, PropertyRepository::property_with_unit (as UnitLookup does), LeaseRepository::get and TenantRepository::get, with one match arm per EntityKind."
+            ]
+          },
+          "after": {
+            "changes": [
+              "Add pub const MAX_DOCUMENT_BYTES: u64 = 25 * 1024 * 1024, a DocumentFile { blob_address, size, mime, original_name, viewable_kind: Option<ViewableKind> } value, and Document::attach(id, file: DocumentFile, added_at: time::Date, link) that refuses size > MAX_DOCUMENT_BYTES (DocumentsError::TooLarge) and an empty original name. Add a restore(DocumentParts { id, file, added_at, links }) for loading from storage, following Tenant::restore(TenantParts).",
+              "In use_cases.rs, add attach_document(docs, lookup, file: DocumentFile, link, today) -> DocumentId. It refuses an unknown or missing entity with AppError UnknownLinkedEntity and an oversize file with DocumentsError::TooLarge, before saving."
+            ]
+          }
+        }
+      ],
+      "completedAt": "2026-12-11T15:10:13Z",
+      "gateRun": "cargo-test-workspace: pass, cargo-clippy: pass, cargo-fmt: pass, ui-typecheck: pass, ui-test: pass, ui-build: pass",
+      "gradeResult": {
+        "phaseId": "add-documents-core",
+        "overallPass": true,
+        "dimensionScores": [
+          {
+            "dimensionId": "core-stays-pure",
+            "score": 9,
+            "pass": true
+          },
+          {
+            "dimensionId": "blob-address-confinement",
+            "score": 9,
+            "pass": true
+          },
+          {
+            "dimensionId": "sniff-and-cap-edges",
+            "score": 9,
+            "pass": true
+          },
+          {
+            "dimensionId": "use-case-invariants",
+            "score": 9,
+            "pass": true
+          },
+          {
+            "dimensionId": "redacted-error-mapping",
+            "score": 9,
+            "pass": true
+          }
+        ]
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "Every caller unpacks the 4-tuple from tx.documents() and builds RepositoryLinkedEntities itself; the commands phase will repeat that wiring per command. Usability cost, not a defect.",
+        "sizeChecks": [
+          {
+            "what": "Document metadata records",
+            "math": "~200 B + 16 B/link x a few thousand documents = under 1 MB",
+            "limit": "in-memory UoW / SQLite rows; blobs capped at 26,214,400 bytes",
+            "ok": true
+          }
+        ]
+      }
+    },
+    {
+      "phaseId": "add-vault-blob-store",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-11T15:11:38Z",
+      "baseRef": "2ffd33979472f90d63c938692164dbf2c5c481d7",
+      "baseDirty": true,
+      "notes": "already dirty at start: crates/rentbook-core/src/application/error.rs,crates/rentbook-core/src/application/unit_of_work.rs,crates/rentbook-core/src/lib.rs,crates/rentbook-core/src/shared/ids.rs,crates/rentbook-core/src/shared/mod.rs,crates/rentbook-store/src/unit_of_work.rs,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/state.md,src-tauri/src/error.rs,crates/rentbook-core/src/documents/,docs/roadmaps/rentbook/horizons/horizon-21-document-archive-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-21-document-archive-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-21-document-archive-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-21-document-archive-roadmap.status.last_good.json,docs/roadmaps/rentbook/next-horizon-brief.md || changed: crates/rentbook-vault/{Cargo.toml,src/keys.rs,src/blob_store.rs (new),src/vault.rs,src/error.rs,src/lib.rs,tests/blob_store.rs (new)}, src-tauri/src/error.rs (already dirty; only the From<VaultError> arms are this phase). BlobsKey derives pub(crate) BlobAeadKey/BlobHmacKey via HKDF; Blobs handle (put/read/remove, HMAC address, XChaCha20 seal with AAD version||address, atomic writes) reached through UnlockedVault::store_parts; inv_s18 in keys.rs, inv_s19-21 in tests/blob_store.rs.",
+      "unplannedFiles": [
+        "crates/rentbook-vault/tests/blob_store.rs"
+      ],
+      "completedAt": "2026-12-11T15:17:29Z",
+      "gradeResult": {
+        "phaseId": "add-vault-blob-store",
+        "dimensionScores": [
+          {
+            "dimensionId": "subkey-separation",
+            "score": 9,
+            "pass": true,
+            "evidence": "HKDF labels blob-aead/blob-hmac from BlobsKey; pub(crate) secret_key! types; inv_s18 known answers + distinctness + redacted Debug; hmac =0.12.1."
+          },
+          {
+            "dimensionId": "sealed-blob-binds-address",
+            "score": 9,
+            "pass": true,
+            "evidence": "[1][OsRng nonce][ct+tag], AAD version||address; inv_s20 flip/swap/other-key -> BlobTampered; nonce comparison; short/bad-version -> BlobTampered."
+          },
+          {
+            "dimensionId": "no-plaintext-atomic-writes",
+            "score": 9,
+            "pass": true,
+            "evidence": "writes only via replace_file_atomically; dedupe via try_exists; inv_s19, inv_s21 (recursive scan, no temp file); remove idempotent, BlobMissing on read."
+          },
+          {
+            "dimensionId": "borrowed-handle-and-errors",
+            "score": 9,
+            "pass": true,
+            "evidence": "Blobs borrows dir+master, &BlobAddress params, store_parts split borrow; unit variants path-free; DamagedVault / Storage arms, fixed storage text."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "put dedupes on file existence, so a damaged blob at the same address is never repaired by re-attaching; the user sees BlobTampered until the file is removed.",
+        "sizeChecks": [
+          {
+            "what": "peak memory per put/read",
+            "math": "25 MiB plaintext x ~2 copies ≈ 50 MiB",
+            "limit": "desktop process memory; XChaCha20 ~256 GiB/message",
+            "ok": true
+          }
+        ],
+        "simplerPath": ""
+      },
+      "gateRun": "cargo test --workspace; cargo clippy --workspace --all-targets -- -D warnings; cargo fmt --check; cd ui && npm run typecheck && npm test && npm run build"
+    },
+    {
+      "phaseId": "add-sqlite-document-repository",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-11T15:18:43Z",
+      "baseRef": "2ffd33979472f90d63c938692164dbf2c5c481d7",
+      "baseDirty": true,
+      "notes": "already dirty at start: Cargo.lock,crates/rentbook-core/src/application/error.rs,crates/rentbook-core/src/application/unit_of_work.rs,crates/rentbook-core/src/lib.rs,crates/rentbook-core/src/shared/ids.rs,crates/rentbook-core/src/shared/mod.rs,crates/rentbook-store/src/unit_of_work.rs,crates/rentbook-vault/Cargo.toml,crates/rentbook-vault/src/error.rs,crates/rentbook-vault/src/keys.rs,crates/rentbook-vault/src/lib.rs,crates/rentbook-vault/src/vault.rs,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/state.md,src-tauri/src/error.rs,crates/rentbook-core/src/documents/,crates/rentbook-vault/src/blob_store.rs,crates/rentbook-vault/tests/blob_store.rs,docs/roadmaps/rentbook/horizons/horizon-21-document-archive-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-21-document-archive-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-21-document-archive-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-21-document-archive-roadmap.status.last_good.json,docs/roadmaps/rentbook/next-horizon-brief.md | Changed: crates/rentbook-store/src/migrations/0008_documents.sql (new), migrations/mod.rs, src/document_repository.rs (new), src/unit_of_work.rs (DocumentsNotStored stub replaced by SqliteDocumentRepository; file was already dirty from add-documents-core), src/lib.rs, tests/document_repository.rs (new), tests/documents_migration.rs (new). Adds migration 8 (documents_document + documents_link, no FK, unchecked entity_kind, 3 indexes) and SqliteDocumentRepository (savepoint writes, links replaced on save, links deleted before document, fixed-text mapping, Storage errors on bad rows). No unplanned files. | Gate fix: schema-version assertions in the two unplanned test files now expect [1..8]. | Compensation known: delete 0008 + MIGRATIONS entry + document_repository.rs pre-release, else forward migration 0009.",
+      "unplannedFiles": [
+        "crates/rentbook-store/tests/lease_repository.rs",
+        "crates/rentbook-store/tests/ledger_repository.rs"
+      ],
+      "gateRun": "cargo test --workspace; cargo clippy --workspace --all-targets -- -D warnings; cargo fmt --check",
+      "failures": [
+        {
+          "at": "2026-12-11T15:24:20Z",
+          "attempt": 1,
+          "by": "execute",
+          "kind": "gate",
+          "gate": "cargo test --workspace",
+          "detail": "migration_two_creates_the_leasing_tables_and_the_backstop_index FAILED: lease_repository.rs:482 and ledger_repository.rs:184 pin schema versions [1..7]; migration 8 now exists",
+          "resolvedBy": "gate-fix",
+          "resolution": "Updated the two schema-version assertions to expect [1..8]; cargo test --workspace green."
+        }
+      ],
+      "completedAt": "2026-12-11T15:25:59Z",
+      "gradeResult": {
+        "phaseId": "add-sqlite-document-repository",
+        "dimensionScores": [
+          {
+            "dimensionId": "migration-open-for-new-kinds",
+            "score": 9,
+            "pass": true
+          },
+          {
+            "dimensionId": "fixed-text-row-mapping",
+            "score": 9,
+            "pass": true
+          },
+          {
+            "dimensionId": "savepoint-writes-no-own-tx",
+            "score": 9,
+            "pass": true
+          },
+          {
+            "dimensionId": "upgrade-from-0007",
+            "score": 9,
+            "pass": true
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "next_id is MAX(id)+1, so deleting the newest Document frees its id (same as lease/tenant repos); no UNIQUE on documents_link, so the domain alone prevents duplicate links (reads use DISTINCT).",
+        "sizeChecks": [
+          {
+            "what": "document metadata rows",
+            "math": "~330 B x 10,000 docs = ~3.3 MB",
+            "limit": "SQLite DB size",
+            "ok": true
+          }
+        ]
+      }
+    },
+    {
+      "phaseId": "add-document-commands",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-11T15:26:49Z",
+      "baseRef": "2ffd33979472f90d63c938692164dbf2c5c481d7",
+      "baseDirty": true,
+      "notes": "already dirty at start: Cargo.lock,crates/rentbook-core/src/application/error.rs,crates/rentbook-core/src/application/unit_of_work.rs,crates/rentbook-core/src/lib.rs,crates/rentbook-core/src/shared/ids.rs,crates/rentbook-core/src/shared/mod.rs,crates/rentbook-store/src/lib.rs,crates/rentbook-store/src/migrations/mod.rs,crates/rentbook-store/src/unit_of_work.rs,crates/rentbook-store/tests/lease_repository.rs,crates/rentbook-store/tests/ledger_repository.rs,crates/rentbook-vault/Cargo.toml,crates/rentbook-vault/src/error.rs,crates/rentbook-vault/src/keys.rs,crates/rentbook-vault/src/lib.rs,crates/rentbook-vault/src/vault.rs,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/state.md,src-tauri/src/error.rs,crates/rentbook-core/src/documents/,crates/rentbook-store/src/document_repository.rs,crates/rentbook-store/src/migrations/0008_documents.sql,crates/rentbook-store/tests/document_repository.rs,crates/rentbook-store/tests/documents_migration.rs,crates/rentbook-vault/src/blob_store.rs,crates/rentbook-vault/tests/blob_store.rs,docs/roadmaps/rentbook/horizons/horizon-21-document-archive-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-21-document-archive-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-21-document-archive-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-21-document-archive-roadmap.status.last_good.json,docs/roadmaps/rentbook/next-horizon-brief.md || Changed: src-tauri/src/commands/documents.rs (new), commands/mod.rs, commands/leases.rs (discard_lease_in via with_store_and_blobs + remove_lease_documents, blobs removed after commit), session.rs (with_store_and_blobs; with_store delegates), error.rs (already dirty; 5 ErrorKinds appended after NoOpenCharge, BlobMissing->DocumentFileMissing, documents_refusal), build.rs, lib.rs, capabilities/default.json, 4 permissions/autogenerated/*.toml (new), tests/commands.rs (32->36), tests/documents_commands.rs (new, 15 tests), ui/src/ipc/contract.ts, contract.test.ts. Raw-body attach checked by read_upload(HeaderMap, InvokeBody) before spawn_blocking; cap + entity existence checked before blobs.put; view returns tauri Response. No unplanned files. | Compensation: none declared; revert = git diff 2ffd339 on the listed files.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-11T15:33:30Z",
+      "gateRun": "cargo-test: pass; cargo-clippy: pass; cargo-fmt: pass; ui (typecheck+test+build): pass",
+      "gradeResult": {
+        "phaseId": "add-document-commands",
+        "dimensionScores": [
+          {
+            "dimensionId": "raw-body-integrity",
+            "score": 9,
+            "pass": true,
+            "evidence": "length/JSON/missing-header/percent-decode/vendor/over-cap refusals tested with blobs empty; not 10: empty fileName refused by Document::attach only after blobs.put (orphan blob)"
+          },
+          {
+            "dimensionId": "blob-commit-ordering",
+            "score": 9,
+            "pass": true,
+            "evidence": "blobs.remove after store.run in delete_document_in and discard_lease_in; inv_d4, inv_d5 and Locked/WrongState tests pass"
+          },
+          {
+            "dimensionId": "refusal-kinds-and-file-missing",
+            "score": 9,
+            "pass": true,
+            "evidence": "5 kinds appended after NoOpenCharge; BlobMissing -> DocumentFileMissing 'file not available in this profile' tested; digit-free messages tested"
+          },
+          {
+            "dimensionId": "dto-wire-shape",
+            "score": 9,
+            "pass": true,
+            "evidence": "camelCase DTO key set + null/application/pdf asserted; view_document returns tauri Response; contract.ts ArrayBuffer, attach_document []"
+          },
+          {
+            "dimensionId": "thin-interface-layer",
+            "score": 8,
+            "pass": true,
+            "evidence": "no SQL or literal cap in src-tauri; sniff decides viewability; existence pre-check duplicated in a second store.run"
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "An empty or whitespace-only fileName passes read_upload and is refused by Document::attach (EmptyName) only after blobs.put, leaving an orphan blob of up to 25 MiB per refused upload; harmless but the one refusal after put.",
+        "answers": {
+          "rightProblem": "Raw IPC in/out avoids JSON-encoding 25 MiB; discard cascade needed because lease ids are reused.",
+          "simplest": "One new file plus with_store_and_blobs; one redundant existence pre-check run.",
+          "reliable": "Put before commit, remove after best-effort; missing blob maps to DocumentFileMissing; dedupe by address.",
+          "fitsRepo": "Follows wrapper -> spawn_blocking -> *_in, on_leases-style helper, g1/g2 triple."
+        },
+        "sizeChecks": [
+          {
+            "what": "One upload in memory during attach",
+            "math": "25 MiB x ~3 copies = ~75 MiB transient, serialized by Session mutex",
+            "limit": "desktop process memory (GBs)",
+            "ok": true
+          },
+          {
+            "what": "Encrypted blobs in <profile>/blobs",
+            "math": "<=25 MiB x distinct files (est. hundreds) = a few GB at most",
+            "limit": "local disk",
+            "ok": true
+          }
+        ],
+        "lessonsApplied": [],
+        "simplerPath": "",
+        "evidence": [
+          "src-tauri/src/commands/documents.rs",
+          "src-tauri/tests/documents_commands.rs",
+          "crates/rentbook-core/src/documents/domain/document.rs:140-147"
+        ]
+      }
+    },
+    {
+      "phaseId": "add-documents-panel",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-11T15:35:13Z",
+      "baseRef": "2ffd33979472f90d63c938692164dbf2c5c481d7",
+      "baseDirty": true,
+      "notes": "already dirty at start: Cargo.lock,crates/rentbook-core/src/application/error.rs,crates/rentbook-core/src/application/unit_of_work.rs,crates/rentbook-core/src/lib.rs,crates/rentbook-core/src/shared/ids.rs,crates/rentbook-core/src/shared/mod.rs,crates/rentbook-store/src/lib.rs,crates/rentbook-store/src/migrations/mod.rs,crates/rentbook-store/src/unit_of_work.rs,crates/rentbook-store/tests/lease_repository.rs,crates/rentbook-store/tests/ledger_repository.rs,crates/rentbook-vault/Cargo.toml,crates/rentbook-vault/src/error.rs,crates/rentbook-vault/src/keys.rs,crates/rentbook-vault/src/lib.rs,crates/rentbook-vault/src/vault.rs,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/state.md,src-tauri/build.rs,src-tauri/capabilities/default.json,src-tauri/src/commands/leases.rs,src-tauri/src/commands/mod.rs,src-tauri/src/error.rs,src-tauri/src/lib.rs,src-tauri/src/session.rs,src-tauri/tests/commands.rs,ui/src/ipc/contract.test.ts,ui/src/ipc/contract.ts,crates/rentbook-core/src/documents/,crates/rentbook-store/src/document_repository.rs,crates/rentbook-store/src/migrations/0008_documents.sql,crates/rentbook-store/tests/document_repository.rs,crates/rentbook-store/tests/documents_migration.rs,crates/rentbook-vault/src/blob_store.rs,crates/rentbook-vault/tests/blob_store.rs,docs/roadmaps/rentbook/horizons/horizon-21-document-archive-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-21-document-archive-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-21-document-archive-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-21-document-archive-roadmap.status.last_good.json,docs/roadmaps/rentbook/next-horizon-brief.md,src-tauri/permissions/autogenerated/attach_document.toml,src-tauri/permissions/autogenerated/delete_document.toml,src-tauri/permissions/autogenerated/list_documents.toml,src-tauri/permissions/autogenerated/view_document.toml,src-tauri/src/commands/documents.rs,src-tauri/tests/documents_commands.rs || Changed: ui/src/ipc/invoke.ts (RawCall + callRaw: invoke(command, bytes, { headers }) with toCommandError), ui/src/screens/DocumentsPanel.tsx (new: list/attach/confirmed delete), DocumentViewer.tsx (new: one object URL per open document, revoked in effect cleanup on close/switch/unmount; img for image/*, iframe otherwise), DocumentsPanel.test.tsx (new, 10 tests), styles/components/documents.css (new; .slide-over:has(.document-viewer) widens the panel) + @import in styles/index.css, src-tauri/tauri.conf.json (csp/devCsp gain img-src self blob: and frame-src blob:), src-tauri/tests/csp.rs (new, assert_eq on both strings). No unplanned files. PDF hand check in the running app still pending (user). | Compensation: none declared; revert = git diff 2ffd339 on the listed files.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-11T15:39:16Z",
+      "gradeResult": {
+        "phaseId": "add-documents-panel",
+        "dimensionScores": [
+          {
+            "dimensionId": "csp-exact-widening",
+            "score": 9,
+            "pass": true,
+            "evidence": "csp/devCsp exact strings; csp.rs assert_eq on both whole strings; no script-src/style-src/data:."
+          },
+          {
+            "dimensionId": "object-url-lifecycle",
+            "score": 9,
+            "pass": true,
+            "evidence": "One URL per open doc, typed Blob, revoked in effect cleanup; tests cover close, switch, unmount, Blob type; img/iframe only."
+          },
+          {
+            "dimensionId": "raw-attach-wiring",
+            "score": 9,
+            "pass": true,
+            "evidence": "callRaw invoke(command, bytes, { headers: {...headers} }) with toCommandError; test checks Uint8Array length == byteLength, encoded fileName, reload."
+          },
+          {
+            "dimensionId": "ui-decides-nothing",
+            "score": 9,
+            "pass": true,
+            "evidence": "No size cap/sniffing/inline style/window.confirm greps; View gated on viewableMime only; documents.css imported once."
+          },
+          {
+            "dimensionId": "confirmed-delete",
+            "score": 9,
+            "pass": true,
+            "evidence": "In-row confirmation; delete_document only after Yes; cancel test; reload after delete."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "callRaw is not yet routed through App.tsx guardedCall, so a Locked refusal on attach only shows a message; no page mounts DocumentsPanel yet — next phase must wire call and callRaw through the guard.",
+        "sizeChecks": [
+          {
+            "what": "Document bytes held in webview memory while viewing/attaching",
+            "math": "25 MB cap × 2 copies × 1 open document = ~50 MB transient; previous URL revoked on switch",
+            "limit": "WKWebView per-page memory (hundreds of MB+)",
+            "ok": true
+          }
+        ],
+        "simplerPath": ""
+      },
+      "gateRun": "ui-typecheck: pass, ui-vitest: pass, ui-build: pass, cargo-test: pass, cargo-clippy: pass, cargo-fmt: pass"
+    },
+    {
+      "phaseId": "add-documents-page-buttons",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-11T15:46:33Z",
+      "baseRef": "2ffd33979472f90d63c938692164dbf2c5c481d7",
+      "baseDirty": true,
+      "notes": "already dirty at start: Cargo.lock,crates/rentbook-core/src/application/error.rs,crates/rentbook-core/src/application/unit_of_work.rs,crates/rentbook-core/src/lib.rs,crates/rentbook-core/src/shared/ids.rs,crates/rentbook-core/src/shared/mod.rs,crates/rentbook-store/src/lib.rs,crates/rentbook-store/src/migrations/mod.rs,crates/rentbook-store/src/unit_of_work.rs,crates/rentbook-store/tests/lease_repository.rs,crates/rentbook-store/tests/ledger_repository.rs,crates/rentbook-vault/Cargo.toml,crates/rentbook-vault/src/error.rs,crates/rentbook-vault/src/keys.rs,crates/rentbook-vault/src/lib.rs,crates/rentbook-vault/src/vault.rs,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/state.md,src-tauri/build.rs,src-tauri/capabilities/default.json,src-tauri/src/commands/leases.rs,src-tauri/src/commands/mod.rs,src-tauri/src/error.rs,src-tauri/src/lib.rs,src-tauri/src/session.rs,src-tauri/tauri.conf.json,src-tauri/tests/commands.rs,ui/src/ipc/contract.test.ts,ui/src/ipc/contract.ts,ui/src/ipc/invoke.ts,ui/src/styles/index.css,crates/rentbook-core/src/documents/,crates/rentbook-store/src/document_repository.rs,crates/rentbook-store/src/migrations/0008_documents.sql,crates/rentbook-store/tests/document_repository.rs,crates/rentbook-store/tests/documents_migration.rs,crates/rentbook-vault/src/blob_store.rs,crates/rentbook-vault/tests/blob_store.rs,docs/roadmaps/rentbook/horizons/horizon-21-document-archive-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-21-document-archive-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-21-document-archive-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-21-document-archive-roadmap.status.last_good.json,docs/roadmaps/rentbook/next-horizon-brief.md,src-tauri/permissions/autogenerated/attach_document.toml,src-tauri/permissions/autogenerated/delete_document.toml,src-tauri/permissions/autogenerated/list_documents.toml,src-tauri/permissions/autogenerated/view_document.toml,src-tauri/src/commands/documents.rs,src-tauri/tests/csp.rs,src-tauri/tests/documents_commands.rs,ui/src/screens/DocumentViewer.tsx,ui/src/screens/DocumentsPanel.test.tsx,ui/src/screens/DocumentsPanel.tsx,ui/src/styles/components/documents.css | changed: ui/src/App.tsx, App.test.tsx, screens/{ShellScreen,PropertiesScreen,TenantsScreen,LeasesScreen}.tsx and their tests, LeaseLifecyclePanels/LedgerPanel/RecordPaymentForm/TrackingStartPanels tests, leaseFixture.ts. App wraps callRaw in guardedCallRaw (Locked -> unlock, rethrow) and threads it via ShellScreen; each property card, unit row, tenant row and lease row (outside status conditionals) gets a Documents button opening DocumentsPanel with a literal entity kind; leaseFixture exports noRawCall for screens that never attach. | grading payload: notes + 15 files, ~380 diff lines",
+      "unplannedFiles": [
+        "ui/src/screens/leaseFixture.ts"
+      ],
+      "completedAt": "2026-12-11T15:50:02Z",
+      "gateRun": "ui-typecheck: pass, ui-test: pass, ui-build: pass, cargo test+clippy+fmt: pass",
+      "gradeResult": {
+        "phaseId": "add-documents-page-buttons",
+        "dimensionScores": [
+          {
+            "dimensionId": "every-entity-reachable",
+            "score": 9,
+            "pass": true,
+            "evidence": "Card/UnitRow/TenantRow/LeaseRow pass literal kinds with their own ids; tests assert property 1 vs unit 3, tenant 2 (second row), draft lease 6 beside active 7; lease button outside status conditionals, hidden only during typed discard confirmation."
+          },
+          {
+            "dimensionId": "locked-guard-for-raw",
+            "score": 9,
+            "pass": true,
+            "evidence": "guardedCallRaw mirrors guardedCall (Locked -> unlock, rethrow); only it reaches ShellScreen; screens import only RawCall type; App.test rejects callRaw with Locked during attach and sees Unlock with no dialog."
+          },
+          {
+            "dimensionId": "consistent-accessible-buttons",
+            "score": 8,
+            "pass": true,
+            "evidence": "aria-labels 'Documents for …' per entity (property label omits the word 'property'); row classes reused; no style= and no stylesheet change; tests use getByRole with exact names."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "Every slide-over is titled just 'Documents' and does not name the entity it belongs to, so a landlord cannot confirm the attach target in the panel. noRawCall lives in leaseFixture.ts but Properties/Tenants tests import it.",
+        "answers": {
+          "rightProblem": "Panel was unreachable; one variant + one button per page, callRaw behind the Locked guard.",
+          "simplest": "No controller or new component; reuses each page's Panel union and SlideOver.",
+          "reliable": "Locked rethrown after view switch, proven by App.test; UI passes ids and kinds only.",
+          "fitsRepo": "Matches ledger variant, 'Ledger for lease' label pattern, guardedCall, fakeCall/callsOf helpers."
+        },
+        "sizeChecks": [],
+        "lessonsApplied": []
+      }
+    }
+  ]
+}

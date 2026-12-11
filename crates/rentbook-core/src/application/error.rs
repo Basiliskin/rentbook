@@ -2,11 +2,13 @@ use thiserror::Error;
 
 use crate::billing::application::{LeaseTrackingRepositoryError, LedgerRepositoryError};
 use crate::billing::domain::BillingError;
+use crate::documents::application::DocumentRepositoryError;
+use crate::documents::domain::{DocumentLink, DocumentsError};
 use crate::leasing::application::{LeaseRepositoryError, TenantRepositoryError};
 use crate::leasing::domain::LeasingError;
 use crate::properties::application::{PropertyRepositoryError, UnitLookupError};
 use crate::properties::domain::PropertiesError;
-use crate::shared::{LeaseId, PropertyId, RentPeriodError, TenantId, UnitId};
+use crate::shared::{DocumentId, LeaseId, PropertyId, RentPeriodError, TenantId, UnitId};
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum AppError {
@@ -18,6 +20,8 @@ pub enum AppError {
     Properties(#[from] PropertiesError),
     #[error(transparent)]
     Period(#[from] RentPeriodError),
+    #[error(transparent)]
+    Documents(#[from] DocumentsError),
     #[error("lease {0:?} was not found")]
     LeaseNotFound(LeaseId),
     #[error("lease {0:?} already exists")]
@@ -32,6 +36,10 @@ pub enum AppError {
     TenantNotFound(TenantId),
     #[error("tenant {0:?} already exists")]
     TenantAlreadyExists(TenantId),
+    #[error("document {0:?} was not found")]
+    DocumentNotFound(DocumentId),
+    #[error("linked {0:?} was not found")]
+    UnknownLinkedEntity(DocumentLink),
     #[error("event handler failed: {0}")]
     HandlerFailed(String),
     #[error("storage failed: {0}")]
@@ -79,6 +87,16 @@ impl From<PropertyRepositoryError> for AppError {
             PropertyRepositoryError::NotFound(id) => AppError::PropertyNotFound(id),
             PropertyRepositoryError::AlreadyExists(id) => AppError::PropertyAlreadyExists(id),
             PropertyRepositoryError::Storage(message) => AppError::Storage(message),
+        }
+    }
+}
+
+impl From<DocumentRepositoryError> for AppError {
+    fn from(error: DocumentRepositoryError) -> Self {
+        match error {
+            DocumentRepositoryError::NotFound(id) => AppError::DocumentNotFound(id),
+            DocumentRepositoryError::AlreadyExists(_) => AppError::Storage(error.to_string()),
+            DocumentRepositoryError::Storage(message) => AppError::Storage(message),
         }
     }
 }
@@ -150,6 +168,23 @@ mod tests {
         );
         assert_eq!(
             AppError::from(TenantRepositoryError::Storage("locked".into())),
+            AppError::Storage("locked".into())
+        );
+    }
+
+    #[test]
+    fn every_document_repository_error_maps_to_an_app_error() {
+        let id = DocumentId::from_raw(5);
+        assert_eq!(
+            AppError::from(DocumentRepositoryError::NotFound(id)),
+            AppError::DocumentNotFound(id)
+        );
+        assert!(matches!(
+            AppError::from(DocumentRepositoryError::AlreadyExists(id)),
+            AppError::Storage(_)
+        ));
+        assert_eq!(
+            AppError::from(DocumentRepositoryError::Storage("locked".into())),
             AppError::Storage("locked".into())
         );
     }

@@ -1,5 +1,6 @@
 use rentbook_core::application::AppError;
 use rentbook_core::billing::domain::BillingError;
+use rentbook_core::documents::domain::DocumentsError;
 use rentbook_core::leasing::domain::LeasingError;
 use rentbook_core::properties::domain::PropertiesError;
 use rentbook_vault::VaultError;
@@ -60,6 +61,11 @@ pub enum ErrorKind {
     MissingWriteOffReason,
     WriteOffExceedsOwed,
     NoOpenCharge,
+    DocumentTooLarge,
+    DocumentNotViewable,
+    DocumentFileMissing,
+    UnknownLinkedEntity,
+    DocumentNotFound,
 }
 
 /// What the webview sees of a failure: a stable kind to branch on and text to show.
@@ -114,6 +120,13 @@ impl CommandError {
     pub fn validation(message: &str) -> Self {
         Self::new(ErrorKind::Validation, message)
     }
+
+    pub fn document_not_viewable() -> Self {
+        Self::new(
+            ErrorKind::DocumentNotViewable,
+            "only images and PDF files can be shown here",
+        )
+    }
 }
 
 impl From<VaultError> for CommandError {
@@ -141,12 +154,16 @@ impl From<VaultError> for CommandError {
             | VaultError::MalformedSnapshot
             | VaultError::UnsupportedSnapshotVersion(_)
             | VaultError::SnapshotTampered
-            | VaultError::SnapshotDigestMismatch => ErrorKind::DamagedVault,
+            | VaultError::SnapshotDigestMismatch
+            | VaultError::BlobTampered
+            | VaultError::InvalidBlobAddress => ErrorKind::DamagedVault,
+            VaultError::BlobMissing => ErrorKind::DocumentFileMissing,
             VaultError::Io(_) | VaultError::Sqlite(_) => ErrorKind::Storage,
         };
         // I/O and SQLite errors can name file paths, which stay out of the webview.
         match kind {
             ErrorKind::Storage => Self::storage(),
+            ErrorKind::DocumentFileMissing => Self::new(kind, "file not available in this profile"),
             _ => Self::new(kind, error.to_string()),
         }
     }
@@ -162,6 +179,15 @@ impl From<AppError> for CommandError {
             AppError::UnitNotFound(_) => Self::domain("that unit is not on record"),
             AppError::TenantNotFound(_) => Self::domain("that tenant is not on record"),
             AppError::LeaseNotFound(_) => Self::domain("that lease is not on record"),
+            AppError::DocumentNotFound(_) => Self::new(
+                ErrorKind::DocumentNotFound,
+                "that document is not on record",
+            ),
+            AppError::UnknownLinkedEntity(_) => Self::new(
+                ErrorKind::UnknownLinkedEntity,
+                "the record to file this document under is not on record",
+            ),
+            AppError::Documents(error) => documents_refusal(error),
             AppError::PropertyAlreadyExists(_)
             | AppError::TenantAlreadyExists(_)
             | AppError::LeaseAlreadyExists(_) => {
@@ -293,6 +319,23 @@ fn billing_refusal(error: BillingError) -> CommandError {
             "this lease has no unpaid charge to write off",
         ),
         _ => CommandError::domain("the change breaks one of the rules for these records"),
+    }
+}
+
+fn documents_refusal(error: DocumentsError) -> CommandError {
+    match error {
+        DocumentsError::TooLarge => CommandError::new(
+            ErrorKind::DocumentTooLarge,
+            "that file is too large; a document can be at most twenty-five megabytes",
+        ),
+        DocumentsError::EmptyName => CommandError::validation("a document needs a file name"),
+        DocumentsError::UnknownEntityKind => {
+            CommandError::validation("that kind of record cannot hold documents")
+        }
+        DocumentsError::InvalidBlobAddress => CommandError::new(
+            ErrorKind::DamagedVault,
+            "a stored document address is malformed",
+        ),
     }
 }
 

@@ -42,3 +42,5 @@
 - 2026-12-11 | horizon 19 | completed | Arrears screen: 4 phases done (get_arrears command + Arrears sidebar page), 0 amendments, 0 overrides
 - 2026-12-11 | horizon 20 | planned | 2 phases, template of horizon 19 (no quality gate; user-confirmed)
 - 2026-12-11 | horizon 20 | completed | Write-off from Arrears: 2 phases done (write_off_lease_debt command + Write off action on Arrears page), 2 amendments, 0 overrides
+- 2026-12-11 | horizon 21 | planned | Document archive: 6 phases, gate pass after one direct heal (g3 PDF fallback moved to Rust)
+- 2026-12-11 | horizon 21 | completed | Document archive: 6 phases done (core, vault blob store, store repo, commands, Documents panel, page buttons), 1 amendment, 0 overrides

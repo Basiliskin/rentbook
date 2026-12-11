@@ -4,6 +4,7 @@
 //! All SQL and row mapping live here: `rentbook-core` stays free of SQLite and
 //! `rentbook-vault` stays free of domain code.
 
+mod document_repository;
 mod lease_repository;
 mod lease_tracking_repository;
 mod ledger_repository;
@@ -13,6 +14,7 @@ mod property_repository;
 mod tenant_repository;
 mod unit_of_work;
 
+pub use document_repository::SqliteDocumentRepository;
 pub use lease_repository::SqliteLeaseRepository;
 pub use lease_tracking_repository::SqliteLeaseTrackingRepository;
 pub use ledger_repository::SqliteLeaseLedgerRepository;

@@ -9,6 +9,7 @@ rentbook-core = { path = "../rentbook-core" }
 thiserror = "=2.0.21"
 argon2 = { version = "=0.5.3", default-features = false, features = ["alloc"] }
 hkdf = "=0.12.4"
+hmac = "=0.12.1"
 sha2 = "=0.10.9"
 chacha20poly1305 = "=0.10.1"
 zeroize = { version = "=1.9.2", features = ["derive"] }

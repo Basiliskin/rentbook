@@ -3,7 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { CommandName, LeaseDisplayStatus, LeaseRowDto, PaymentSplitDto } from "../ipc/contract";
 import type { Call } from "../ipc/invoke";
 import { LeasesScreen } from "./LeasesScreen";
-import { type Answer, callsOf, fakeCall, lease } from "./leaseFixture";
+import { type Answer, callsOf, fakeCall, lease, noRawCall } from "./leaseFixture";
 import { formatMinor } from "./money";
 
 afterEach(cleanup);
@@ -20,7 +20,7 @@ const SPLIT: PaymentSplitDto = {
 
 function renderLeases(lists: LeaseRowDto[][], answers: Partial<Record<CommandName, Answer>> = {}) {
   const call = fakeCall(lists, answers);
-  render(<LeasesScreen call={call as unknown as Call} />);
+  render(<LeasesScreen call={call as unknown as Call} callRaw={noRawCall} />);
   return call;
 }
 

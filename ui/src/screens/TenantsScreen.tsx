@@ -7,16 +7,21 @@ import {
   type TenantDto,
   type TenantFields,
 } from "../ipc/contract";
-import type { Call } from "../ipc/invoke";
+import type { Call, RawCall } from "../ipc/invoke";
+import { DocumentsPanel } from "./DocumentsPanel";
 import { currentLeaseCount } from "./leaseDisplay";
 import { SlideOver } from "./SlideOver";
 
 interface TenantsScreenProps {
   call: Call;
+  callRaw: RawCall;
   openRequest?: number;
 }
 
-type Panel = { kind: "addTenant" } | { kind: "editTenant"; tenantId: number };
+type Panel =
+  | { kind: "addTenant" }
+  | { kind: "editTenant"; tenantId: number }
+  | { kind: "documents"; tenantId: number };
 
 interface Records {
   tenants: TenantDto[];
@@ -32,7 +37,7 @@ function refusalText(failure: unknown): string {
   return REFUSALS[errorKind(failure)] ?? errorMessage(failure);
 }
 
-export function TenantsScreen({ call, openRequest = 0 }: TenantsScreenProps) {
+export function TenantsScreen({ call, callRaw, openRequest = 0 }: TenantsScreenProps) {
   const [records, setRecords] = useState<Records | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [panel, setPanel] = useState<Panel | null>(null);
@@ -115,6 +120,7 @@ export function TenantsScreen({ call, openRequest = 0 }: TenantsScreenProps) {
                   tenant={tenant}
                   leaseCount={currentLeaseCount(tenant.id, records.leases)}
                   onEdit={() => openPanel({ kind: "editTenant", tenantId: tenant.id })}
+                  onDocuments={() => openPanel({ kind: "documents", tenantId: tenant.id })}
                 />
               ))}
             </tbody>
@@ -148,6 +154,17 @@ export function TenantsScreen({ call, openRequest = 0 }: TenantsScreenProps) {
           />
         </SlideOver>
       )}
+      {panel?.kind === "documents" && (
+        <SlideOver title="Documents" refusal={refusal} onClose={closePanel}>
+          <DocumentsPanel
+            call={call}
+            callRaw={callRaw}
+            entityKind="tenant"
+            entityId={panel.tenantId}
+            onRefusal={setRefusal}
+          />
+        </SlideOver>
+      )}
     </section>
   );
 }
@@ -156,9 +173,10 @@ interface TenantRowProps {
   tenant: TenantDto;
   leaseCount: number;
   onEdit: () => void;
+  onDocuments: () => void;
 }
 
-function TenantRow({ tenant, leaseCount, onEdit }: TenantRowProps) {
+function TenantRow({ tenant, leaseCount, onEdit, onDocuments }: TenantRowProps) {
   return (
     <tr>
       <td className="strong">
@@ -178,6 +196,14 @@ function TenantRow({ tenant, leaseCount, onEdit }: TenantRowProps) {
           onClick={onEdit}
         >
           Edit
+        </button>
+        <button
+          type="button"
+          className="btn-ghost"
+          aria-label={`Documents for tenant ${tenant.displayName}`}
+          onClick={onDocuments}
+        >
+          Documents
         </button>
       </td>
     </tr>

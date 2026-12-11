@@ -3,6 +3,7 @@ use rentbook_core::billing::application::{
     LeaseLedgerRepository, LeaseTrackingRepository, LedgerRepositoryError,
 };
 use rentbook_core::billing::domain::LeaseLedger;
+use rentbook_core::documents::application::DocumentRepository;
 use rentbook_core::leasing::application::{
     LeaseRepository, LeaseRepositoryError, TenantRepository, TenantRepositoryError,
 };
@@ -13,8 +14,8 @@ use rentbook_core::shared::{Currency, LeaseId, PropertyId, TenantId, UnitId};
 use rusqlite::Connection;
 
 use crate::{
-    SqliteLeaseLedgerRepository, SqliteLeaseRepository, SqliteLeaseTrackingRepository,
-    SqlitePropertyRepository, SqliteTenantRepository,
+    SqliteDocumentRepository, SqliteLeaseLedgerRepository, SqliteLeaseRepository,
+    SqliteLeaseTrackingRepository, SqlitePropertyRepository, SqliteTenantRepository,
 };
 
 /// Runs one command and its event handlers inside a single SQLite transaction on a borrowed
@@ -49,6 +50,7 @@ impl<'c> SqliteUnitOfWork<'c> {
                 tracking: SqliteLeaseTrackingRepository::new(&tx, self.installation),
                 properties: SqlitePropertyRepository::new(&tx),
                 tenants: SqliteTenantRepository::new(&tx),
+                documents: SqliteDocumentRepository::new(&tx),
             };
             let (value, events) = command(&mut views)?;
             for event in &events {
@@ -73,6 +75,7 @@ struct SqliteTransaction<'t> {
     tracking: SqliteLeaseTrackingRepository<'t>,
     properties: SqlitePropertyRepository<'t>,
     tenants: SqliteTenantRepository<'t>,
+    documents: SqliteDocumentRepository<'t>,
 }
 
 impl UnitOfWorkTransaction for SqliteTransaction<'_> {
@@ -106,6 +109,22 @@ impl UnitOfWorkTransaction for SqliteTransaction<'_> {
         &mut dyn LeaseTrackingRepository,
     ) {
         (&mut self.leases, &mut self.ledgers, &mut self.tracking)
+    }
+
+    fn documents(
+        &mut self,
+    ) -> (
+        &mut dyn DocumentRepository,
+        &dyn PropertyRepository,
+        &dyn LeaseRepository,
+        &dyn TenantRepository,
+    ) {
+        (
+            &mut self.documents,
+            &self.properties,
+            &self.leases,
+            &self.tenants,
+        )
     }
 }
 

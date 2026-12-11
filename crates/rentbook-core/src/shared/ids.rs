@@ -22,6 +22,9 @@ pub struct LedgerEntryId(u64);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PropertyId(u64);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct DocumentId(u64);
+
 macro_rules! raw_conversions {
     ($($id:ident),*) => {$(
         impl $id {
@@ -36,7 +39,14 @@ macro_rules! raw_conversions {
     )*};
 }
 
-raw_conversions!(LeaseId, UnitId, TenantId, LedgerEntryId, PropertyId);
+raw_conversions!(
+    LeaseId,
+    UnitId,
+    TenantId,
+    LedgerEntryId,
+    PropertyId,
+    DocumentId
+);
 
 #[cfg(test)]
 mod tests {
@@ -51,5 +61,6 @@ mod tests {
         assert_eq!(tenants.len(), 1);
         assert_ne!(LedgerEntryId::from_raw(1), LedgerEntryId::from_raw(2));
         assert_eq!(PropertyId::from_raw(5).raw(), 5);
+        assert_eq!(DocumentId::from_raw(6).raw(), 6);
     }
 }

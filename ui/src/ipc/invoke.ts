@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import {
   isCommandError,
+  type AttachDocumentHeaders,
   type CommandArgs,
   type CommandError,
   type CommandName,
@@ -19,6 +20,20 @@ export type Call = <C extends CommandName>(
 export const call: Call = async (command, ...args) => {
   try {
     return await invoke(command, args[0]);
+  } catch (error) {
+    throw toCommandError(error);
+  }
+};
+
+export type RawCall = (
+  command: "attach_document",
+  bytes: Uint8Array,
+  headers: AttachDocumentHeaders,
+) => Promise<CommandResult<"attach_document">>;
+
+export const callRaw: RawCall = async (command, bytes, headers) => {
+  try {
+    return await invoke(command, bytes, { headers: { ...headers } });
   } catch (error) {
     throw toCommandError(error);
   }

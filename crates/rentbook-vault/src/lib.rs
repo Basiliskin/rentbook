@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 pub mod activity_clock;
+pub mod blob_store;
 pub mod database;
 pub mod error;
 pub mod keyfile;
@@ -16,6 +17,7 @@ mod snapshot;
 pub mod vault;
 
 pub use activity_clock::{ActivityClock, FakeActivityClock, SystemActivityClock};
+pub use blob_store::Blobs;
 pub use database::open_database;
 pub use error::VaultError;
 pub use keyfile::Keyfile;
