@@ -2,8 +2,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use rentbook_app_lib::commands::billing::{
-    post_due_rent_in, preview_payment_in, record_payment_in, set_tracking_start_in,
-    PaymentAllocationDto, PaymentSplitDto,
+    get_lease_ledger_in, post_due_rent_in, preview_payment_in, record_payment_in,
+    set_tracking_start_in, LedgerLineDto, LedgerViewDto, PaymentAllocationDto, PaymentSplitDto,
 };
 use rentbook_app_lib::commands::leases::{
     discard_lease_in, draft_lease_in, sign_lease_in, DraftLeaseTerms, LeaseTerms,
@@ -488,6 +488,227 @@ fn payment_refusals_map_by_variant_and_other_billing_errors_stay_generic() {
     });
     assert_eq!(
         CommandError::from(AppError::from(mismatch)).kind,
+        ErrorKind::Domain
+    );
+}
+
+fn ledger_line(
+    kind: &str,
+    date: &str,
+    period: Option<&str>,
+    amount: i64,
+    running_balance: i64,
+) -> LedgerLineDto {
+    LedgerLineDto {
+        kind: kind.into(),
+        date: date.into(),
+        period: period.map(str::to_owned),
+        amount,
+        payer: None,
+        pending: false,
+        running_balance,
+    }
+}
+
+#[test]
+fn the_ledger_shows_each_line_with_the_balance_after_it_down_to_credit() {
+    let dir = TempDir::new().unwrap();
+    let session = set_up(dir.path());
+    let id = billed_lease(&session);
+    record_payment_in(&session, id, 200_000, "2026-03-05", None).unwrap();
+
+    let partly_paid = get_lease_ledger_in(&session, id).unwrap();
+
+    assert_eq!(
+        partly_paid,
+        LedgerViewDto {
+            lines: vec![
+                ledger_line(
+                    "RentCharge",
+                    "2026-03-01",
+                    Some("2026-03"),
+                    450_000,
+                    450_000
+                ),
+                ledger_line(
+                    "RentCharge",
+                    "2026-04-01",
+                    Some("2026-04"),
+                    450_000,
+                    900_000
+                ),
+                ledger_line(
+                    "RentCharge",
+                    "2026-05-01",
+                    Some("2026-05"),
+                    450_000,
+                    1_350_000
+                ),
+                ledger_line("Payment", "2026-03-05", None, -200_000, 1_150_000),
+            ],
+            closing_balance: 1_150_000,
+        }
+    );
+
+    record_payment_in(
+        &session,
+        id,
+        1_200_000,
+        "2026-05-10",
+        Some("Invented Payer".into()),
+    )
+    .unwrap();
+    let overpaid = get_lease_ledger_in(&session, id).unwrap();
+
+    assert_eq!(
+        overpaid.lines.last(),
+        Some(&LedgerLineDto {
+            payer: Some("Invented Payer".into()),
+            ..ledger_line("Payment", "2026-05-10", None, -1_200_000, -50_000)
+        })
+    );
+    assert_eq!(overpaid.closing_balance, -50_000);
+}
+
+#[test]
+fn the_ledger_serializes_with_camel_case_keys_and_null_for_no_value() {
+    let dir = TempDir::new().unwrap();
+    let session = set_up(dir.path());
+    let id = billed_lease(&session);
+    record_payment_in(&session, id, 200_000, "2026-03-05", None).unwrap();
+
+    let json = serde_json::to_value(get_lease_ledger_in(&session, id).unwrap()).unwrap();
+
+    assert_eq!(json["closingBalance"], 1_150_000);
+    assert_eq!(
+        json["lines"][3],
+        serde_json::json!({
+            "kind": "Payment",
+            "date": "2026-03-05",
+            "period": null,
+            "amount": -200_000,
+            "payer": null,
+            "pending": false,
+            "runningBalance": 1_150_000,
+        })
+    );
+}
+
+#[test]
+fn a_two_year_old_lease_entered_at_zero_shows_no_past_rent() {
+    let dir = TempDir::new().unwrap();
+    let session = set_up(dir.path());
+    let at = fixture(&session, "Flat A");
+    let id = draft_lease_in(
+        &session,
+        tracked(terms(&at, "2024-05-01", "2027-04-30"), "2026-05-01", 0),
+    )
+    .unwrap();
+    sign_lease_in(&session, id).unwrap();
+    relock(&session);
+
+    let view = get_lease_ledger_in(&session, id).unwrap();
+
+    assert_eq!(
+        view.lines,
+        [
+            ledger_line("OpeningBalance", "2026-05-01", None, 0, 0),
+            ledger_line(
+                "RentCharge",
+                "2026-05-01",
+                Some("2026-05"),
+                450_000,
+                450_000
+            ),
+        ]
+    );
+    record_payment_in(&session, id, 450_000, "2026-05-10", None).unwrap();
+    assert_eq!(
+        get_lease_ledger_in(&session, id).unwrap().closing_balance,
+        0
+    );
+}
+
+#[test]
+fn inv_b13_a_pending_opening_balance_is_one_pending_first_line_and_reading_writes_nothing() {
+    let dir = TempDir::new().unwrap();
+    let session = old_vault_session(dir.path());
+    set_tracking_start_in(&session, 1, "2026-04-01", Some(30_000)).unwrap();
+    let before = stored(&session, 1);
+
+    let view = get_lease_ledger_in(&session, 1).unwrap();
+
+    assert_eq!(
+        view,
+        LedgerViewDto {
+            lines: vec![LedgerLineDto {
+                pending: true,
+                ..ledger_line("OpeningBalance", "2026-04-01", None, 30_000, 30_000)
+            }],
+            closing_balance: 30_000,
+        }
+    );
+    assert_eq!(stored(&session, 1), before);
+    assert!(matches!(
+        before,
+        (None, Some(LeaseTracking::Pending { .. }))
+    ));
+}
+
+#[test]
+fn inv_b13_reading_a_billed_ledger_writes_nothing() {
+    let dir = TempDir::new().unwrap();
+    let session = set_up(dir.path());
+    let id = billed_lease(&session);
+    let before = stored(&session, id);
+
+    get_lease_ledger_in(&session, id).unwrap();
+
+    assert_eq!(stored(&session, id), before);
+}
+
+#[test]
+fn a_new_draft_reusing_a_discarded_id_shows_an_empty_ledger() {
+    let dir = TempDir::new().unwrap();
+    let session = set_up(dir.path());
+    let first = fixture(&session, "Flat A");
+    let discarded = draft_lease_in(
+        &session,
+        tracked(
+            terms(&first, "2026-03-01", "2027-02-28"),
+            "2026-04-01",
+            30_000,
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        get_lease_ledger_in(&session, discarded)
+            .unwrap()
+            .lines
+            .len(),
+        1
+    );
+    discard_lease_in(&session, discarded).unwrap();
+    let second = fixture(&session, "Flat B");
+    let reused = draft_lease_in(&session, terms(&second, "2026-03-01", "2027-02-28")).unwrap();
+
+    assert_eq!(reused, discarded);
+    assert_eq!(
+        get_lease_ledger_in(&session, reused).unwrap(),
+        LedgerViewDto {
+            lines: vec![],
+            closing_balance: 0,
+        }
+    );
+}
+
+#[test]
+fn an_unknown_lease_ledger_is_refused_as_domain_without_naming_the_id() {
+    let dir = TempDir::new().unwrap();
+    let session = set_up(dir.path());
+
+    assert_eq!(
+        refusal(get_lease_ledger_in(&session, 999)).kind,
         ErrorKind::Domain
     );
 }

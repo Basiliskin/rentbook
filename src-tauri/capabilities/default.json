@@ -32,6 +32,7 @@
     "allow-post-due-rent",
     "allow-set-tracking-start",
     "allow-preview-payment",
-    "allow-record-payment"
+    "allow-record-payment",
+    "allow-get-lease-ledger"
   ]
 }

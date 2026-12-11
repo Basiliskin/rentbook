@@ -28,6 +28,7 @@ const COMMANDS: &[&str] = &[
     "set_tracking_start",
     "preview_payment",
     "record_payment",
+    "get_lease_ledger",
 ];
 
 fn main() {

@@ -1,7 +1,10 @@
 use std::sync::Arc;
 
 use rentbook_core::application::AppError;
-use rentbook_core::billing::application::{self as use_cases, Payment, PaymentSplit};
+use rentbook_core::billing::application::{
+    self as use_cases, LedgerLine, LedgerView, Payment, PaymentSplit,
+};
+use rentbook_core::billing::domain::EntryKind;
 use rentbook_core::leasing::application::RepositoryLeaseTerms;
 use rentbook_core::leasing::domain::LeasingEvent;
 use rentbook_core::shared::{FixedClock, LeaseId};
@@ -10,7 +13,7 @@ use tauri::async_runtime::spawn_blocking;
 use tauri::State;
 
 use super::join_failed;
-use super::leases::{installation_money, parse_date};
+use super::leases::{installation_money, iso_date, parse_date};
 use crate::error::CommandError;
 use crate::session::Session;
 
@@ -49,6 +52,60 @@ impl From<PaymentSplit> for PaymentSplitDto {
                 .collect(),
             credit: split.credit.minor(),
         }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LedgerLineDto {
+    pub kind: String,
+    pub date: String,
+    pub period: Option<String>,
+    pub amount: i64,
+    pub payer: Option<String>,
+    pub pending: bool,
+    pub running_balance: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LedgerViewDto {
+    pub lines: Vec<LedgerLineDto>,
+    pub closing_balance: i64,
+}
+
+impl From<LedgerView> for LedgerViewDto {
+    fn from(view: LedgerView) -> Self {
+        Self {
+            lines: view.lines.into_iter().map(LedgerLineDto::from).collect(),
+            closing_balance: view.closing_balance.minor(),
+        }
+    }
+}
+
+impl From<LedgerLine> for LedgerLineDto {
+    fn from(line: LedgerLine) -> Self {
+        Self {
+            kind: entry_kind_name(line.kind).to_owned(),
+            date: iso_date(line.date),
+            period: line.period.map(|period| period.to_string()),
+            amount: line.amount.minor(),
+            payer: line.payer,
+            pending: line.pending,
+            running_balance: line.running_balance.minor(),
+        }
+    }
+}
+
+fn entry_kind_name(kind: EntryKind) -> &'static str {
+    match kind {
+        EntryKind::OpeningBalance => "OpeningBalance",
+        EntryKind::RentCharge => "RentCharge",
+        EntryKind::Payment => "Payment",
+        EntryKind::Adjustment => "Adjustment",
+        EntryKind::Reversal => "Reversal",
+        EntryKind::WriteOff => "WriteOff",
+        EntryKind::DepositTransfer => "DepositTransfer",
     }
 }
 
@@ -100,6 +157,17 @@ pub async fn record_payment(
 ) -> Result<PaymentSplitDto, CommandError> {
     let session = Arc::clone(&session);
     spawn_blocking(move || record_payment_in(&session, lease_id, amount, &date, paid_by))
+        .await
+        .map_err(join_failed)?
+}
+
+#[tauri::command]
+pub async fn get_lease_ledger(
+    session: State<'_, Arc<Session>>,
+    lease_id: u64,
+) -> Result<LedgerViewDto, CommandError> {
+    let session = Arc::clone(&session);
+    spawn_blocking(move || get_lease_ledger_in(&session, lease_id))
         .await
         .map_err(join_failed)?
 }
@@ -235,5 +303,31 @@ pub fn record_payment_in(
             &[],
         )?;
         Ok(split.into())
+    })
+}
+
+/// A lease's ledger lines with the balance after each; nothing is stored.
+pub fn get_lease_ledger_in(
+    session: &Session,
+    lease_id: u64,
+) -> Result<LedgerViewDto, CommandError> {
+    let lease_id = LeaseId::from_raw(lease_id);
+    session.with_store(|store, _today| {
+        let installation = store.installation();
+        let view = store.run(
+            |tx| {
+                let (leases, ledgers, tracking) = tx.rent_posting();
+                let view = use_cases::lease_ledger_view(
+                    &RepositoryLeaseTerms(leases),
+                    &*ledgers,
+                    &*tracking,
+                    lease_id,
+                    installation,
+                )?;
+                Ok((view, Vec::<LeasingEvent>::new()))
+            },
+            &[],
+        )?;
+        Ok(view.into())
     })
 }

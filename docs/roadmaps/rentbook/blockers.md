@@ -41,7 +41,7 @@
 - 2026-12-09 | horizon 12 | Does the h10 DraftForm, with its unit select and several tenant checkboxes, fit and stay usable inside a narrow right-hand panel, or does it need a layout change? The h12 analysis fla… — see next-horizon-brief.md
 - 2026-12-09 | horizon 12 | Which existing ErrorKinds can come back from the forms the panel hosts (add_property, edit_property, add_unit, edit_unit, add_tenant, edit_tenant, draft_lease), and does each screen — see horizon-12 roadmap.md
 - 2026-12-09 | horizon 12 | Is the open h10 activation blocker (the whole batch fails on one_active_lease_per_unit) still open by horizon 13? If it is, the unit pill and the Leases chips will show Signed leases… — see horizon-12 roadmap.md
-- 2026-12-09 | horizon 12 | Manual tauri:dev check owed: does the Overview dashboard show the right figures and attention items against a real vault, and do Open buttons switch pages?
+- 2026-12-09 | horizon 12 | Manual tauri:dev check owed: does the Overview dashboard show the right figures and attention items against a real vault, and do Open buttons switch pages? — resolved by decision 2026-12-10
 - 2026-12-09 | horizon 14 | When renewing a holdover lease, what renewal start should Rust supply? Term end + 1 day is already past, so the predecessor's Renewed end would be backdated. — resolved by decision 2026-12-09
 - 2026-12-09 | horizon 14 | Which Renew form fields are prefilled from the current lease (tenants, rent, due day, deposit), and which may the landlord edit? — resolved by decision 2026-12-09
 - 2026-12-09 | horizon 14 | Where does a renewal's term end come from: a Rust-supplied suggestion, or typed by the landlord with no prefill? — resolved by decision 2026-12-09

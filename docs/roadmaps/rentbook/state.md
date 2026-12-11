@@ -36,3 +36,5 @@
 - 2026-12-10 | horizon 17 | planned | 7 phases (rent-posting-and-payments); gate passed after heal: 0 blockers, 5 majors healed (payment/ledger regrouped into feature slices, user-confirmed), 2 size debts accepted
 - 2026-12-10 | horizon 17 | replanned | revise-phases, 2 phases revised (record-payment-slice split into payment-commands + record-payment-panel; lease-ledger-slice to horizon 18) — REVIEW blast-radius blocker
 - 2026-12-10 | horizon 17 | completed | 7 phases done (2 dropped at replan); 1 amendment, 0 overrides; rent posts on unlock, tracking start set, payments previewed and recorded from Leases
+- 2026-12-10 | horizon 18 | planned | 3 phases (lease-ledger-view); lite path, gate passed first pass: 0 blockers, 0 majors, 5 minors fixed directly; candid Go
+- 2026-12-11 | horizon 18 | completed | 3 phases done; 1 amendment, 0 overrides; Leases rows open a read-only Ledger panel showing Rust-computed running and closing balances with a pending marker

@@ -1,9 +1,9 @@
 use time::Date;
 
 use crate::application::AppError;
-use crate::billing::domain::{AllocationKind, BillingError, LeaseLedger, LeaseTracking};
+use crate::billing::domain::{AllocationKind, BillingError, EntryKind, LeaseLedger, LeaseTracking};
 use crate::leasing::application::LeaseTermsQuery;
-use crate::shared::{LeaseId, LedgerEntryId, Money, RentPeriod};
+use crate::shared::{Currency, LeaseId, LedgerEntryId, Money, RentPeriod};
 
 use super::ports::{LeaseLedgerRepository, LeaseTrackingRepository, LeaseTrackingRepositoryError};
 use super::tracking_start::apply_pending_opening_balance;
@@ -62,6 +62,77 @@ pub fn record_lease_payment(
     let (paid, split) = pay(&ledger, payment)?;
     ledgers.save(paid)?;
     Ok(split)
+}
+
+/// One line of a lease's Ledger view. `amount` is signed (positive is owed, negative is paid or
+/// Credit); `pending` marks a Pending opening balance that is shown but not stored yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LedgerLine {
+    pub kind: EntryKind,
+    pub date: Date,
+    pub period: Option<RentPeriod>,
+    pub amount: Money,
+    pub payer: Option<String>,
+    pub pending: bool,
+    pub running_balance: Money,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LedgerView {
+    pub lines: Vec<LedgerLine>,
+    pub closing_balance: Money,
+}
+
+/// A lease's ledger lines in ledger order, each with the balance after it. A Pending opening
+/// balance comes first; a Held or never billed lease has no lines (INV-B13: writes nothing).
+pub fn lease_ledger_view(
+    terms: &dyn LeaseTermsQuery,
+    ledgers: &dyn LeaseLedgerRepository,
+    tracking: &dyn LeaseTrackingRepository,
+    lease_id: LeaseId,
+    installation: Currency,
+) -> Result<LedgerView, AppError> {
+    terms
+        .lease_standing(lease_id)?
+        .ok_or(AppError::LeaseNotFound(lease_id))?;
+    let mut lines = Vec::new();
+    let mut balance = Money::zero(installation);
+    if let Some(LeaseTracking::Pending {
+        tracking_start,
+        opening_balance,
+    }) = tracking.get(lease_id)?
+    {
+        balance = opening_balance;
+        lines.push(LedgerLine {
+            kind: EntryKind::OpeningBalance,
+            date: tracking_start,
+            period: None,
+            amount: opening_balance,
+            payer: None,
+            pending: true,
+            running_balance: balance,
+        });
+    }
+    if let Some(ledger) = ledgers.get(lease_id)? {
+        for entry in ledger.entries() {
+            balance = balance
+                .checked_add(entry.signed_amount())
+                .map_err(BillingError::from)?;
+            lines.push(LedgerLine {
+                kind: entry.kind(),
+                date: entry.date(),
+                period: entry.period(),
+                amount: entry.signed_amount(),
+                payer: entry.payer().map(str::to_owned),
+                pending: false,
+                running_balance: balance,
+            });
+        }
+    }
+    Ok(LedgerView {
+        lines,
+        closing_balance: balance,
+    })
 }
 
 fn open_ledger(
@@ -155,12 +226,12 @@ mod tests {
     use crate::application::contract::{InMemoryTenants, KnownUnits};
     use crate::application::InMemoryUnitOfWork;
     use crate::billing::application::fake_tracking::FakeLeaseTracking;
-    use crate::billing::domain::EntryKind;
+    use crate::billing::application::post_due_rent;
     use crate::leasing::application::{
         activate_due_leases, draft_lease, sign_lease, RepositoryLeaseTerms,
     };
     use crate::leasing::domain::NewLease;
-    use crate::shared::{Currency, DateRange, FixedClock, MoneyError, TenantId, UnitId};
+    use crate::shared::{DateRange, FixedClock, MoneyError, TenantId, UnitId};
 
     const TERM_START: Date = date!(2026 - 01 - 01);
     const TODAY: Date = date!(2026 - 03 - 10);
@@ -278,6 +349,58 @@ mod tests {
             },
             &[],
         )
+    }
+
+    fn view_of(
+        uow: &mut InMemoryUnitOfWork,
+        tracking: &FakeLeaseTracking,
+        id: LeaseId,
+    ) -> Result<LedgerView, AppError> {
+        uow.run(
+            |tx| {
+                let (leases, ledgers) = tx.parts();
+                let view = lease_ledger_view(
+                    &RepositoryLeaseTerms(leases),
+                    &*ledgers,
+                    tracking,
+                    id,
+                    ils(),
+                )?;
+                Ok((view, Vec::<()>::new()))
+            },
+            &[],
+        )
+    }
+
+    fn view(uow: &mut InMemoryUnitOfWork, tracking: &FakeLeaseTracking) -> LedgerView {
+        view_of(uow, tracking, lease_id()).unwrap()
+    }
+
+    fn pending(tracking_start: Date, opening_minor: i64) -> FakeLeaseTracking {
+        let mut tracking = FakeLeaseTracking::default();
+        let record = LeaseTracking::Pending {
+            tracking_start,
+            opening_balance: shekels(opening_minor),
+        };
+        tracking.put(lease_id(), record).unwrap();
+        tracking
+    }
+
+    fn post_rent(uow: &mut InMemoryUnitOfWork, tracking: &mut FakeLeaseTracking) {
+        uow.run(
+            |tx| {
+                let (leases, ledgers) = tx.parts();
+                post_due_rent(
+                    &RepositoryLeaseTerms(leases),
+                    ledgers,
+                    tracking,
+                    &FixedClock::new(TODAY),
+                )?;
+                Ok(((), Vec::<()>::new()))
+            },
+            &[],
+        )
+        .unwrap();
     }
 
     fn kinds(uow: &InMemoryUnitOfWork) -> Vec<EntryKind> {
@@ -482,5 +605,185 @@ mod tests {
             .into())
         );
         assert_eq!(kinds(&uow), [EntryKind::OpeningBalance]);
+    }
+
+    #[test]
+    fn each_line_carries_the_balance_after_it_down_to_credit() {
+        let mut uow = active_with(|ledger| {
+            ledger
+                .post_opening_balance(TERM_START, shekels(100_000), None)
+                .unwrap();
+            ledger
+                .post_rent_charge(period("2026-01"), TERM_START, shekels(450_000))
+                .unwrap();
+            ledger
+                .post_rent_charge(period("2026-02"), date!(2026 - 02 - 01), shekels(450_000))
+                .unwrap();
+            let partial = ledger
+                .record_payment(
+                    date!(2026 - 02 - 05),
+                    shekels(200_000),
+                    Some("Invented Payer".into()),
+                )
+                .unwrap();
+            ledger
+                .reverse(partial, date!(2026 - 02 - 06), None)
+                .unwrap();
+            ledger
+                .record_payment(date!(2026 - 02 - 07), shekels(1_300_000), None)
+                .unwrap();
+        });
+
+        let view = view(&mut uow, &FakeLeaseTracking::default());
+
+        let kinds: Vec<_> = view.lines.iter().map(|line| line.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                EntryKind::OpeningBalance,
+                EntryKind::RentCharge,
+                EntryKind::RentCharge,
+                EntryKind::Payment,
+                EntryKind::Reversal,
+                EntryKind::Payment,
+            ]
+        );
+        let amounts: Vec<_> = view.lines.iter().map(|line| line.amount).collect();
+        assert_eq!(
+            amounts,
+            [100_000, 450_000, 450_000, -200_000, 200_000, -1_300_000].map(shekels)
+        );
+        let running: Vec<_> = view.lines.iter().map(|line| line.running_balance).collect();
+        assert_eq!(
+            running,
+            [100_000, 550_000, 1_000_000, 800_000, 1_000_000, -300_000].map(shekels)
+        );
+        assert_eq!(view.lines[1].period, Some(period("2026-01")));
+        assert_eq!(view.lines[3].payer.as_deref(), Some("Invented Payer"));
+        assert!(view.lines.iter().all(|line| !line.pending));
+        assert_eq!(view.closing_balance, shekels(-300_000));
+        assert_eq!(
+            view.closing_balance,
+            uow.ledger(lease_id()).unwrap().balance()
+        );
+    }
+
+    #[test]
+    fn a_pending_opening_balance_is_a_marked_first_line_equal_to_what_posting_stores() {
+        let mut uow = InMemoryUnitOfWork::new();
+        draft(&mut uow, true);
+        let mut tracking = pending(date!(2026 - 03 - 01), 80_000);
+
+        let before = view(&mut uow, &tracking);
+        assert_eq!(
+            before.lines,
+            [LedgerLine {
+                kind: EntryKind::OpeningBalance,
+                date: date!(2026 - 03 - 01),
+                period: None,
+                amount: shekels(80_000),
+                payer: None,
+                pending: true,
+                running_balance: shekels(80_000),
+            }]
+        );
+        assert_eq!(before.closing_balance, shekels(80_000));
+
+        post_rent(&mut uow, &mut tracking);
+
+        let stored = uow.ledger(lease_id()).unwrap().entries()[0].clone();
+        assert_eq!(stored.kind(), before.lines[0].kind);
+        assert_eq!(stored.date(), before.lines[0].date);
+        assert_eq!(stored.signed_amount(), before.lines[0].amount);
+        let after = view(&mut uow, &tracking);
+        assert!(after.lines.len() > 1);
+        assert!(after.lines.iter().all(|line| !line.pending));
+        assert_eq!(after.lines[0].running_balance, shekels(80_000));
+    }
+
+    #[test]
+    fn a_zero_pending_opening_balance_is_still_shown() {
+        let mut uow = InMemoryUnitOfWork::new();
+        draft(&mut uow, true);
+
+        let view = view(&mut uow, &pending(date!(2026 - 03 - 01), 0));
+
+        assert_eq!(view.lines.len(), 1);
+        assert!(view.lines[0].pending);
+        assert_eq!(view.lines[0].amount, shekels(0));
+        assert_eq!(view.closing_balance, shekels(0));
+    }
+
+    #[test]
+    fn a_held_or_never_billed_lease_has_an_empty_view() {
+        let mut uow = InMemoryUnitOfWork::new();
+        draft(&mut uow, true);
+        let held = view(&mut uow, &FakeLeaseTracking::holding([lease_id()]));
+        assert!(held.lines.is_empty());
+        assert_eq!(held.closing_balance, Money::zero(ils()));
+
+        let mut uow = InMemoryUnitOfWork::new();
+        draft(&mut uow, false);
+        let draft_view = view(&mut uow, &FakeLeaseTracking::default());
+        assert!(draft_view.lines.is_empty());
+        assert_eq!(draft_view.closing_balance, Money::zero(ils()));
+    }
+
+    #[test]
+    fn an_unknown_lease_has_no_view() {
+        let mut uow = InMemoryUnitOfWork::new();
+        let unknown = LeaseId::from_raw(99);
+
+        assert_eq!(
+            view_of(&mut uow, &FakeLeaseTracking::default(), unknown),
+            Err(AppError::LeaseNotFound(unknown))
+        );
+    }
+
+    #[test]
+    fn a_balance_out_of_range_is_an_error_not_a_panic() {
+        let mut uow = active_with(|ledger| {
+            ledger
+                .post_rent_charge(period("2026-01"), TERM_START, shekels(450_000))
+                .unwrap();
+        });
+        let tracking = pending(TERM_START, i64::MAX);
+
+        assert_eq!(
+            view_of(&mut uow, &tracking, lease_id()),
+            Err(BillingError::from(MoneyError::Overflow).into())
+        );
+    }
+
+    #[test]
+    fn inv_b13_ledger_view_closing_equals_balance_and_read_writes_nothing() {
+        let mut uow = active_with(|ledger| {
+            ledger
+                .post_rent_charge(period("2026-01"), TERM_START, shekels(450_000))
+                .unwrap();
+            ledger
+                .record_payment(date!(2026 - 01 - 05), shekels(100_000), None)
+                .unwrap();
+        });
+        let tracking = FakeLeaseTracking::default();
+        let ledger_before = uow.ledger(lease_id()).cloned();
+        let tracking_before = tracking.get(lease_id());
+
+        let stored = view(&mut uow, &tracking);
+
+        assert_eq!(uow.ledger(lease_id()).cloned(), ledger_before);
+        assert_eq!(tracking.get(lease_id()), tracking_before);
+        assert_eq!(stored.closing_balance, ledger_before.unwrap().balance());
+
+        let mut uow = InMemoryUnitOfWork::new();
+        draft(&mut uow, true);
+        let tracking = pending(date!(2026 - 03 - 01), 80_000);
+        let tracking_before = tracking.get(lease_id());
+
+        let shown = view(&mut uow, &tracking);
+
+        assert_eq!(uow.ledger(lease_id()), None);
+        assert_eq!(tracking.get(lease_id()), tracking_before);
+        assert_eq!(shown.closing_balance, shekels(80_000));
     }
 }

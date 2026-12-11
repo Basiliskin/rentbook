@@ -14,6 +14,7 @@ import { ChangeRentForm, changeRentRefusal } from "./ChangeRentForm";
 import { DraftLeaseForm } from "./DraftLeaseForm";
 import { EndLeaseForm, endLeaseRefusal } from "./EndLeaseForm";
 import { tenantNames, unitName } from "./leaseDisplay";
+import { LedgerPanel } from "./LedgerPanel";
 import { formatMinor } from "./money";
 import { PostRentButton } from "./PostRentButton";
 import { RecordPaymentForm, recordPaymentRefusal } from "./RecordPaymentForm";
@@ -58,7 +59,8 @@ type Panel =
   | { kind: "changeRent"; lease: LeaseRowDto }
   | { kind: "renew"; lease: LeaseRowDto }
   | { kind: "recordPayment"; lease: LeaseRowDto }
-  | { kind: "setTrackingStart"; lease: LeaseRowDto };
+  | { kind: "setTrackingStart"; lease: LeaseRowDto }
+  | { kind: "ledger"; lease: LeaseRowDto };
 
 const RENT_CHANGEABLE: ReadonlySet<LeaseDisplayStatus> = new Set(["Draft", "Signed", "Active"]);
 
@@ -247,6 +249,7 @@ export function LeasesScreen({ call, openRequest = 0 }: LeasesScreenProps) {
                     onRenew={() => openPanel({ kind: "renew", lease })}
                     onSetTrackingStart={() => openPanel({ kind: "setTrackingStart", lease })}
                     onRecordPayment={() => openPanel({ kind: "recordPayment", lease })}
+                    onLedger={() => openPanel({ kind: "ledger", lease })}
                   />
                 ))}
               </tbody>
@@ -354,6 +357,16 @@ export function LeasesScreen({ call, openRequest = 0 }: LeasesScreenProps) {
           />
         </SlideOver>
       )}
+      {panel?.kind === "ledger" && (
+        <SlideOver title="Ledger" refusal={panelRefusal} onClose={closePanel}>
+          <LedgerPanel
+            call={call}
+            leaseId={panel.lease.id}
+            currency={panel.lease.currency}
+            onRefusal={setPanelRefusal}
+          />
+        </SlideOver>
+      )}
     </section>
   );
 }
@@ -376,6 +389,7 @@ interface LeaseRowProps {
   onRenew: () => void;
   onSetTrackingStart: () => void;
   onRecordPayment: () => void;
+  onLedger: () => void;
 }
 
 function LeaseRow({
@@ -396,6 +410,7 @@ function LeaseRow({
   onRenew,
   onSetTrackingStart,
   onRecordPayment,
+  onLedger,
 }: LeaseRowProps) {
   const place = unitPlace(records.properties, lease.unitId);
   const status = lease.isHoldover ? "Holdover" : lease.displayStatus;
@@ -523,6 +538,14 @@ function LeaseRow({
                 Change rent
               </button>
             )}
+            <button
+              type="button"
+              className="btn-small ghost"
+              aria-label={`Ledger for lease ${lease.id}`}
+              onClick={onLedger}
+            >
+              Ledger
+            </button>
           </>
         )}
       </td>

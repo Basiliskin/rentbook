@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-lease-ledger"
+description = "Enables the get_lease_ledger command without any pre-configured scope."
+commands.allow = ["get_lease_ledger"]
+
+[[permission]]
+identifier = "deny-get-lease-ledger"
+description = "Denies the get_lease_ledger command without any pre-configured scope."
+commands.deny = ["get_lease_ledger"]

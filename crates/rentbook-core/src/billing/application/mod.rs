@@ -14,7 +14,8 @@ mod write_off;
 pub use arrears::{arrears, ArrearsRow, OverdueCharge};
 pub use last_posted_rent_period::{LastPostedRentPeriodQuery, LedgerLastPostedRentPeriod};
 pub use lease_account::{
-    preview_payment, record_lease_payment, Payment, PaymentAllocation, PaymentSplit,
+    lease_ledger_view, preview_payment, record_lease_payment, LedgerLine, LedgerView, Payment,
+    PaymentAllocation, PaymentSplit,
 };
 pub use ports::{
     LeaseLedgerRepository, LeaseTrackingRepository, LeaseTrackingRepositoryError,

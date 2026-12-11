@@ -177,6 +177,31 @@ export interface PaymentSplitDto {
   credit: number;
 }
 
+export type LedgerEntryKind =
+  | "OpeningBalance"
+  | "RentCharge"
+  | "Payment"
+  | "Adjustment"
+  | "Reversal"
+  | "WriteOff"
+  | "DepositTransfer";
+
+// amount and runningBalance are signed minor units: positive is owed, negative is credit.
+export interface LedgerLineDto {
+  kind: LedgerEntryKind;
+  date: string;
+  period: string | null;
+  amount: number;
+  payer: string | null;
+  pending: boolean;
+  runningBalance: number;
+}
+
+export interface LedgerViewDto {
+  lines: LedgerLineDto[];
+  closingBalance: number;
+}
+
 // monthlyRent is integer minor units in `currency`.
 export interface OverviewSummaryDto {
   monthlyRent: number;
@@ -248,6 +273,10 @@ export interface Commands {
     args: { leaseId: number; amount: number; date: string; paidBy: string | null };
     result: PaymentSplitDto;
   };
+  get_lease_ledger: {
+    args: { leaseId: number };
+    result: LedgerViewDto;
+  };
 }
 
 export type CommandName = keyof Commands;
@@ -286,6 +315,7 @@ export const COMMAND_ARG_KEYS: {
   set_tracking_start: ["leaseId", "trackingStart", "openingBalance"],
   preview_payment: ["leaseId", "amount", "date"],
   record_payment: ["leaseId", "amount", "date", "paidBy"],
+  get_lease_ledger: ["leaseId"],
 };
 
 export function isCommandError(value: unknown): value is CommandError {

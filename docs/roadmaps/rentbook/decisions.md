@@ -119,3 +119,7 @@
 - 2026-12-10 | horizon 17 | Old-vault checks are automated (store + app tests over a vault built with the older migrations), replacing owed manual tauri:dev runs for that case — user-confirmed
 - 2026-12-10 | horizon 17 | Per-lease ledger view moved to horizon 18 (user, REPLAN rev 1); horizon 18 extends lease_account.rs, commands/billing.rs, ledger.css; h17 line on Pending opening-balance line still binds
 - 2026-12-10 | horizon 17 | INV-B12 = no payment is recorded or previewed on a Held or not-yet-billed (Draft/Signed) lease; next free billing id is INV-B13
+- 2026-12-10 | horizon 18 | Ledger view shows per line only a core-computed Running balance (positive owed, negative Credit) plus a closing balance; replaces h17 rev0 outstanding/allocations/credit columns — user-confirmed
+- 2026-12-10 | horizon 18 | Ledger view on a Held or never-billed lease is an empty view (zero in the installation currency), not a refusal; unknown lease uses existing LeaseNotFound via LeaseTermsQuery — user-confirmed
+- 2026-12-10 | horizon 18 | Two aged 'manual tauri:dev run owed' questions (h12, h15) are settled by the h16 decision that the user does those runs outside the horizons — user-confirmed
+- 2026-12-11 | horizon 18 | INV-B13 = reading a lease's Ledger view writes nothing; its closing balance equals the stored ledger's balance() plus any Pending opening balance; next free billing id is INV-B14
