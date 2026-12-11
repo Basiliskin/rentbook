@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { errorKind, errorMessage } from "../ipc/contract";
 import type { Call } from "../ipc/invoke";
+import { ArrearsScreen } from "./ArrearsScreen";
 import { LeasesScreen } from "./LeasesScreen";
 import { OverviewScreen } from "./OverviewScreen";
 import { PageHeader } from "./PageHeader";
@@ -67,6 +68,7 @@ export function ShellScreen({ call, activationWarning, onLocked }: ShellScreenPr
         {page === "Properties" && <PropertiesScreen call={call} openRequest={openRequest} />}
         {page === "Tenants" && <TenantsScreen call={call} openRequest={openRequest} />}
         {page === "Leases" && <LeasesScreen call={call} openRequest={openRequest} />}
+        {page === "Arrears" && <ArrearsScreen call={call} />}
       </div>
     </div>
   );

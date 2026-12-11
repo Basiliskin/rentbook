@@ -1,6 +1,8 @@
 use std::borrow::Borrow;
 use std::collections::HashSet;
 
+use time::Date;
+
 use crate::shared::{LedgerEntryId, Money, RentPeriod, RentPeriodError};
 
 use super::errors::BillingError;
@@ -117,30 +119,33 @@ fn side_of(entry: &LedgerEntry) -> Option<Side> {
     }
 }
 
-/// The RentPeriod a Charge sorts under. A positive OpeningBalance covers the month before
-/// tracking started, i.e. the month containing trackingStart − 1 day.
+/// The RentPeriod an opening balance covers: the month before tracking started, i.e. the
+/// month containing trackingStart − 1 day.
+pub fn opening_balance_period(tracking_start: Date) -> Result<RentPeriod, BillingError> {
+    let day_before = tracking_start
+        .previous_day()
+        .ok_or(RentPeriodError::OutOfRange {
+            year: tracking_start.year(),
+            month: u8::from(tracking_start.month()),
+        })?;
+    Ok(RentPeriod::of(day_before)?)
+}
+
+/// The RentPeriod a Charge sorts under; a positive OpeningBalance sorts under
+/// [`opening_balance_period`].
 fn sort_period(entry: &LedgerEntry) -> Result<RentPeriod, BillingError> {
     if let Some(period) = entry.period() {
         return Ok(period);
     }
-    let date = match entry.kind() {
-        EntryKind::OpeningBalance => {
-            entry
-                .date()
-                .previous_day()
-                .ok_or(RentPeriodError::OutOfRange {
-                    year: entry.date().year(),
-                    month: u8::from(entry.date().month()),
-                })?
-        }
+    match entry.kind() {
+        EntryKind::OpeningBalance => opening_balance_period(entry.date()),
         EntryKind::RentCharge
         | EntryKind::Adjustment
         | EntryKind::Payment
         | EntryKind::Reversal
         | EntryKind::WriteOff
-        | EntryKind::DepositTransfer => entry.date(),
-    };
-    Ok(RentPeriod::of(date)?)
+        | EntryKind::DepositTransfer => Ok(RentPeriod::of(entry.date())?),
+    }
 }
 
 /// Applied amounts minus released amounts over the selected records.
@@ -405,6 +410,22 @@ mod tests {
 
     fn id(raw: u64) -> LedgerEntryId {
         LedgerEntryId::from_raw(raw)
+    }
+
+    #[test]
+    fn opening_balance_period_is_the_month_before_tracking_start_across_a_year_end() {
+        assert_eq!(
+            opening_balance_period(date!(2026 - 03 - 01)),
+            Ok(RentPeriod::parse("2026-02").unwrap())
+        );
+        assert_eq!(
+            opening_balance_period(date!(2026 - 03 - 15)),
+            Ok(RentPeriod::parse("2026-03").unwrap())
+        );
+        assert_eq!(
+            opening_balance_period(date!(2027 - 01 - 01)),
+            Ok(RentPeriod::parse("2026-12").unwrap())
+        );
     }
 
     #[test]

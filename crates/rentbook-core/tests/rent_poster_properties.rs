@@ -46,6 +46,12 @@ impl LeaseTrackingRepository for NoTracking {
     fn held_lease_ids(&self) -> Result<Vec<LeaseId>, LeaseTrackingRepositoryError> {
         Ok(Vec::new())
     }
+
+    fn pending_opening_balances(
+        &self,
+    ) -> Result<Vec<(LeaseId, Date, Money)>, LeaseTrackingRepositoryError> {
+        Ok(Vec::new())
+    }
 }
 
 fn run() -> impl Strategy<Value = Run> {

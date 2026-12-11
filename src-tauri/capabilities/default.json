@@ -33,6 +33,7 @@
     "allow-set-tracking-start",
     "allow-preview-payment",
     "allow-record-payment",
-    "allow-get-lease-ledger"
+    "allow-get-lease-ledger",
+    "allow-get-arrears"
   ]
 }

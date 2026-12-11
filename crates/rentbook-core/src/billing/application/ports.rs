@@ -1,7 +1,8 @@
 use thiserror::Error;
+use time::Date;
 
 use crate::billing::domain::{LeaseLedger, LeaseTracking};
-use crate::shared::LeaseId;
+use crate::shared::{LeaseId, Money};
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum LedgerRepositoryError {
@@ -34,4 +35,10 @@ pub trait LeaseTrackingRepository {
     ) -> Result<(), LeaseTrackingRepositoryError>;
     fn remove(&mut self, lease_id: LeaseId) -> Result<(), LeaseTrackingRepositoryError>;
     fn held_lease_ids(&self) -> Result<Vec<LeaseId>, LeaseTrackingRepositoryError>;
+    /// Read-only: every Pending record as its lease, tracking start and opening balance, ordered
+    /// by `LeaseId`, including records put or removed earlier in the current unit of work. Held
+    /// records are never listed.
+    fn pending_opening_balances(
+        &self,
+    ) -> Result<Vec<(LeaseId, Date, Money)>, LeaseTrackingRepositoryError>;
 }

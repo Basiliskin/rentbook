@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-arrears"
+description = "Enables the get_arrears command without any pre-configured scope."
+commands.allow = ["get_arrears"]
+
+[[permission]]
+identifier = "deny-get-arrears"
+description = "Denies the get_arrears command without any pre-configured scope."
+commands.deny = ["get_arrears"]

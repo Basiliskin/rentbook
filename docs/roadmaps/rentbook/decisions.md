@@ -123,3 +123,8 @@
 - 2026-12-10 | horizon 18 | Ledger view on a Held or never-billed lease is an empty view (zero in the installation currency), not a refusal; unknown lease uses existing LeaseNotFound via LeaseTermsQuery — user-confirmed
 - 2026-12-10 | horizon 18 | Two aged 'manual tauri:dev run owed' questions (h12, h15) are settled by the h16 decision that the user does those runs outside the horizons — user-confirmed
 - 2026-12-11 | horizon 18 | INV-B13 = reading a lease's Ledger view writes nothing; its closing balance equals the stored ledger's balance() plus any Pending opening balance; next free billing id is INV-B14
+- 2026-12-11 | horizon 19 | Arrears shows overdue rows per lease and a separate In credit list (Credit > 0, no overdue charge); overdue rows carry no credit field — user-confirmed
+- 2026-12-11 | horizon 19 | Write-off from the Arrears page is not in horizon 19; it is next-round work — user-confirmed
+- 2026-12-11 | horizon 19 | A positive past-due Pending opening balance counts as an overdue charge (no ledger entry id) only for leases in leases_to_post(today); zero/negative Pending counts as neither overdue nor credit — user-confirmed
+- 2026-12-11 | horizon 19 | Arrears lease labels are joined in the UI with leaseDisplay helpers as LeasesScreen does; no new ErrorKind, unknown lease uses redacted Domain error — user-confirmed
+- 2026-12-11 | horizon 19 | INV-B14 = reading the Arrears view writes nothing (no ledger save, no tracking put/remove); test inv_b14_reading_arrears_writes_nothing; next free billing id is INV-B15

@@ -1,8 +1,9 @@
 use rentbook_core::billing::application::{LeaseTrackingRepository, LeaseTrackingRepositoryError};
 use rentbook_core::billing::domain::LeaseTracking;
-use rentbook_core::shared::{Currency, LeaseId};
+use rentbook_core::shared::{Currency, LeaseId, Money};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use thiserror::Error;
+use time::Date;
 
 use crate::mapping::{
     date_from_sql, date_to_sql, id_from_sql, id_to_sql, money_from_sql, money_to_sql, MappingError,
@@ -142,6 +143,28 @@ impl<'c> SqliteLeaseTrackingRepository<'c> {
             .map(|id| Ok(LeaseId::from_raw(id_from_sql(id)?)))
             .collect()
     }
+
+    fn pending(&self) -> Result<Vec<(LeaseId, Date, Money)>, StoreError> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT lease_id, state, tracking_start, opening_minor, opening_currency \
+             FROM billing_lease_tracking WHERE state = ?1 ORDER BY lease_id",
+        )?;
+        let rows = stmt
+            .query_map([PENDING], TrackingRow::read)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        rows.into_iter()
+            .map(|row| {
+                let lease_id = LeaseId::from_raw(id_from_sql(row.lease_id)?);
+                match row.into_tracking(self.installation)? {
+                    LeaseTracking::Pending {
+                        tracking_start,
+                        opening_balance,
+                    } => Ok((lease_id, tracking_start, opening_balance)),
+                    LeaseTracking::Held => Err(StoreError::UnknownState(HELD.to_owned())),
+                }
+            })
+            .collect()
+    }
 }
 
 impl LeaseTrackingRepository for SqliteLeaseTrackingRepository<'_> {
@@ -166,5 +189,11 @@ impl LeaseTrackingRepository for SqliteLeaseTrackingRepository<'_> {
 
     fn held_lease_ids(&self) -> Result<Vec<LeaseId>, LeaseTrackingRepositoryError> {
         Ok(self.held()?)
+    }
+
+    fn pending_opening_balances(
+        &self,
+    ) -> Result<Vec<(LeaseId, Date, Money)>, LeaseTrackingRepositoryError> {
+        Ok(self.pending()?)
     }
 }

@@ -1,5 +1,7 @@
 use std::collections::BTreeMap;
 
+use time::Date;
+
 use crate::billing::application::{
     LeaseLedgerRepository, LeaseTrackingRepository, LeaseTrackingRepositoryError,
     LedgerRepositoryError,
@@ -11,7 +13,7 @@ use crate::leasing::application::{
 use crate::leasing::domain::{Lease, Tenant};
 use crate::properties::application::{PropertyRepository, PropertyRepositoryError};
 use crate::properties::domain::Property;
-use crate::shared::{LeaseId, PropertyId, TenantId, UnitId};
+use crate::shared::{LeaseId, Money, PropertyId, TenantId, UnitId};
 
 use super::error::AppError;
 
@@ -425,6 +427,22 @@ impl LeaseTrackingRepository for Stage<'_, LeaseId, LeaseTracking> {
             .into_iter()
             .filter(|(_, tracking)| **tracking == LeaseTracking::Held)
             .map(|(id, _)| id)
+            .collect())
+    }
+
+    fn pending_opening_balances(
+        &self,
+    ) -> Result<Vec<(LeaseId, Date, Money)>, LeaseTrackingRepositoryError> {
+        Ok(self
+            .merged()
+            .into_iter()
+            .filter_map(|(id, tracking)| match *tracking {
+                LeaseTracking::Pending {
+                    tracking_start,
+                    opening_balance,
+                } => Some((id, tracking_start, opening_balance)),
+                LeaseTracking::Held => None,
+            })
             .collect())
     }
 }

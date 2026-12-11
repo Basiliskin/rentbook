@@ -298,8 +298,10 @@ mod tests {
                     let rows = arrears(
                         &RepositoryLeaseTerms(leases),
                         &*ledgers,
+                        &tracking,
                         &FixedClock::new(today),
-                    )?;
+                    )?
+                    .arrears;
                     Ok((rows, Vec::<()>::new()))
                 },
                 &[],

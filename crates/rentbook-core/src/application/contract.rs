@@ -100,6 +100,7 @@ macro_rules! unit_of_work_contract {
             tracking_put_is_read_back_in_the_same_run_and_committed_with_it,
             failing_run_leaves_committed_tracking_unchanged,
             removing_tracking_hides_a_committed_record,
+            pending_opening_balances_list_only_pending_in_lease_id_order,
         );
     };
     (@cases $harness:ty; $($case:ident),+ $(,)?) => {
@@ -907,6 +908,68 @@ pub fn removing_tracking_hides_a_committed_record<H: UnitOfWorkHarness>() {
         .unwrap();
 
     assert_eq!(harness.committed_tracking(), vec![(id(2), may)]);
+}
+
+pub fn pending_opening_balances_list_only_pending_in_lease_id_order<H: UnitOfWorkHarness>() {
+    let april = day(2026, Month::April, 1);
+    let may = day(2026, Month::May, 1);
+    let mut harness: H = seeded_with_tracking(vec![
+        (id(7), pending(april, 120_000)),
+        (id(2), LeaseTracking::Held),
+        (id(5), pending(may, -30_000)),
+    ]);
+
+    harness
+        .run(
+            |tx| {
+                let (_, _, tracking) = tx.rent_posting();
+                assert_eq!(
+                    tracking.pending_opening_balances(),
+                    Ok(vec![
+                        (id(5), may, shekels(-30_000)),
+                        (id(7), april, shekels(120_000)),
+                    ])
+                );
+                tracking.put(id(3), pending(may, 0))?;
+                tracking.put(id(9), pending(april, 45_000))?;
+                tracking.put(id(1), pending(april, 10_000))?;
+                tracking.remove(id(7))?;
+                tracking.put(id(5), LeaseTracking::Held)?;
+                assert_eq!(
+                    tracking.pending_opening_balances(),
+                    Ok(vec![
+                        (id(1), april, shekels(10_000)),
+                        (id(3), may, shekels(0)),
+                        (id(9), april, shekels(45_000)),
+                    ])
+                );
+                Ok(((), no_events()))
+            },
+            no_handlers(),
+        )
+        .unwrap();
+
+    harness
+        .run(
+            |tx| {
+                let (_, _, tracking) = tx.rent_posting();
+                assert_eq!(
+                    tracking.pending_opening_balances(),
+                    Ok(vec![
+                        (id(1), april, shekels(10_000)),
+                        (id(3), may, shekels(0)),
+                        (id(9), april, shekels(45_000)),
+                    ])
+                );
+                tracking.remove(id(1))?;
+                tracking.remove(id(3))?;
+                tracking.put(id(9), LeaseTracking::Held)?;
+                assert_eq!(tracking.pending_opening_balances(), Ok(vec![]));
+                Ok(((), no_events()))
+            },
+            no_handlers(),
+        )
+        .unwrap();
 }
 
 /// A unit lookup that knows exactly the given unit ids.

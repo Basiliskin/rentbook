@@ -11,7 +11,7 @@ mod rent_poster;
 mod tracking_start;
 mod write_off;
 
-pub use arrears::{arrears, ArrearsRow, OverdueCharge};
+pub use arrears::{arrears, ArrearsRow, ArrearsView, InCreditRow, OverdueCharge};
 pub use last_posted_rent_period::{LastPostedRentPeriodQuery, LedgerLastPostedRentPeriod};
 pub use lease_account::{
     lease_ledger_view, preview_payment, record_lease_payment, LedgerLine, LedgerView, Payment,

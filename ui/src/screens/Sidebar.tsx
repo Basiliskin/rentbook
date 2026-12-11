@@ -1,7 +1,7 @@
-export const PAGES = ["Overview", "Properties", "Tenants", "Leases"] as const;
+export const PAGES = ["Overview", "Properties", "Tenants", "Leases", "Arrears"] as const;
 export type Page = (typeof PAGES)[number];
 
-const ICONS: Record<Page, string> = { Overview: "◎", Properties: "⌂", Tenants: "☺", Leases: "▤" };
+const ICONS: Record<Page, string> = { Overview: "◎", Properties: "⌂", Tenants: "☺", Leases: "▤", Arrears: "⚠" };
 
 interface SidebarProps {
   page: Page;

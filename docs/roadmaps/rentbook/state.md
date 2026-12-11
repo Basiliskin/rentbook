@@ -38,3 +38,5 @@
 - 2026-12-10 | horizon 17 | completed | 7 phases done (2 dropped at replan); 1 amendment, 0 overrides; rent posts on unlock, tracking start set, payments previewed and recorded from Leases
 - 2026-12-10 | horizon 18 | planned | 3 phases (lease-ledger-view); lite path, gate passed first pass: 0 blockers, 0 majors, 5 minors fixed directly; candid Go
 - 2026-12-11 | horizon 18 | completed | 3 phases done; 1 amendment, 0 overrides; Leases rows open a read-only Ledger panel showing Rust-computed running and closing balances with a pending marker
+- 2026-12-11 | horizon 19 | planned | 4 phases (arrears-screen); full path, gate passed: 0 blockers, 1 major fixed directly, 2 minors fixed; candid Go
+- 2026-12-11 | horizon 19 | completed | Arrears screen: 4 phases done (get_arrears command + Arrears sidebar page), 0 amendments, 0 overrides

@@ -1,12 +1,12 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import type { OverviewSummaryDto } from "../ipc/contract";
+import type { ArrearsViewDto, OverviewSummaryDto } from "../ipc/contract";
 import type { Call } from "../ipc/invoke";
 import { ShellScreen } from "./ShellScreen";
 
 afterEach(cleanup);
 
-const PAGES = ["Overview", "Properties", "Tenants", "Leases"];
+const PAGES = ["Overview", "Properties", "Tenants", "Leases", "Arrears"];
 
 const SUMMARY: OverviewSummaryDto = {
   monthlyRent: 250000,
@@ -26,10 +26,22 @@ const SUMMARY: OverviewSummaryDto = {
   ],
 };
 
+const ARREARS: ArrearsViewDto = {
+  currency: "EUR",
+  arrears: [
+    {
+      leaseId: 3,
+      overdue: [{ chargeId: 8, pending: false, period: "2026-04", outstanding: 120000, agingDays: 12 }],
+    },
+  ],
+  inCredit: [],
+};
+
 function callAnswering(lock: () => Promise<void>) {
   return vi.fn((command: string) => {
     if (command === "lock") return lock();
     if (command === "get_overview_summary") return Promise.resolve(SUMMARY);
+    if (command === "get_arrears") return Promise.resolve(ARREARS);
     return Promise.resolve([]);
   });
 }
@@ -144,6 +156,17 @@ test("the Leases nav item switches to the Leases page", async () => {
   expectActivePage("Leases");
   expect(await screenHeading("Leases")).not.toBeNull();
   expect(call).toHaveBeenCalledWith("list_leases");
+});
+
+test("the Arrears nav item switches to the Arrears page", async () => {
+  const { call } = renderShell(() => new Promise(() => {}));
+  fireEvent.click(navButton("Arrears"));
+
+  expectActivePage("Arrears");
+  expect(await screenHeading("Arrears")).not.toBeNull();
+  expect(await screen.findByText("12 days overdue")).not.toBeNull();
+  expect(screen.getByText("1200.00 EUR")).not.toBeNull();
+  expect(call).toHaveBeenCalledWith("get_arrears");
 });
 
 test("going back to Overview moves the breadcrumb and title with it", async () => {

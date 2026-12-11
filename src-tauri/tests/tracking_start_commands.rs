@@ -179,12 +179,14 @@ fn arrears_rows(session: &Session) -> Vec<ArrearsRow> {
             store
                 .run(
                     |tx| {
-                        let (leases, ledgers, _) = tx.rent_posting();
+                        let (leases, ledgers, tracking) = tx.rent_posting();
                         let rows = arrears(
                             &RepositoryLeaseTerms(leases),
                             &*ledgers,
+                            &*tracking,
                             &FixedClock::new(today),
-                        )?;
+                        )?
+                        .arrears;
                         Ok((rows, Vec::<()>::new()))
                     },
                     &[],

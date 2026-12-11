@@ -1,0 +1,67 @@
+.arrears {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  align-self: stretch;
+}
+
+.arrears-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.arrears-error {
+  color: var(--bad);
+}
+
+.arrears-loading,
+.arrears-none {
+  margin: 0;
+  color: var(--ink-3);
+  font-size: 0.9rem;
+}
+
+.arrears-lease-title {
+  margin: 0;
+  padding: 0.75rem 1rem 0;
+}
+
+.arrears-aging {
+  color: var(--bad);
+  white-space: nowrap;
+}
+
+.arrears-pending-marker {
+  margin-left: 0.5rem;
+  padding: 0 0.4rem;
+  border: 1px dashed var(--ink-3);
+  border-radius: var(--radius);
+  color: var(--ink-2);
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.arrears-ahead-list {
+  display: grid;
+  gap: 0.4rem;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.arrears-ahead-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  font-size: 0.9rem;
+}
+
+.arrears-ahead-row .num {
+  color: var(--ok);
+  font-variant-numeric: tabular-nums;
+}

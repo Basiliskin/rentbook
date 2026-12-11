@@ -117,6 +117,10 @@ fn an_unknown_or_incomplete_stored_state_is_a_storage_error() {
             Err(LeaseTrackingRepositoryError::Storage(_))
         ));
     }
+    assert!(matches!(
+        repo(conn).pending_opening_balances(),
+        Err(LeaseTrackingRepositoryError::Storage(_))
+    ));
 }
 
 #[test]

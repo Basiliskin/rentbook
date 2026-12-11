@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 
+use time::Date;
+
 use crate::billing::domain::LeaseTracking;
-use crate::shared::LeaseId;
+use crate::shared::{LeaseId, Money};
 
 use super::ports::{LeaseTrackingRepository, LeaseTrackingRepositoryError};
 
@@ -47,6 +49,22 @@ impl LeaseTrackingRepository for FakeLeaseTracking {
             .iter()
             .filter(|(_, tracking)| **tracking == LeaseTracking::Held)
             .map(|(id, _)| *id)
+            .collect())
+    }
+
+    fn pending_opening_balances(
+        &self,
+    ) -> Result<Vec<(LeaseId, Date, Money)>, LeaseTrackingRepositoryError> {
+        Ok(self
+            .0
+            .iter()
+            .filter_map(|(id, tracking)| match *tracking {
+                LeaseTracking::Pending {
+                    tracking_start,
+                    opening_balance,
+                } => Some((*id, tracking_start, opening_balance)),
+                LeaseTracking::Held => None,
+            })
             .collect())
     }
 }

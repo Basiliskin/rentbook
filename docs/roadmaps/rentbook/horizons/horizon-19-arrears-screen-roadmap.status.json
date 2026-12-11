@@ -1,0 +1,290 @@
+{
+  "roadmapFile": "docs/roadmaps/rentbook/horizons/horizon-19-arrears-screen-roadmap.json",
+  "roadmapTask": "Arrears screen: overdue charges per lease, how long each is overdue, and credit shown separately, all computed in Rust",
+  "createdAt": "2026-12-11T09:40:14Z",
+  "updatedAt": "2026-12-11T10:15:53Z",
+  "roadmapRevision": 0,
+  "phases": [
+    {
+      "phaseId": "list-pending-tracking-records",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-11T09:40:14Z",
+      "baseRef": "fea8be6404b5406a57fb884a4c6c34bb86f7b989",
+      "baseDirty": true,
+      "notes": "already dirty at start: docs/roadmaps/rentbook/archive/horizon-17-rent-posting-and-payments-roadmap.review.md,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/state.md,docs/roadmaps/rentbook/horizons/horizon-19-arrears-screen-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-19-arrears-screen-roadmap.md. Changed: ports.rs, fake_tracking.rs, lease_account.rs (ScratchTracking only), unit_of_work.rs (Stage impl + imports), contract.rs (new case pending_opening_balances_list_only_pending_in_lease_id_order + macro list), store lease_tracking_repository.rs (pending() query), tests/arrears.rs + tests/rent_poster_properties.rs (NoTracking). Unplanned: store tests/lease_tracking_repository.rs (one assertion: incomplete PENDING row makes pending_opening_balances a Storage error). unit_of_work_contract.rs needed no edit (macro list drives both runners). Adds LeaseTrackingRepository::pending_opening_balances on all 6 implementors. Note: run store tests via cargo test --workspace; -p rentbook-store alone does not compile (pre-existing time macros feature gap).",
+      "unplannedFiles": [
+        "crates/rentbook-store/tests/lease_tracking_repository.rs"
+      ],
+      "completedAt": "2026-12-11T09:45:57Z",
+      "gateRun": "cargo test --workspace: pass; cargo clippy --workspace --all-targets -D warnings: pass; cargo fmt --check: pass",
+      "gradeResult": {
+        "phaseId": "list-pending-tracking-records",
+        "dimensionScores": [
+          {
+            "dimensionId": "pending-list-contract-in-run-and-after-commit",
+            "score": 10,
+            "pass": true,
+            "evidence": "Case wired in macro list; out-of-order puts, in-run remove and Pending→Held overwrite, empty result; passes on InMemory and SqliteHarness."
+          },
+          {
+            "dimensionId": "all-six-implementors-agree",
+            "score": 8,
+            "pass": true,
+            "evidence": "All six implemented; Stage reads merged(); Fake filters BTreeMap; Scratch/NoTracking empty. No direct unit test of Fake/Scratch."
+          },
+          {
+            "dimensionId": "sqlite-query-reuses-fixed-text-mapping",
+            "score": 10,
+            "pass": true,
+            "evidence": "Binds PENDING, ORDER BY lease_id, maps via TrackingRow::into_tracking; store test proves incomplete PENDING row is Storage error; no 0008."
+          },
+          {
+            "dimensionId": "port-stays-a-read-only-domain-typed-read",
+            "score": 10,
+            "pass": true,
+            "evidence": "&self, core/time types only; doc states read-only, Pending only, LeaseId order, staged changes visible."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "SQLite pending() maps an unreachable Held arm to StoreError::UnknownState(\"HELD\"); misleading name if ever reached. Cosmetic.",
+        "sizeChecks": [
+          {
+            "what": "Vec<(LeaseId, Date, Money)> per call",
+            "math": "~48 B x ~1,000 Pending leases = ~48 KB",
+            "limit": "process memory (GBs)",
+            "ok": true
+          }
+        ],
+        "simplerPath": ""
+      }
+    },
+    {
+      "phaseId": "arrears-view-with-pending-and-credit",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-11T09:48:56Z",
+      "baseRef": "fea8be6404b5406a57fb884a4c6c34bb86f7b989",
+      "baseDirty": true,
+      "notes": "Already dirty at start (phase list-pending-tracking-records, uncommitted): core contract.rs, unit_of_work.rs, fake_tracking.rs, lease_account.rs, ports.rs, tests/arrears.rs, tests/rent_poster_properties.rs; store lease_tracking_repository.rs + its test; roadmap memory docs. | Changed: billing/application/arrears.rs, billing/application/mod.rs, billing/application/rent_poster.rs, billing/domain/allocation.rs, billing/domain/mod.rs, core tests/arrears.rs, src-tauri/tests/tracking_start_commands.rs, decisions.md. arrears(terms, ledgers, tracking, clock) now returns ArrearsView{arrears, in_credit}; past-due positive Pending opening balances of billed leases are overdue charges with charge_id None; credit moved to InCreditRow; opening_balance_period extracted to the billing domain; INV-B14 test + decisions line. Orchestrator gate run: cargo test --workspace, clippy -D warnings, fmt --check all exit 0. | Graded by helper: all 6 dimensions pass (9,9,9,9,10,10); candid Go. Compensation known: revert arrears.rs/allocation.rs and test updates (nothing persisted).",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-11T09:56:19Z",
+      "gateRun": [
+        {
+          "name": "cargo-test-workspace (g1, g6)",
+          "command": "cargo test --workspace",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "clippy (g6)",
+          "command": "cargo clippy --workspace --all-targets -- -D warnings",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "fmt (g6)",
+          "command": "cargo fmt --check",
+          "exit": 0,
+          "pass": true
+        }
+      ],
+      "gradeResult": {
+        "phaseId": "arrears-view-with-pending-and-credit",
+        "dimensionScores": [
+          {
+            "dimensionId": "spec-overdue-rule-and-aging",
+            "score": 9,
+            "pass": true,
+            "evidence": "Strict today > due and whole_days for ledger and Pending charges; boundary tests on both sides; fully paid ledger charge excluded; credit only in InCreditRow. No fully-paid Pending case (cannot arise)."
+          },
+          {
+            "dimensionId": "pending-balance-counted-only-when-billed-positive-and-past-due",
+            "score": 9,
+            "pass": true,
+            "evidence": "charge_id Option with doc; Terms fake has billed list; positive case, zero/negative, Draft/Cancelled, unknown-lease LeaseNotFound, Pending-vs-posted same period/aging tests. Draft/Cancelled share one test, modelled as not billed."
+          },
+          {
+            "dimensionId": "spec-fixture-and-two-year-tests",
+            "score": 9,
+            "pass": true,
+            "evidence": "Fixture asserts whole ArrearsView incl. in_credit lease 3 250_000; lease 4 posted OB+payment+reversal+payment (100_000/101d) and lease 5 Pending (61d) with arithmetic; arrears_on via tx.rent_posting(); two-year and inv_b9 still pass. in_credit 250_000 has no new inline arithmetic."
+          },
+          {
+            "dimensionId": "in-credit-from-stored-ledgers-only",
+            "score": 9,
+            "pass": true,
+            "evidence": "Built from ledger.credit()? + is_positive; ordering test excludes zero-credit lease; negative Pending gives no InCreditRow. No credit-plus-not-yet-due-charge test."
+          },
+          {
+            "dimensionId": "one-opening-balance-period-rule-in-domain",
+            "score": 10,
+            "pass": true,
+            "evidence": "Public opening_balance_period in allocation.rs called by sort_period, re-exported; no previous_day in arrears.rs; no application import; error path unchanged. Beyond a 9: own unit test incl. 2027-01-01 -> 2026-12."
+          },
+          {
+            "dimensionId": "inv-b14-reading-arrears-writes-nothing",
+            "score": 10,
+            "pass": true,
+            "evidence": "Shared borrows only; test with Pending lease and ledger lease compares full ledger and tracking snapshots. Beyond a 9: also re-reads pending_opening_balances() after the read."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "A ledger lease with credit and only a not-yet-due Pending balance can still appear in In credit; untested edge, normally unreachable since posting clears Pending before a ledger exists.",
+        "sizeChecks": []
+      }
+    },
+    {
+      "phaseId": "get-arrears-command",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-11T10:06:51Z",
+      "baseRef": "fea8be6404b5406a57fb884a4c6c34bb86f7b989",
+      "baseDirty": true,
+      "notes": "already dirty at start (phases 1-2 uncommitted + memory docs): crates/rentbook-core/src/application/contract.rs,crates/rentbook-core/src/application/unit_of_work.rs,crates/rentbook-core/src/billing/application/arrears.rs,crates/rentbook-core/src/billing/application/fake_tracking.rs,crates/rentbook-core/src/billing/application/lease_account.rs,crates/rentbook-core/src/billing/application/mod.rs,crates/rentbook-core/src/billing/application/ports.rs,crates/rentbook-core/src/billing/application/rent_poster.rs,crates/rentbook-core/src/billing/domain/allocation.rs,crates/rentbook-core/src/billing/domain/mod.rs,crates/rentbook-core/tests/arrears.rs,crates/rentbook-core/tests/rent_poster_properties.rs,crates/rentbook-store/src/lease_tracking_repository.rs,crates/rentbook-store/tests/lease_tracking_repository.rs,docs/roadmaps/rentbook/archive/horizon-17-rent-posting-and-payments-roadmap.review.md,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/state.md,src-tauri/tests/tracking_start_commands.rs,docs/roadmaps/rentbook/horizons/horizon-19-arrears-screen-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-19-arrears-screen-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-19-arrears-screen-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-19-arrears-screen-roadmap.status.last_good.json | Changed: src-tauri/src/commands/arrears.rs (new: get_arrears + get_arrears_in, camelCase DTOs, currency from store.installation, FixedClock(today), empty events), commands/mod.rs, lib.rs, build.rs, capabilities/default.json, tests/commands.rs (30→31), tests/arrears_commands.rs (new, 4 tests: full JSON equality with overdue/Pending/In credit rows, empty vault, two reads leave ledgers+tracking unchanged incl. Pending, orphan Pending → Domain \"that lease is not on record\"), ui/src/ipc/contract.ts (4 DTO interfaces + Commands/COMMAND_ARG_KEYS get_arrears). Pending-and-billed fixture uses the old-vault pattern (lease inserted ACTIVE before migration 6), since a signed lease is only billed after unlock, which enters its opening balance. ArrearsViewDto is built by ArrearsViewDto::new(view, currency) since ArrearsView carries no currency; row DTOs use From. Orchestrator pre-check: cargo test arrears_commands, clippy -D warnings, fmt --check, ui typecheck/test/build all exit 0. | Graded by helper: 10,9,10,10 all pass; candid Go. Compensation known: remove get_arrears from build.rs/lib.rs/capabilities, count back to 30, delete arrears.rs, arrears_commands.rs and the autogenerated toml, revert contract.ts entries.",
+      "unplannedFiles": [
+        "src-tauri/permissions/autogenerated/get_arrears.toml"
+      ],
+      "completedAt": "2026-12-11T10:11:47Z",
+      "gateRun": [
+        {
+          "name": "cargo-test-workspace",
+          "command": "cargo test --workspace",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "clippy",
+          "command": "cargo clippy --workspace --all-targets -- -D warnings",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "fmt",
+          "command": "cargo fmt --check",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "ui",
+          "command": "cd ui && npm run typecheck && npm test && npm run build",
+          "exit": 0,
+          "pass": true
+        }
+      ],
+      "gradeResult": {
+        "phaseId": "get-arrears-command",
+        "dimensionScores": [
+          {
+            "dimensionId": "arrears-json-shape-over-tempdir-vault",
+            "score": 10,
+            "pass": true,
+            "evidence": "Full serde_json::json! equality over overdue, Pending (chargeId null) and In credit rows with hand-computed agingDays 70/39/9; empty vault exact; rename_all camelCase on all DTOs."
+          },
+          {
+            "dimensionId": "command-reads-through-rent-posting-and-writes-nothing",
+            "score": 9,
+            "pass": true,
+            "evidence": "Mirrors get_lease_ledger_in; empty event vec; two calls compared and ledgers+tracking dumped before/after for 3 leases, Pending still present. 9: Pending lease has no ledger."
+          },
+          {
+            "dimensionId": "unknown-lease-error-stays-redacted",
+            "score": 10,
+            "pass": true,
+            "evidence": "Orphan PENDING row seeded in real store; asserts ErrorKind::Domain and exact redacted message; error.rs unchanged."
+          },
+          {
+            "dimensionId": "ts-dto-types-mirror-rust-fields",
+            "score": 10,
+            "pass": true,
+            "evidence": "Four interfaces match Rust field for field, chargeId number|null, NoArgs + [] arg keys, minor-units comment; ui gates green."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "JSON-equality test hard-codes chargeId 1/2/3 and lease ids from fixture insert order; a change in id allocation would break it with unchanged behaviour.",
+        "sizeChecks": [
+          {
+            "what": "get_arrears IPC response payload",
+            "math": "~110 B/row x 600 rows (50 leases x 12 months) ~ 66 KB, nothing persisted",
+            "limit": "Tauri IPC / process memory (MBs)",
+            "ok": true
+          }
+        ],
+        "simplerPath": ""
+      }
+    },
+    {
+      "phaseId": "arrears-page",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-11T10:12:46Z",
+      "baseRef": "fea8be6404b5406a57fb884a4c6c34bb86f7b989",
+      "baseDirty": true,
+      "notes": "Already dirty at start (earlier phases, uncommitted): crates/rentbook-core/src/application/contract.rs crates/rentbook-core/src/application/unit_of_work.rs crates/rentbook-core/src/billing/application/arrears.rs crates/rentbook-core/src/billing/application/fake_tracking.rs crates/rentbook-core/src/billing/application/lease_account.rs crates/rentbook-core/src/billing/application/mod.rs crates/rentbook-core/src/billing/application/ports.rs crates/rentbook-core/src/billing/application/rent_poster.rs crates/rentbook-core/src/billing/domain/allocation.rs crates/rentbook-core/src/billing/domain/mod.rs crates/rentbook-core/tests/arrears.rs crates/rentbook-core/tests/rent_poster_properties.rs crates/rentbook-store/src/lease_tracking_repository.rs crates/rentbook-store/tests/lease_tracking_repository.rs docs/roadmaps/rentbook/archive/horizon-17-rent-posting-and-payments-roadmap.review.md docs/roadmaps/rentbook/blockers.md docs/roadmaps/rentbook/decisions.md docs/roadmaps/rentbook/discoveries.md docs/roadmaps/rentbook/state.md src-tauri/build.rs src-tauri/capabilities/default.json src-tauri/src/commands/mod.rs src-tauri/src/lib.rs src-tauri/tests/commands.rs src-tauri/tests/tracking_start_commands.rs ui/src/ipc/contract.ts docs/roadmaps/rentbook/horizons/horizon-19-arrears-screen-roadmap.json docs/roadmaps/rentbook/horizons/horizon-19-arrears-screen-roadmap.md docs/roadmaps/rentbook/horizons/horizon-19-arrears-screen-roadmap.status.json docs/roadmaps/rentbook/horizons/horizon-19-arrears-screen-roadmap.status.last_good.json src-tauri/permissions/autogenerated/get_arrears.toml src-tauri/src/commands/arrears.rs src-tauri/tests/arrears_commands.rs  || Files: ui/src/screens/ArrearsScreen.tsx (new), ArrearsScreen.test.tsx (new), ui/src/styles/screens/arrears.css (new), styles/index.css, screens/Sidebar.tsx, ShellScreen.tsx, ShellScreen.test.tsx. Arrears sidebar page: loads get_arrears + leases/properties/tenants via Promise.all, one card+table per lease (period, Outstanding via formatMinor, N days overdue, Pending opening balance marker), separate In credit section, 'Nothing is overdue' empty state, role=alert error; class-only CSS. ui/src/ipc/contract.ts was already dirty from phase 3.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-11T10:15:53Z",
+      "gateRun": "ui-typecheck: pass, ui-test: pass, ui-build: pass, cargo-test: pass, cargo-clippy: pass, cargo-fmt: pass",
+      "gradeResult": {
+        "phaseId": "arrears-page",
+        "overallPass": true,
+        "dimensionScores": [
+          {
+            "dimensionId": "spec-per-lease-overdue-and-separate-credit",
+            "score": 10,
+            "pass": true,
+            "evidence": "Whole-row assertions for two leases, single Pending marker, separate In credit region, empty state with credit, error alert — covers the 10 criteria."
+          },
+          {
+            "dimensionId": "displays-rust-values-without-arithmetic",
+            "score": 10,
+            "pass": true,
+            "evidence": "formatMinor with view.currency only; arithmetic grep clean; inconsistent mock (999 days on 2026-05, outstanding 1) rendered verbatim; no-total test."
+          },
+          {
+            "dimensionId": "lease-labels-from-existing-helpers",
+            "score": 10,
+            "pass": true,
+            "evidence": "unitName/tenantNames via Promise.all of four calls; helper fallbacks (Unit 99, Tenant 7) and missing-lease 'Lease N' fallback tested."
+          },
+          {
+            "dimensionId": "shell-wiring-and-csp-styling",
+            "score": 10,
+            "pass": true,
+            "evidence": "PAGES/ICONS/route/index.css wired; nav test checks aria-current and a rendered row; no style=/<style; typecheck, 308 tests, build green."
+          }
+        ]
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "All four loads share one Promise.all: a failed list_tenants/list_properties hides arrears data that loaded. Same all-or-nothing pattern as LeasesScreen, so minor.",
+        "answers": {
+          "rightProblem": "Displays get_arrears only; money/aging stay in Rust (g3).",
+          "simplest": "One component, one test, one CSS file; no new abstractions.",
+          "reliable": "Errors in role=alert; active flag on unmount; read-only; nothing accumulates.",
+          "fitsRepo": "Reuses LeasesScreen loading, leaseDisplay helpers, formatMinor, sr-only title and card/table classes."
+        },
+        "sizeChecks": [],
+        "lessonsApplied": [],
+        "evidence": [
+          "ui/src/screens/ArrearsScreen.tsx",
+          "ui/src/screens/ArrearsScreen.test.tsx",
+          "ui/src/styles/screens/arrears.css",
+          "gates exit 0"
+        ]
+      }
+    }
+  ]
+}

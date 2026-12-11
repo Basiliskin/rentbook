@@ -29,6 +29,7 @@ const COMMANDS: &[&str] = &[
     "preview_payment",
     "record_payment",
     "get_lease_ledger",
+    "get_arrears",
 ];
 
 fn main() {

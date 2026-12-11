@@ -47,7 +47,7 @@
 - 2026-12-09 | horizon 14 | Where does a renewal's term end come from: a Rust-supplied suggestion, or typed by the landlord with no prefill? — resolved by decision 2026-12-09
 - 2026-12-09 | horizon 14 | Is 'one pending renewal per lease' only a UI gate (hasPendingRenewal), or also a core rule with its own refusal? — resolved by decision 2026-12-09
 - 2026-12-09 | horizon 14 | What does the landlord see when an undiscardable Draft renewal blocks Renew (discard is still deferred since h10)? — resolved by decision 2026-12-09
-- 2026-12-09 | horizon 14 | Manual tauri:dev check owed after h14: End lease and Change rent panels, and the unlock warning for a skipped lease, against a real vault
+- 2026-12-09 | horizon 14 | Manual tauri:dev check owed after h14: End lease and Change rent panels, and the unlock warning for a skipped lease, against a real vault — resolved by decision 2026-12-10 (h18: user does manual tauri:dev runs outside the horizons)
 - 2026-12-09 | horizon 15 | Once a Draft renewal exists and discard has no command, how does a landlord who made a mistake get Renew back? Can they get it back at all, apart from signing the renewal and then — see horizon-15 roadmap.md
 - 2026-12-09 | horizon 15 | Does the SQLite LeaseRepository::remove of a Draft lease delete its tenant and rent-schedule rows cleanly inside one transaction? The horizon-6 blocker about staged remove followed by — see horizon-15 roadmap.md
 - 2026-12-09 | horizon 15 | Does transition_refusal in src-tauri/src/error.rs have a 'discard' arm? Would a discard command's InvalidTransition fall into the generic message? — resolved h16: 'discard' arm added

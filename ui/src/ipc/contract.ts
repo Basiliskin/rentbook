@@ -202,6 +202,32 @@ export interface LedgerViewDto {
   closingBalance: number;
 }
 
+// outstanding and credit are signed minor units in `currency`; agingDays counts days past due.
+// chargeId is null, and pending true, for an opening balance not yet entered in the ledger.
+export interface OverdueChargeDto {
+  chargeId: number | null;
+  pending: boolean;
+  period: string;
+  outstanding: number;
+  agingDays: number;
+}
+
+export interface ArrearsRowDto {
+  leaseId: number;
+  overdue: OverdueChargeDto[];
+}
+
+export interface InCreditRowDto {
+  leaseId: number;
+  credit: number;
+}
+
+export interface ArrearsViewDto {
+  currency: string;
+  arrears: ArrearsRowDto[];
+  inCredit: InCreditRowDto[];
+}
+
 // monthlyRent is integer minor units in `currency`.
 export interface OverviewSummaryDto {
   monthlyRent: number;
@@ -277,6 +303,7 @@ export interface Commands {
     args: { leaseId: number };
     result: LedgerViewDto;
   };
+  get_arrears: { args: NoArgs; result: ArrearsViewDto };
 }
 
 export type CommandName = keyof Commands;
@@ -316,6 +343,7 @@ export const COMMAND_ARG_KEYS: {
   preview_payment: ["leaseId", "amount", "date"],
   record_payment: ["leaseId", "amount", "date", "paidBy"],
   get_lease_ledger: ["leaseId"],
+  get_arrears: [],
 };
 
 export function isCommandError(value: unknown): value is CommandError {

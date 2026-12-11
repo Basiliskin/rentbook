@@ -12,6 +12,7 @@
 @import "./screens/tenants.css";
 @import "./screens/leases.css";
 @import "./screens/ledger.css";
+@import "./screens/arrears.css";
 @import "./screens/recovery.css";
 @import "./screens/shell.css";
 @import "./screens/overview.css";

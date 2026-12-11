@@ -6,7 +6,9 @@ mod lease_ledger;
 mod lease_tracking;
 mod ledger_entry;
 
-pub use allocation::{Allocation, AllocationKind, AllocationParts, OpenCharge};
+pub use allocation::{
+    opening_balance_period, Allocation, AllocationKind, AllocationParts, OpenCharge,
+};
 pub use errors::{BillingError, InconsistentLedgerParts};
 pub use lease_ledger::{LeaseLedger, LeaseLedgerParts, PostOutcome};
 pub use lease_tracking::LeaseTracking;
