@@ -55,10 +55,16 @@
 - 2026-12-09 | horizon 15 | When a Signed renewal is refused at Sign by LeaseOverlapPolicy, or stays Signed past its start until the next unlock, is the landlord confused in practice, or is it acceptable? This — see horizon-15 roadmap.md
 - 2026-12-09 | horizon 15 | Should an Overview 'Open' deep-link only switch pages and open the matching lease/panel, or also scroll to and highlight the record? And which attention item kinds need a target id? — see horizon-15 roadmap.md
 - 2026-12-09 | horizon 15 | Which lease fields would edit-lease change (Draft terms only? tenants? due day on Active?), and how would that interact with RentSchedule's no-retroactive-change rule and the new renewal rules?
-- 2026-12-11 | horizon 21 | Did a PDF render from an in-memory blob: URL in an iframe in WKWebView at the hand check, or did the Rust attach-only fallback ship? — see next-horizon-brief.md
+- 2026-12-11 | horizon 21 | Did a PDF render from an in-memory blob: URL in an iframe in WKWebView at the hand check, or did the Rust attach-only fallback ship? — see next-horizon-brief.md — to be closed by horizon 22 hand check (decision 2026-12-11)
 - 2026-12-11 | horizon 21 | How does the snapshot format carry blob bytes while old blob-free exports still open? — see next-horizon-brief.md
 - 2026-12-11 | horizon 21 | Can blob ciphertext be copied into an export as-is (same master key after import)? Untested — see next-horizon-brief.md
 - 2026-12-11 | horizon 21 | How large/slow is export_to with blobs inside, given it builds the sealed file in memory? — see next-horizon-brief.md
 - 2026-12-11 | horizon 21 | At export, should a Document with a missing blob file fail, skip with a warning, or be recorded as missing? Should orphan blobs be skipped?
 - 2026-12-11 | horizon 21 | After an import that restores blobs, how should a stray blobs/ folder be handled (profile_state/ensure_empty_profile ignore it)?
-- 2026-12-11 | horizon 21 | Do document refusals and the four pages' Documents buttons behave correctly against a real vault in tauri:dev (user's manual check)?
+- 2026-12-11 | horizon 21 | Do document refusals and the four pages' Documents buttons behave correctly against a real vault in tauri:dev (user's manual check)? — to be closed by horizon 22 hand check (decision 2026-12-11)
+- 2026-12-11 | horizon 22 | Did the user's tauri:dev hand check happen, and did it confirm two things: HTML5 file drops arrive in WKWebView with dragDropEnabled false, and PDFs preview from blob: URLs? If PDFs failed, should Rust mark P…
+- 2026-12-11 | horizon 22 | How many Documents in a real vault now share one blob address? Record uploads still create copies this horizon, and the Gallery shows each copy as its own tile. — see next-horizon-brief.md
+- 2026-12-11 | horizon 22 | When a record upload or a drop on a record filter sends bytes that are already stored, should it be refused as already stored, or should it just add a Link to the existing Document? — see next-horizon-brief.md
+- 2026-12-11 | horizon 22 | Can migration 0010 merge duplicates in pure SQL inside one transaction (link union, oldest added_at then lowest id, oldest name)? Does the SQLCipher build support the window functions it would use? — see next…
+- 2026-12-11 | horizon 22 | Once blob_address is UNIQUE, can INV-D4's address_in_use check go away completely, or does some path still remove a blob another row needs (lease discard, a failed batch)? — see next-horizon-brief.md
+- 2026-12-11 | horizon 22 | Blobs::put skips the write when the file already exists. If a blob is damaged, an already-stored refusal hides that. Should the refusal check the blob, or report BlobTampered? — see next-horizon-brief.md

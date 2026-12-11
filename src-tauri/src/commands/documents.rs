@@ -1,14 +1,18 @@
 use std::sync::Arc;
 
-use rentbook_core::application::{AppError, UnitOfWorkTransaction};
+use std::collections::BTreeMap;
+
+use rentbook_core::application::{address_label, AppError, UnitOfWorkTransaction};
 use rentbook_core::documents::application::{
-    self as use_cases, LinkedEntityLookup, RepositoryLinkedEntities,
+    self as use_cases, DocumentBrowse, DocumentQuery, LinkedEntityLookup, RepositoryLinkedEntities,
 };
 use rentbook_core::documents::domain::{
     Document, DocumentFile, DocumentLink, DocumentsError, EntityKind, ViewableKind,
     MAX_DOCUMENT_BYTES,
 };
-use rentbook_core::shared::DocumentId;
+use rentbook_core::leasing::domain::{Lease, Tenant};
+use rentbook_core::properties::domain::Property;
+use rentbook_core::shared::{DocumentId, TenantId};
 use rentbook_store::SqliteUnitOfWork;
 use serde::Serialize;
 use tauri::async_runtime::spawn_blocking;
@@ -31,10 +35,32 @@ pub struct DocumentDto {
     pub viewable_mime: Option<&'static str>,
 }
 
-/// A file as it arrived over IPC: the raw bytes and the headers describing them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowseDocumentsDto {
+    pub documents: Vec<DocumentDto>,
+    pub records: Vec<RecordRowDto>,
+    pub unlinked_count: usize,
+    pub total_count: usize,
+}
+
+/// One row of the record filter. `depth` nests units under their property and leases under
+/// their unit; `count` is how many documents choosing this row lists.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordRowDto {
+    pub kind: &'static str,
+    pub id: u64,
+    pub label: String,
+    pub depth: u8,
+    pub count: usize,
+}
+
+/// A file as it arrived over IPC: the raw bytes and the headers describing them. Without a
+/// record to file it under, the file is saved as an Unlinked document.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Upload {
-    pub link: DocumentLink,
+    pub link: Option<DocumentLink>,
     pub file_name: String,
     pub mime: String,
     pub bytes: Vec<u8>,
@@ -62,6 +88,22 @@ pub async fn list_documents(
     spawn_blocking(move || list_documents_in(&session, &kind, entity_id))
         .await
         .map_err(join_failed)?
+}
+
+#[tauri::command]
+pub async fn browse_documents(
+    session: State<'_, Arc<Session>>,
+    search: Option<String>,
+    unlinked_only: bool,
+    record_kind: Option<String>,
+    record_id: Option<i64>,
+) -> Result<BrowseDocumentsDto, CommandError> {
+    let session = Arc::clone(&session);
+    spawn_blocking(move || {
+        browse_documents_in(&session, search, unlinked_only, record_kind, record_id)
+    })
+    .await
+    .map_err(join_failed)?
 }
 
 #[tauri::command]
@@ -95,8 +137,17 @@ pub fn read_upload(headers: &HeaderMap, body: &InvokeBody) -> Result<Upload, Com
             "the file must be sent as raw bytes",
         ));
     };
-    let kind = EntityKind::parse(header(headers, "entityKind")?).map_err(AppError::from)?;
-    let entity_id = number(headers, "entityId")?;
+    let link = match (
+        headers.contains_key("entityKind"),
+        headers.contains_key("entityId"),
+    ) {
+        (false, false) => None,
+        (true, true) => Some(DocumentLink {
+            kind: EntityKind::parse(header(headers, "entityKind")?).map_err(AppError::from)?,
+            entity_id: number(headers, "entityId")?,
+        }),
+        _ => return Err(missing_details()),
+    };
     let file_name = percent_decode(header(headers, "fileName")?)?;
     let mime = header(headers, "mime")?.to_owned();
     if number(headers, "byteLength")? != bytes.len() as u64 {
@@ -105,7 +156,7 @@ pub fn read_upload(headers: &HeaderMap, body: &InvokeBody) -> Result<Upload, Com
         ));
     }
     Ok(Upload {
-        link: DocumentLink { kind, entity_id },
+        link,
         file_name,
         mime,
         bytes: bytes.clone(),
@@ -113,24 +164,28 @@ pub fn read_upload(headers: &HeaderMap, body: &InvokeBody) -> Result<Upload, Com
 }
 
 /// Refusals come before the file is encrypted, so a refused upload leaves nothing in the vault.
+/// An already-stored refusal comes after: putting bytes that are already stored writes nothing,
+/// and the stored file still belongs to the existing document, so it is never removed here.
 pub fn attach_document_in(session: &Session, upload: Upload) -> Result<u64, CommandError> {
     if upload.bytes.len() as u64 > MAX_DOCUMENT_BYTES {
         return Err(AppError::Documents(DocumentsError::TooLarge).into());
     }
     session.with_store_and_blobs(|store, blobs, today| {
-        on_documents(store, |tx| {
-            let (_, properties, leases, tenants) = tx.documents();
-            let linked = RepositoryLinkedEntities {
-                properties,
-                leases,
-                tenants,
-            };
-            if linked.exists(upload.link)? {
-                Ok(())
-            } else {
-                Err(AppError::UnknownLinkedEntity(upload.link))
-            }
-        })?;
+        if let Some(link) = upload.link {
+            on_documents(store, |tx| {
+                let (_, properties, leases, tenants) = tx.documents();
+                let linked = RepositoryLinkedEntities {
+                    properties,
+                    leases,
+                    tenants,
+                };
+                if linked.exists(link)? {
+                    Ok(())
+                } else {
+                    Err(AppError::UnknownLinkedEntity(link))
+                }
+            })?;
+        }
         let file = DocumentFile {
             blob_address: blobs.put(&upload.bytes)?,
             size: upload.bytes.len() as u64,
@@ -163,6 +218,115 @@ pub fn list_documents_in(
         })?;
         Ok(documents.iter().map(document_row).collect())
     })
+}
+
+pub fn browse_documents_in(
+    session: &Session,
+    search: Option<String>,
+    unlinked_only: bool,
+    record_kind: Option<String>,
+    record_id: Option<i64>,
+) -> Result<BrowseDocumentsDto, CommandError> {
+    let query = DocumentQuery {
+        search,
+        unlinked_only,
+        record: record_filter(record_kind.as_deref(), record_id)?,
+    };
+    session.with_store(|store, _| {
+        on_documents(store, |tx| {
+            let (documents, properties, leases, tenants) = tx.documents();
+            let browse = use_cases::browse_documents(documents, properties, leases, query)?;
+            let mut properties = properties.all()?;
+            properties.sort_by_key(|property| property.id().raw());
+            let records = record_rows(&browse, &properties, leases.all()?, tenants.all()?);
+            Ok(BrowseDocumentsDto {
+                documents: browse.documents.iter().map(document_row).collect(),
+                records,
+                unlinked_count: browse.counts.unlinked,
+                total_count: browse.counts.total,
+            })
+        })
+    })
+}
+
+fn record_filter(
+    kind: Option<&str>,
+    id: Option<i64>,
+) -> Result<Option<DocumentLink>, CommandError> {
+    match (kind, id) {
+        (None, None) => Ok(None),
+        (Some(kind), Some(id)) => Ok(Some(DocumentLink {
+            kind: EntityKind::parse(kind).map_err(AppError::from)?,
+            entity_id: u64::try_from(id)
+                .map_err(|_| CommandError::validation("that record id is not valid"))?,
+        })),
+        _ => Err(CommandError::validation(
+            "a record filter needs both its kind and its id",
+        )),
+    }
+}
+
+/// Each property, then its units, each followed by every lease ever drafted on it, oldest
+/// first; then every tenant by name.
+fn record_rows(
+    browse: &DocumentBrowse,
+    properties: &[Property],
+    mut leases: Vec<Lease>,
+    mut tenants: Vec<Tenant>,
+) -> Vec<RecordRowDto> {
+    leases.sort_by_key(|lease| (lease.term().start(), lease.id().raw()));
+    tenants.sort_by(|a, b| (a.display_name(), a.id().raw()).cmp(&(b.display_name(), b.id().raw())));
+    let names: BTreeMap<TenantId, &str> = tenants
+        .iter()
+        .map(|tenant| (tenant.id(), tenant.display_name()))
+        .collect();
+    let row = |kind: EntityKind, id: u64, label: String, depth: u8| RecordRowDto {
+        kind: kind.as_text(),
+        id,
+        label,
+        depth,
+        count: browse.counts.of(DocumentLink {
+            kind,
+            entity_id: id,
+        }),
+    };
+
+    let mut rows = Vec::new();
+    for property in properties {
+        let address = address_label(property.address());
+        rows.push(row(EntityKind::Property, property.id().raw(), address, 0));
+        for unit in property.units() {
+            rows.push(row(
+                EntityKind::Unit,
+                unit.id().raw(),
+                unit.label().to_owned(),
+                1,
+            ));
+            for lease in leases.iter().filter(|lease| lease.unit_id() == unit.id()) {
+                let label = lease_label(unit.label(), lease, &names);
+                rows.push(row(EntityKind::Lease, lease.id().raw(), label, 2));
+            }
+        }
+    }
+    for tenant in &tenants {
+        let label = tenant.display_name().to_owned();
+        rows.push(row(EntityKind::Tenant, tenant.id().raw(), label, 0));
+    }
+    rows
+}
+
+/// The start date tells a lease apart from its renewal with the same tenants.
+fn lease_label(unit: &str, lease: &Lease, names: &BTreeMap<TenantId, &str>) -> String {
+    let tenants = lease
+        .tenant_ids()
+        .iter()
+        .filter_map(|id| names.get(id).copied())
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "{unit} — {tenants} — from {}",
+        iso_date(lease.term().start())
+    )
 }
 
 /// Only files recognised as images or PDFs when they were attached are handed back.
@@ -214,17 +378,21 @@ fn document_row(document: &Document) -> DocumentDto {
     }
 }
 
+fn missing_details() -> CommandError {
+    CommandError::validation("the file arrived without its details")
+}
+
 fn header<'h>(headers: &'h HeaderMap, name: &str) -> Result<&'h str, CommandError> {
     headers
         .get(name)
         .and_then(|value| value.to_str().ok())
-        .ok_or_else(|| CommandError::validation("the file arrived without its details"))
+        .ok_or_else(missing_details)
 }
 
 fn number(headers: &HeaderMap, name: &str) -> Result<u64, CommandError> {
     header(headers, name)?
         .parse()
-        .map_err(|_| CommandError::validation("the file arrived without its details"))
+        .map_err(|_| missing_details())
 }
 
 fn percent_decode(text: &str) -> Result<String, CommandError> {

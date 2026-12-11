@@ -66,6 +66,7 @@ pub fn run() {
             commands::billing::write_off_lease_debt,
             commands::documents::attach_document,
             commands::documents::list_documents,
+            commands::documents::browse_documents,
             commands::documents::view_document,
             commands::documents::delete_document,
         ])

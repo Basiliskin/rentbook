@@ -9,5 +9,5 @@ mod overview;
 mod unit_of_work;
 
 pub use error::AppError;
-pub use overview::{overview_summary, AttentionItem, OverviewSummary};
+pub use overview::{address_label, overview_summary, AttentionItem, OverviewSummary};
 pub use unit_of_work::{EventHandler, InMemoryUnitOfWork, Transaction, UnitOfWorkTransaction};

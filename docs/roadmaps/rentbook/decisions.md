@@ -138,3 +138,11 @@
 - 2026-12-11 | horizon 21 | Document links are (entity kind text, entity id) with no FK; a new kind (vendor, expense) is one EntityKind variant; no link role column until guarantees — user-confirmed
 - 2026-12-11 | horizon 21 | Blob files: HMAC-SHA256 content address + XChaCha20-Poly1305 under HKDF subkeys of BlobsKey, all inside rentbook-vault; blob put before DB commit, remove after commit best-effort
 - 2026-12-11 | horizon 21 | Documents panel is one shared component opened from Properties, Units, Leases and Tenants pages — user-confirmed
+- 2026-12-11 | horizon 22 | Documents screen ships before the backup/export horizon; documents-in-export stays an open must-do — user-confirmed
+- 2026-12-11 | horizon 22 | Files dropped while a record filter is active are linked to that record; otherwise saved as Unlinked — user-confirmed
+- 2026-12-11 | horizon 22 | Discarding a draft lease will keep its documents as Unlinked (reverses h21 INV-D5); built in a later horizon, not h22 — user-confirmed
+- 2026-12-11 | horizon 22 | Existing duplicate Documents (one blob address) will be merged into the oldest with the union of links (migration 0010, later horizon) — user-confirmed
+- 2026-12-11 | horizon 22 | Until Link existing ships, Already stored is refused only for Unlinked uploads; record uploads keep making a second Document sharing the blob — user-confirmed (candid Rethink, simpler path)
+- 2026-12-11 | horizon 22 | Documents grid releases each thumbnail's blob: URL when its tile leaves the view, max 4 concurrent loads; a per-tile Delete uses delete_document — user-confirmed
+- 2026-12-11 | horizon 22 | Document filter roll-up, search and counts are computed in Rust (browse_documents); record labels built in the command; the UI only renders — g1
+- 2026-12-11 | horizon 22 | Drag and drop uses dragDropEnabled:false in tauri.conf.json, no plugin; only the user's tauri:dev hand check proves it

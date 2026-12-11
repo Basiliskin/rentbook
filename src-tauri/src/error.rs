@@ -66,13 +66,17 @@ pub enum ErrorKind {
     DocumentFileMissing,
     UnknownLinkedEntity,
     DocumentNotFound,
+    DocumentAlreadyStored,
 }
 
 /// What the webview sees of a failure: a stable kind to branch on and text to show.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CommandError {
     pub kind: ErrorKind,
     pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub existing_document_id: Option<u64>,
 }
 
 impl CommandError {
@@ -80,6 +84,7 @@ impl CommandError {
         Self {
             kind,
             message: message.into(),
+            existing_document_id: None,
         }
     }
 
@@ -336,6 +341,16 @@ fn documents_refusal(error: DocumentsError) -> CommandError {
             ErrorKind::DamagedVault,
             "a stored document address is malformed",
         ),
+        DocumentsError::AlreadyStored(existing) => CommandError {
+            existing_document_id: Some(existing.raw()),
+            ..CommandError::new(
+                ErrorKind::DocumentAlreadyStored,
+                "this file is already stored as a document",
+            )
+        },
+        DocumentsError::UnlinkedWithRecord => {
+            CommandError::validation("choose either unlinked files or a record, not both")
+        }
     }
 }
 

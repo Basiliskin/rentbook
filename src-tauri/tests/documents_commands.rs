@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rentbook_app_lib::commands::documents::{
-    attach_document_in, delete_document_in, list_documents_in, read_upload, view_document_in,
-    Upload,
+    attach_document_in, browse_documents_in, delete_document_in, list_documents_in, read_upload,
+    view_document_in, BrowseDocumentsDto, Upload,
 };
 use rentbook_app_lib::commands::leases::{discard_lease_in, draft_lease_in, LeaseTerms};
 use rentbook_app_lib::commands::properties::{
@@ -142,7 +142,7 @@ fn upload_headers(kind: &str, id: u64, name: &str, length: usize) -> HeaderMap {
 
 fn upload(kind: EntityKind, entity_id: u64, name: &str, bytes: &[u8]) -> Upload {
     Upload {
-        link: DocumentLink { kind, entity_id },
+        link: Some(DocumentLink { kind, entity_id }),
         file_name: name.into(),
         mime: "application/octet-stream".into(),
         bytes: bytes.to_vec(),
@@ -151,6 +151,29 @@ fn upload(kind: EntityKind, entity_id: u64, name: &str, bytes: &[u8]) -> Upload 
 
 fn attach(profile: &Profile, kind: EntityKind, id: u64, bytes: &[u8]) -> u64 {
     attach_document_in(&profile.session, upload(kind, id, "scan", bytes)).unwrap()
+}
+
+fn unlinked(name: &str, bytes: &[u8]) -> Upload {
+    Upload {
+        link: None,
+        file_name: name.into(),
+        mime: "application/octet-stream".into(),
+        bytes: bytes.to_vec(),
+    }
+}
+
+fn next_document_id(profile: &Profile) -> u64 {
+    profile
+        .session
+        .with_store(|store, _| {
+            store
+                .run(
+                    |tx| Ok((tx.documents().0.next_id()?.raw(), Vec::<()>::new())),
+                    &[],
+                )
+                .map_err(CommandError::from)
+        })
+        .unwrap()
 }
 
 fn listed(profile: &Profile, kind: &str, id: u64) -> Vec<u64> {
@@ -209,6 +232,28 @@ fn only_raw_bodies_with_every_detail_are_read() {
 
     let read = read_upload(&complete, &body).unwrap();
     assert_eq!(read, upload(EntityKind::Tenant, 1, "scan.png", PNG));
+}
+
+#[test]
+fn an_upload_without_record_details_is_read_as_unlinked() {
+    let body = InvokeBody::Raw(PNG.to_vec());
+    let length = PNG.len().to_string();
+    let file_only = [
+        ("fileName", "scan.png"),
+        ("mime", "image/png"),
+        ("byteLength", length.as_str()),
+    ];
+    let read = read_upload(&headers(&file_only), &body).unwrap();
+    assert_eq!(read.link, None);
+    assert_eq!(read.file_name, "scan.png");
+    assert_eq!(read.mime, "image/png");
+    assert_eq!(read.bytes, PNG);
+
+    for half in [("entityKind", "tenant"), ("entityId", "1")] {
+        let mut partial = headers(&file_only);
+        partial.extend(headers(&[half]));
+        assert_eq!(kind(read_upload(&partial, &body)), ErrorKind::Validation);
+    }
 }
 
 #[test]
@@ -305,6 +350,60 @@ fn inv_s19_the_same_file_attached_twice_is_stored_once() {
 }
 
 #[test]
+fn an_unlinked_upload_is_saved_under_no_record() {
+    let profile = open_profile();
+    let tenant = tenant(&profile.session);
+    let id = attach_document_in(&profile.session, unlinked("receipt.png", PNG)).unwrap();
+    assert_eq!(view_document_in(&profile.session, id).unwrap(), PNG);
+    assert!(listed(&profile, "tenant", tenant).is_empty());
+    assert_eq!(profile.blob_files().len(), 1);
+}
+
+#[test]
+fn inv_d7_an_unlinked_re_upload_is_refused_and_keeps_the_stored_file() {
+    let profile = open_profile();
+    let first = attach_document_in(&profile.session, unlinked("receipt.png", PNG)).unwrap();
+
+    let refused =
+        attach_document_in(&profile.session, unlinked("copy of receipt.png", PNG)).unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::DocumentAlreadyStored);
+    assert_eq!(refused.existing_document_id, Some(first));
+
+    assert_eq!(profile.blob_files().len(), 1);
+    assert_eq!(next_document_id(&profile), first + 1);
+    assert_eq!(view_document_in(&profile.session, first).unwrap(), PNG);
+}
+
+#[test]
+fn only_the_already_stored_refusal_carries_the_existing_document() {
+    let profile = open_profile();
+    let first = attach_document_in(&profile.session, unlinked("receipt.png", PNG)).unwrap();
+    let already_stored =
+        attach_document_in(&profile.session, unlinked("receipt.png", PNG)).unwrap_err();
+    assert_eq!(
+        serde_json::to_value(&already_stored).unwrap()["existingDocumentId"],
+        json!(first)
+    );
+
+    let oversize = vec![0u8; MAX_DOCUMENT_BYTES as usize + 1];
+    let too_large = attach_document_in(&profile.session, unlinked("big", &oversize)).unwrap_err();
+    let too_large = serde_json::to_value(&too_large).unwrap();
+    assert_eq!(too_large["kind"], json!("DocumentTooLarge"));
+    assert!(too_large.get("existingDocumentId").is_none());
+}
+
+#[test]
+fn a_record_upload_of_already_stored_bytes_still_succeeds() {
+    let profile = open_profile();
+    let tenant = tenant(&profile.session);
+    let first = attach_document_in(&profile.session, unlinked("lease.pdf", PDF)).unwrap();
+    let filed = attach(&profile, EntityKind::Tenant, tenant, PDF);
+    assert_ne!(filed, first);
+    assert_eq!(listed(&profile, "tenant", tenant), vec![filed]);
+    assert_eq!(profile.blob_files().len(), 1);
+}
+
+#[test]
 fn inv_d3_a_file_over_the_limit_is_refused_before_it_is_encrypted() {
     let profile = open_profile();
     let tenant = tenant(&profile.session);
@@ -393,6 +492,7 @@ fn document_refusal_texts_name_no_ids_or_paths() {
     let text_id = attach(&profile, EntityKind::Tenant, tenant, TEXT);
     let oversize = vec![0u8; MAX_DOCUMENT_BYTES as usize + 1];
     let refusals = [
+        attach_document_in(&profile.session, unlinked("notes", TEXT)).unwrap_err(),
         attach_document_in(
             &profile.session,
             upload(EntityKind::Tenant, tenant, "big", &oversize),
@@ -436,4 +536,364 @@ fn documents_need_an_open_vault() {
         "set a new password before opening your records"
     );
     assert!(profile.blob_files().is_empty());
+}
+
+struct Records {
+    first_property: u64,
+    flat_one: u64,
+    first_lease: u64,
+    renewal: u64,
+    empty_property: u64,
+    ana: u64,
+    deed: u64,
+    manual: u64,
+    signed_lease: u64,
+    other_lease: u64,
+    id_scan: u64,
+    receipt: u64,
+}
+
+fn property_on(session: &Session, street: &str) -> u64 {
+    add_property_in(
+        session,
+        AddressInput {
+            street: street.into(),
+            house_number: Some("4".into()),
+            city: "Haifa".into(),
+            country: "IL".into(),
+            ..AddressInput::default()
+        },
+    )
+    .unwrap()
+}
+
+fn unit_in(session: &Session, property: u64, label: &str) -> u64 {
+    add_unit_in(
+        session,
+        property,
+        label,
+        UnitSpecsInput {
+            beds: None,
+            baths: None,
+            area_sqm: None,
+            notes: None,
+        },
+    )
+    .unwrap()
+}
+
+fn named_tenant(session: &Session, name: &str) -> u64 {
+    add_tenant_in(
+        session,
+        TenantDetails {
+            display_name: name.into(),
+            ..TenantDetails::default()
+        },
+    )
+    .unwrap()
+}
+
+fn lease_on(session: &Session, unit_id: u64, tenant: u64, start: &str, end: &str) -> u64 {
+    draft_lease_in(
+        session,
+        LeaseTerms {
+            unit_id,
+            tenant_ids: vec![tenant],
+            start: start.into(),
+            end: end.into(),
+            rent: 450_000,
+            due_day: 1,
+            deposit: 0,
+        },
+    )
+    .unwrap()
+}
+
+fn file_on(profile: &Profile, kind: EntityKind, id: u64, name: &str) -> u64 {
+    let bytes = format!("invented body of {name}");
+    attach_document_in(&profile.session, upload(kind, id, name, bytes.as_bytes())).unwrap()
+}
+
+/// Two properties with units and leases, a third with no units, two tenants, and one document
+/// on each kind of record plus one Unlinked.
+fn filed_records(profile: &Profile) -> Records {
+    let session = &profile.session;
+    let ana = named_tenant(session, "Ana Invented");
+    let ben = named_tenant(session, "Ben Invented");
+    let first_property = property_on(session, "Alder Invented Rd");
+    let flat_one = unit_in(session, first_property, "Flat 1");
+    let first_lease = lease_on(session, flat_one, ana, "2026-06-01", "2027-05-31");
+    let renewal = lease_on(session, flat_one, ana, "2027-06-01", "2028-05-31");
+    unit_in(session, first_property, "Flat 2");
+    let second_property = property_on(session, "Birch Invented Rd");
+    let flat_a = unit_in(session, second_property, "Flat A");
+    let ben_lease = lease_on(session, flat_a, ben, "2026-07-01", "2027-06-30");
+    let empty_property = property_on(session, "Cedar Invented Rd");
+
+    Records {
+        first_property,
+        flat_one,
+        first_lease,
+        renewal,
+        empty_property,
+        ana,
+        deed: file_on(profile, EntityKind::Property, first_property, "deed.pdf"),
+        manual: file_on(profile, EntityKind::Unit, flat_one, "Boiler-Manual.pdf"),
+        signed_lease: file_on(profile, EntityKind::Lease, first_lease, "lease-signed.pdf"),
+        other_lease: file_on(profile, EntityKind::Lease, ben_lease, "LEASE-ben.pdf"),
+        id_scan: file_on(profile, EntityKind::Tenant, ana, "id scan.png"),
+        receipt: attach_document_in(session, unlinked("receipt.png", b"invented receipt")).unwrap(),
+    }
+}
+
+fn browse(
+    profile: &Profile,
+    search: Option<&str>,
+    unlinked_only: bool,
+    record: Option<(&str, i64)>,
+) -> Result<BrowseDocumentsDto, CommandError> {
+    browse_documents_in(
+        &profile.session,
+        search.map(str::to_owned),
+        unlinked_only,
+        record.map(|(kind, _)| kind.to_owned()),
+        record.map(|(_, id)| id),
+    )
+}
+
+fn ids_of(browse: &BrowseDocumentsDto) -> Vec<u64> {
+    let mut ids: Vec<u64> = browse
+        .documents
+        .iter()
+        .map(|document| document.id)
+        .collect();
+    ids.sort_unstable();
+    ids
+}
+
+fn sorted(mut ids: Vec<u64>) -> Vec<u64> {
+    ids.sort_unstable();
+    ids
+}
+
+fn on(kind: &str, id: u64) -> Option<(&str, i64)> {
+    Some((kind, i64::try_from(id).unwrap()))
+}
+
+#[test]
+fn inv_d8_browsing_a_property_lists_its_units_and_leases_documents() {
+    let profile = open_profile();
+    let r = filed_records(&profile);
+
+    let found = browse(&profile, None, false, on("property", r.first_property)).unwrap();
+
+    assert_eq!(
+        ids_of(&found),
+        sorted(vec![r.deed, r.manual, r.signed_lease])
+    );
+}
+
+#[test]
+fn inv_d9_browsing_a_unit_lists_its_leases_documents_but_not_its_property() {
+    let profile = open_profile();
+    let r = filed_records(&profile);
+
+    let found = browse(&profile, None, false, on("unit", r.flat_one)).unwrap();
+
+    assert_eq!(ids_of(&found), sorted(vec![r.manual, r.signed_lease]));
+}
+
+#[test]
+fn inv_d9_browsing_a_tenant_lists_only_documents_filed_on_the_tenant() {
+    let profile = open_profile();
+    let r = filed_records(&profile);
+
+    let found = browse(&profile, None, false, on("tenant", r.ana)).unwrap();
+
+    assert_eq!(ids_of(&found), vec![r.id_scan]);
+}
+
+#[test]
+fn the_search_matches_file_names_ignoring_case() {
+    let profile = open_profile();
+    let r = filed_records(&profile);
+
+    let found = browse(&profile, Some("lease"), false, None).unwrap();
+    assert_eq!(ids_of(&found), sorted(vec![r.signed_lease, r.other_lease]));
+
+    let within = browse(
+        &profile,
+        Some("MANUAL"),
+        false,
+        on("property", r.first_property),
+    )
+    .unwrap();
+    assert_eq!(ids_of(&within), vec![r.manual]);
+}
+
+#[test]
+fn unlinked_only_lists_documents_on_no_record() {
+    let profile = open_profile();
+    let r = filed_records(&profile);
+
+    let found = browse(&profile, None, true, None).unwrap();
+
+    assert_eq!(ids_of(&found), vec![r.receipt]);
+    assert_eq!(found.unlinked_count, 1);
+    assert_eq!(found.total_count, 6);
+}
+
+#[test]
+fn inv_d10_every_count_is_what_choosing_that_record_lists() {
+    let profile = open_profile();
+    let r = filed_records(&profile);
+
+    let all = browse(&profile, Some("nothing matches this"), false, None).unwrap();
+    assert!(all.documents.is_empty());
+    assert_eq!(
+        all.total_count,
+        browse(&profile, None, false, None).unwrap().documents.len()
+    );
+    assert_eq!(
+        all.unlinked_count,
+        browse(&profile, None, true, None).unwrap().documents.len()
+    );
+    for row in &all.records {
+        let chosen = browse(&profile, None, false, on(row.kind, row.id)).unwrap();
+        assert_eq!(row.count, chosen.documents.len(), "{} {}", row.kind, row.id);
+    }
+
+    let count = |kind: &str, id: u64| {
+        all.records
+            .iter()
+            .find(|row| row.kind == kind && row.id == id)
+            .unwrap()
+            .count
+    };
+    assert_eq!(count("property", r.first_property), 3);
+    assert_eq!(count("unit", r.flat_one), 2);
+    assert_eq!(count("lease", r.renewal), 0);
+    assert_eq!(count("property", r.empty_property), 0);
+}
+
+#[test]
+fn records_nest_units_under_properties_and_leases_under_units_then_tenants() {
+    let profile = open_profile();
+    filed_records(&profile);
+
+    let found = browse(&profile, None, false, None).unwrap();
+    let shape: Vec<(&str, u8, &str)> = found
+        .records
+        .iter()
+        .map(|row| (row.kind, row.depth, row.label.as_str()))
+        .collect();
+
+    assert_eq!(
+        shape,
+        [
+            ("property", 0, "Alder Invented Rd 4, Haifa"),
+            ("unit", 1, "Flat 1"),
+            ("lease", 2, "Flat 1 — Ana Invented — from 2026-06-01"),
+            ("lease", 2, "Flat 1 — Ana Invented — from 2027-06-01"),
+            ("unit", 1, "Flat 2"),
+            ("property", 0, "Birch Invented Rd 4, Haifa"),
+            ("unit", 1, "Flat A"),
+            ("lease", 2, "Flat A — Ben Invented — from 2026-07-01"),
+            ("property", 0, "Cedar Invented Rd 4, Haifa"),
+            ("tenant", 0, "Ana Invented"),
+            ("tenant", 0, "Ben Invented"),
+        ]
+    );
+}
+
+#[test]
+fn a_record_filter_that_cannot_be_followed_is_refused_as_validation() {
+    let profile = open_profile();
+    let r = filed_records(&profile);
+    let id = i64::try_from(r.first_property).unwrap();
+    let refused = |result| kind(result);
+
+    assert_eq!(
+        refused(browse(&profile, None, true, Some(("property", id)))),
+        ErrorKind::Validation
+    );
+    assert_eq!(
+        refused(browse_documents_in(
+            &profile.session,
+            None,
+            false,
+            Some("property".into()),
+            None
+        )),
+        ErrorKind::Validation
+    );
+    assert_eq!(
+        refused(browse_documents_in(
+            &profile.session,
+            None,
+            false,
+            None,
+            Some(id)
+        )),
+        ErrorKind::Validation
+    );
+    assert_eq!(
+        refused(browse(&profile, None, false, Some(("vendor", id)))),
+        ErrorKind::Validation
+    );
+    assert_eq!(
+        refused(browse(&profile, None, false, Some(("property", -1)))),
+        ErrorKind::Validation
+    );
+}
+
+#[test]
+fn a_record_that_is_not_on_file_lists_nothing() {
+    let profile = open_profile();
+    filed_records(&profile);
+
+    for kind in ["property", "unit", "lease", "tenant"] {
+        let found = browse(&profile, None, false, Some((kind, 999))).unwrap();
+        assert!(found.documents.is_empty(), "{kind}");
+        assert!(!found.records.iter().any(|row| row.id == 999));
+    }
+}
+
+#[test]
+fn the_browse_result_has_the_keys_the_ui_reads() {
+    let profile = open_profile();
+    let r = filed_records(&profile);
+
+    let found =
+        serde_json::to_value(browse(&profile, None, false, on("lease", r.first_lease)).unwrap())
+            .unwrap();
+    let keys = |value: &serde_json::Value| {
+        let mut keys: Vec<String> = value.as_object().unwrap().keys().cloned().collect();
+        keys.sort_unstable();
+        keys
+    };
+
+    assert_eq!(
+        keys(&found),
+        ["documents", "records", "totalCount", "unlinkedCount"]
+    );
+    assert_eq!(
+        keys(&found["records"][0]),
+        ["count", "depth", "id", "kind", "label"]
+    );
+    assert_eq!(
+        keys(&found["documents"][0]),
+        ["addedAt", "id", "originalName", "size", "viewableMime"]
+    );
+    assert_eq!(found["documents"][0]["id"], json!(r.signed_lease));
+    let kinds: Vec<&str> = found["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["kind"].as_str().unwrap())
+        .collect();
+    assert!(kinds
+        .iter()
+        .all(|kind| ["property", "unit", "lease", "tenant"].contains(kind)));
+    assert!(kinds.contains(&"lease") && kinds.contains(&"tenant"));
 }

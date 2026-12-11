@@ -1,25 +1,43 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use time::Date;
 
 use crate::application::AppError;
-use crate::documents::domain::{BlobAddress, Document, DocumentFile, DocumentLink, EntityKind};
-use crate::shared::{DocumentId, LeaseId};
+use crate::documents::domain::{
+    BlobAddress, Document, DocumentFile, DocumentLink, DocumentsError, EntityKind,
+};
+use crate::leasing::application::LeaseRepository;
+use crate::properties::application::PropertyRepository;
+use crate::properties::domain::Property;
+use crate::shared::{DocumentId, LeaseId, PropertyId, UnitId};
 
 use super::linked_entities::LinkedEntityLookup;
-use super::ports::DocumentRepository;
+use super::ports::{DocumentFilter, DocumentRepository};
 
+/// A file filed under a record is always saved, even when the same bytes are already stored. An
+/// Unlinked file whose bytes are already stored is refused, naming the oldest document holding them.
 pub fn attach_document(
     documents: &mut dyn DocumentRepository,
     linked: &dyn LinkedEntityLookup,
     file: DocumentFile,
-    link: DocumentLink,
+    link: Option<DocumentLink>,
     today: Date,
 ) -> Result<DocumentId, AppError> {
-    if !linked.exists(link)? {
-        return Err(AppError::UnknownLinkedEntity(link));
-    }
-    let document = Document::attach(documents.next_id()?, file, today, link)?;
+    let id = documents.next_id()?;
+    let document = match link {
+        Some(link) => {
+            if !linked.exists(link)? {
+                return Err(AppError::UnknownLinkedEntity(link));
+            }
+            Document::attach(id, file, today, link)?
+        }
+        None => {
+            if let Some(existing) = documents.find_by_address(&file.blob_address)? {
+                return Err(DocumentsError::AlreadyStored(existing).into());
+            }
+            Document::unlinked(id, file, today)?
+        }
+    };
     documents.save(&document)?;
     Ok(document.id())
 }
@@ -30,6 +48,155 @@ pub fn list_documents(
     entity_id: u64,
 ) -> Result<Vec<Document>, AppError> {
     Ok(documents.list_for(kind, entity_id)?)
+}
+
+/// A search over file names, narrowed to Unlinked documents or to one record. A property record
+/// also covers its units and every lease on them, a unit its leases; a lease or tenant covers only
+/// what is linked to it directly.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DocumentQuery {
+    pub search: Option<String>,
+    pub unlinked_only: bool,
+    pub record: Option<DocumentLink>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocumentBrowse {
+    pub documents: Vec<Document>,
+    pub counts: DocumentCounts,
+}
+
+/// Counts ignore the search: a record's count is how many documents choosing that record lists.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DocumentCounts {
+    pub total: usize,
+    pub unlinked: usize,
+    per_record: BTreeMap<DocumentLink, usize>,
+}
+
+impl DocumentCounts {
+    pub fn of(&self, record: DocumentLink) -> usize {
+        self.per_record.get(&record).copied().unwrap_or(0)
+    }
+}
+
+pub fn browse_documents(
+    documents: &dyn DocumentRepository,
+    properties: &dyn PropertyRepository,
+    leases: &dyn LeaseRepository,
+    query: DocumentQuery,
+) -> Result<DocumentBrowse, AppError> {
+    if query.unlinked_only && query.record.is_some() {
+        return Err(DocumentsError::UnlinkedWithRecord.into());
+    }
+    let links = query
+        .record
+        .map(|record| rolled_up(record, properties, leases))
+        .transpose()?;
+    let filter = DocumentFilter {
+        search: query.search,
+        unlinked_only: query.unlinked_only,
+        links,
+    };
+    Ok(DocumentBrowse {
+        documents: documents.list_matching(&filter)?,
+        counts: count_documents(documents, properties, leases)?,
+    })
+}
+
+fn count_documents(
+    documents: &dyn DocumentRepository,
+    properties: &dyn PropertyRepository,
+    leases: &dyn LeaseRepository,
+) -> Result<DocumentCounts, AppError> {
+    let mut linked: BTreeMap<DocumentLink, BTreeSet<DocumentId>> = BTreeMap::new();
+    for (id, link) in documents.all_links()? {
+        linked.entry(link).or_default().insert(id);
+    }
+    let distinct = |records: &Records| {
+        records
+            .iter()
+            .filter_map(|record| linked.get(record))
+            .flatten()
+            .collect::<BTreeSet<_>>()
+            .len()
+    };
+
+    let mut per_record = BTreeMap::new();
+    for property in properties.all()? {
+        let (tree, branches) = property_tree(&property, leases)?;
+        for (unit, branch) in branches {
+            per_record.insert(unit, distinct(&branch));
+        }
+        per_record.insert(
+            record(EntityKind::Property, property.id().raw()),
+            distinct(&tree),
+        );
+    }
+    for record in linked.keys() {
+        if !per_record.contains_key(record) {
+            let count = distinct(&rolled_up(*record, properties, leases)?);
+            per_record.insert(*record, count);
+        }
+    }
+
+    let unlinked = documents
+        .list_matching(&DocumentFilter {
+            unlinked_only: true,
+            ..DocumentFilter::default()
+        })?
+        .len();
+    let linked_somewhere = linked.values().flatten().collect::<BTreeSet<_>>().len();
+    Ok(DocumentCounts {
+        total: linked_somewhere + unlinked,
+        unlinked,
+        per_record,
+    })
+}
+
+fn rolled_up(
+    target: DocumentLink,
+    properties: &dyn PropertyRepository,
+    leases: &dyn LeaseRepository,
+) -> Result<Records, AppError> {
+    match target.kind {
+        EntityKind::Property => match properties.get(PropertyId::from_raw(target.entity_id))? {
+            Some(property) => Ok(property_tree(&property, leases)?.0),
+            None => Ok(BTreeSet::from([target])),
+        },
+        EntityKind::Unit => unit_branch(UnitId::from_raw(target.entity_id), leases),
+        EntityKind::Lease | EntityKind::Tenant => Ok(BTreeSet::from([target])),
+    }
+}
+
+type Records = BTreeSet<DocumentLink>;
+
+/// The records under a property, and each unit's own branch of them.
+fn property_tree(
+    property: &Property,
+    leases: &dyn LeaseRepository,
+) -> Result<(Records, Vec<(DocumentLink, Records)>), AppError> {
+    let mut tree = BTreeSet::from([record(EntityKind::Property, property.id().raw())]);
+    let mut branches = Vec::new();
+    for unit in property.units() {
+        let branch = unit_branch(unit.id(), leases)?;
+        tree.extend(branch.iter().copied());
+        branches.push((record(EntityKind::Unit, unit.id().raw()), branch));
+    }
+    Ok((tree, branches))
+}
+
+/// A unit with every lease ever drafted on it, ended and draft ones included.
+fn unit_branch(unit: UnitId, leases: &dyn LeaseRepository) -> Result<Records, AppError> {
+    let mut branch = BTreeSet::from([record(EntityKind::Unit, unit.raw())]);
+    for lease in leases.leases_on_unit(unit)? {
+        branch.insert(record(EntityKind::Lease, lease.id().raw()));
+    }
+    Ok(branch)
+}
+
+fn record(kind: EntityKind, entity_id: u64) -> DocumentLink {
+    DocumentLink { kind, entity_id }
 }
 
 /// Returns the blob address once no remaining document uses it, so the caller can remove the
@@ -77,7 +244,7 @@ mod tests {
     use super::*;
     use crate::application::{InMemoryUnitOfWork, UnitOfWorkTransaction};
     use crate::documents::application::RepositoryLinkedEntities;
-    use crate::documents::domain::{DocumentsError, ViewableKind};
+    use crate::documents::domain::ViewableKind;
     use crate::leasing::application::{add_tenant, LeaseRepository};
     use crate::leasing::domain::{Lease, NewLease, TenantDetails};
     use crate::properties::application::{add_property, add_unit};
@@ -106,6 +273,21 @@ mod tests {
         tx: &mut dyn UnitOfWorkTransaction,
         file: DocumentFile,
         link: DocumentLink,
+    ) -> Result<DocumentId, AppError> {
+        store(tx, file, Some(link))
+    }
+
+    fn attach_unlinked(
+        tx: &mut dyn UnitOfWorkTransaction,
+        file: DocumentFile,
+    ) -> Result<DocumentId, AppError> {
+        store(tx, file, None)
+    }
+
+    fn store(
+        tx: &mut dyn UnitOfWorkTransaction,
+        file: DocumentFile,
+        link: Option<DocumentLink>,
     ) -> Result<DocumentId, AppError> {
         let (documents, properties, leases, tenants) = tx.documents();
         let linked = RepositoryLinkedEntities {
@@ -282,6 +464,325 @@ mod tests {
             remove_lease_documents(tx.documents().0, LeaseId::from_raw(1))
         });
         assert_eq!(released, Ok(vec![BlobAddress::parse(SHARED).unwrap()]));
+    }
+
+    #[test]
+    fn inv_d7_unlinked_upload_of_a_stored_file_is_refused() {
+        let mut uow = on_record();
+        let first = in_run(&mut uow, |tx| attach_unlinked(tx, file(SHARED, 10))).unwrap();
+        assert!(in_run(&mut uow, |tx| Ok(tx.documents().0.get(first)?))
+            .unwrap()
+            .unwrap()
+            .links()
+            .is_empty());
+
+        let refused = in_run(&mut uow, |tx| attach_unlinked(tx, file(SHARED, 10)));
+        assert_eq!(
+            refused,
+            Err(AppError::Documents(DocumentsError::AlreadyStored(first)))
+        );
+        assert_eq!(
+            in_run(&mut uow, |tx| Ok(tx.documents().0.next_id()?)),
+            Ok(DocumentId::from_raw(first.raw() + 1))
+        );
+
+        let staged_in_same_run = in_run(&mut uow, |tx| {
+            let other = attach_unlinked(tx, file(OTHER, 10))?;
+            Ok((other, attach_unlinked(tx, file(OTHER, 10))))
+        })
+        .unwrap();
+        assert_eq!(
+            staged_in_same_run.1,
+            Err(AppError::Documents(DocumentsError::AlreadyStored(
+                staged_in_same_run.0
+            )))
+        );
+    }
+
+    #[test]
+    fn inv_d7_refusal_names_the_oldest_document_sharing_the_file() {
+        let mut uow = on_record();
+        let (oldest, _) = in_run(&mut uow, |tx| {
+            Ok((
+                attach(tx, file(SHARED, 10), link(EntityKind::Tenant, 1))?,
+                attach(tx, file(SHARED, 10), link(EntityKind::Property, 1))?,
+            ))
+        })
+        .unwrap();
+        assert_eq!(
+            in_run(&mut uow, |tx| attach_unlinked(tx, file(SHARED, 10))),
+            Err(AppError::Documents(DocumentsError::AlreadyStored(oldest)))
+        );
+    }
+
+    #[test]
+    fn a_record_upload_of_stored_bytes_is_still_accepted() {
+        let mut uow = on_record();
+        let unlinked = in_run(&mut uow, |tx| attach_unlinked(tx, file(SHARED, 10))).unwrap();
+        let filed = in_run(&mut uow, |tx| {
+            attach(tx, file(SHARED, 10), link(EntityKind::Tenant, 1))
+        })
+        .unwrap();
+        assert_ne!(filed, unlinked);
+        let listed = listed(&mut uow, EntityKind::Tenant, 1);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id(), filed);
+    }
+
+    fn named(n: u64, name: &str) -> DocumentFile {
+        DocumentFile {
+            blob_address: BlobAddress::parse(&format!("{n:064x}")).unwrap(),
+            original_name: name.into(),
+            ..file(SHARED, 10)
+        }
+    }
+
+    fn browse(
+        uow: &mut InMemoryUnitOfWork,
+        query: DocumentQuery,
+    ) -> Result<DocumentBrowse, AppError> {
+        in_run(uow, |tx| {
+            let (documents, properties, leases, _) = tx.documents();
+            browse_documents(documents, properties, leases, query)
+        })
+    }
+
+    fn browse_record(uow: &mut InMemoryUnitOfWork, record: DocumentLink) -> Vec<DocumentId> {
+        let query = DocumentQuery {
+            record: Some(record),
+            ..DocumentQuery::default()
+        };
+        ids(&browse(uow, query).unwrap().documents)
+    }
+
+    fn ids(documents: &[Document]) -> Vec<DocumentId> {
+        documents.iter().map(Document::id).collect()
+    }
+
+    struct Tree {
+        uow: InMemoryUnitOfWork,
+        on_property: DocumentId,
+        on_unit_and_its_lease: DocumentId,
+        on_sibling_lease: DocumentId,
+        on_other_property_unit: DocumentId,
+        on_tenant: DocumentId,
+        unlinked: DocumentId,
+        records: Vec<DocumentLink>,
+    }
+
+    /// Property 1 holds units 1 and 2, property 2 holds unit 3. Draft lease 1 (tenant 1) is on
+    /// unit 1, draft lease 2 (tenant 2) on unit 2, draft lease 3 (tenant 1) on unit 3. Drafts are
+    /// never active, so they stand in for every lease that is not running.
+    fn on_tree() -> Tree {
+        let mut uow = InMemoryUnitOfWork::new();
+        in_run(&mut uow, |tx| {
+            let address =
+                PropertyAddress::new("Invented Road", Some("3"), "Shelbyville", None, "ZZ")
+                    .unwrap();
+            let first = add_property(tx.properties(), address.clone())?;
+            let second = add_property(tx.properties(), address)?;
+            let units = [
+                add_unit(tx.properties(), first, "Flat 1", UnitSpecs::default())?,
+                add_unit(tx.properties(), first, "Flat 2", UnitSpecs::default())?,
+                add_unit(tx.properties(), second, "Flat 3", UnitSpecs::default())?,
+            ];
+            let mut tenants = Vec::new();
+            for name in ["Invented One", "Invented Two"] {
+                let details = TenantDetails {
+                    display_name: name.into(),
+                    ..TenantDetails::default()
+                };
+                tenants.push(add_tenant(tx.tenants(), details)?);
+            }
+            let ils = Currency::new("ILS").unwrap();
+            for (n, (unit, tenant)) in units
+                .into_iter()
+                .zip([tenants[0], tenants[1], tenants[0]])
+                .enumerate()
+            {
+                let lease = Lease::draft(NewLease {
+                    id: LeaseId::from_raw(n as u64 + 1),
+                    unit_id: unit,
+                    tenant_ids: vec![tenant],
+                    term: DateRange::new(date!(2026 - 06 - 01), date!(2027 - 05 - 31)).unwrap(),
+                    rent: Money::new(450_000, ils, ils).unwrap(),
+                    due_day: 1,
+                    deposit: Money::new(0, ils, ils).unwrap(),
+                })?;
+                LeaseRepository::insert(tx, lease)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+
+        let (on_property, on_unit_and_its_lease, on_sibling_lease) = in_run(&mut uow, |tx| {
+            let on_property = attach(tx, named(1, "deed.pdf"), link(EntityKind::Property, 1))?;
+            let shared = attach(tx, named(2, "keys.png"), link(EntityKind::Unit, 1))?;
+            let (documents, ..) = tx.documents();
+            let mut parts = documents.get(shared)?.unwrap().into_parts();
+            parts.links.push(link(EntityKind::Lease, 1));
+            documents.save(&Document::restore(parts))?;
+            let sibling = attach(tx, named(3, "lease-2.pdf"), link(EntityKind::Lease, 2))?;
+            Ok((on_property, shared, sibling))
+        })
+        .unwrap();
+        let (on_other_property_unit, on_tenant, unlinked) = in_run(&mut uow, |tx| {
+            Ok((
+                attach(tx, named(4, "meter.jpg"), link(EntityKind::Unit, 3))?,
+                attach(tx, named(5, "id-card.png"), link(EntityKind::Tenant, 1))?,
+                attach_unlinked(tx, named(6, "receipt.pdf"))?,
+            ))
+        })
+        .unwrap();
+
+        let records = [
+            (EntityKind::Property, 2),
+            (EntityKind::Unit, 3),
+            (EntityKind::Lease, 3),
+            (EntityKind::Tenant, 2),
+        ]
+        .into_iter()
+        .flat_map(|(kind, last)| (1..=last).map(move |id| link(kind, id)))
+        .collect();
+        Tree {
+            uow,
+            on_property,
+            on_unit_and_its_lease,
+            on_sibling_lease,
+            on_other_property_unit,
+            on_tenant,
+            unlinked,
+            records,
+        }
+    }
+
+    #[test]
+    fn inv_d8_property_filter_rolls_up_units_and_leases() {
+        let mut tree = on_tree();
+        assert_eq!(
+            browse_record(&mut tree.uow, link(EntityKind::Property, 1)),
+            vec![
+                tree.on_property,
+                tree.on_unit_and_its_lease,
+                tree.on_sibling_lease
+            ]
+        );
+        assert_eq!(
+            browse_record(&mut tree.uow, link(EntityKind::Property, 2)),
+            vec![tree.on_other_property_unit]
+        );
+    }
+
+    #[test]
+    fn inv_d9_unit_filter_rolls_up_leases_and_tenant_is_direct() {
+        let mut tree = on_tree();
+        assert_eq!(
+            browse_record(&mut tree.uow, link(EntityKind::Unit, 1)),
+            vec![tree.on_unit_and_its_lease]
+        );
+        assert_eq!(
+            browse_record(&mut tree.uow, link(EntityKind::Unit, 2)),
+            vec![tree.on_sibling_lease]
+        );
+        assert_eq!(
+            browse_record(&mut tree.uow, link(EntityKind::Lease, 1)),
+            vec![tree.on_unit_and_its_lease]
+        );
+        assert_eq!(
+            browse_record(&mut tree.uow, link(EntityKind::Tenant, 1)),
+            vec![tree.on_tenant]
+        );
+        assert!(browse_record(&mut tree.uow, link(EntityKind::Tenant, 2)).is_empty());
+    }
+
+    #[test]
+    fn inv_d10_counts_match_filter_results() {
+        let mut tree = on_tree();
+        let counts = browse(&mut tree.uow, DocumentQuery::default())
+            .unwrap()
+            .counts;
+        for record in tree.records.clone() {
+            let listed = browse_record(&mut tree.uow, record).len();
+            assert_eq!(counts.of(record), listed, "{record:?}");
+        }
+        assert_eq!(counts.of(link(EntityKind::Property, 1)), 3);
+
+        let all = browse(&mut tree.uow, DocumentQuery::default()).unwrap();
+        assert_eq!(counts.total, all.documents.len());
+        assert_eq!(counts.total, 6);
+        let unlinked = browse(
+            &mut tree.uow,
+            DocumentQuery {
+                unlinked_only: true,
+                ..DocumentQuery::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(ids(&unlinked.documents), vec![tree.unlinked]);
+        assert_eq!(
+            counts.unlinked,
+            all.documents.iter().filter(|d| !d.has_links()).count()
+        );
+        assert_eq!(counts.unlinked, 1);
+
+        let searched = browse(
+            &mut tree.uow,
+            DocumentQuery {
+                search: Some("PDF".into()),
+                ..DocumentQuery::default()
+            },
+        )
+        .unwrap();
+        assert_eq!(searched.counts, counts);
+    }
+
+    #[test]
+    fn search_ignores_case_and_matches_wildcards_literally() {
+        let mut tree = on_tree();
+        let searched = |uow: &mut InMemoryUnitOfWork, text: &str, record| {
+            let query = DocumentQuery {
+                search: Some(text.into()),
+                record,
+                ..DocumentQuery::default()
+            };
+            ids(&browse(uow, query).unwrap().documents)
+        };
+        assert_eq!(
+            searched(&mut tree.uow, "LEASE", None),
+            vec![tree.on_sibling_lease]
+        );
+        assert_eq!(
+            searched(&mut tree.uow, ".pdf", Some(link(EntityKind::Unit, 1))),
+            Vec::<DocumentId>::new()
+        );
+        assert_eq!(
+            searched(&mut tree.uow, ".PDF", Some(link(EntityKind::Property, 1))),
+            vec![tree.on_property, tree.on_sibling_lease]
+        );
+        in_run(&mut tree.uow, |tx| {
+            attach_unlinked(tx, named(7, "500.pdf"))?;
+            attach_unlinked(tx, named(8, "axb.png"))
+        })
+        .unwrap();
+        assert!(searched(&mut tree.uow, "50%", None).is_empty());
+        assert!(searched(&mut tree.uow, "a_b", None).is_empty());
+    }
+
+    #[test]
+    fn unlinked_only_with_a_record_is_refused() {
+        let mut tree = on_tree();
+        let refused = browse(
+            &mut tree.uow,
+            DocumentQuery {
+                unlinked_only: true,
+                record: Some(link(EntityKind::Unit, 1)),
+                ..DocumentQuery::default()
+            },
+        );
+        assert_eq!(
+            refused,
+            Err(AppError::Documents(DocumentsError::UnlinkedWithRecord))
+        );
     }
 
     #[test]

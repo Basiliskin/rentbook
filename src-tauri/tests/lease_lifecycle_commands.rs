@@ -357,6 +357,7 @@ fn discarding_a_draft_removes_it_with_its_tenants_and_rent_schedule_and_only_it(
         Err(CommandError {
             kind: ErrorKind::Domain,
             message: "that lease is not on record".into(),
+            existing_document_id: None,
         })
     );
 }

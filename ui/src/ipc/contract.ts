@@ -67,12 +67,15 @@ export const ERROR_KINDS = [
   "DocumentFileMissing",
   "UnknownLinkedEntity",
   "DocumentNotFound",
+  "DocumentAlreadyStored",
 ] as const;
 export type ErrorKind = (typeof ERROR_KINDS)[number];
 
+// existingDocumentId is present only on DocumentAlreadyStored.
 export interface CommandError {
   kind: ErrorKind;
   message: string;
+  existingDocumentId?: number;
 }
 
 type NoArgs = Record<never, never>;
@@ -248,11 +251,29 @@ export interface DocumentDto {
   viewableMime: string | null;
 }
 
+// records come in display order: each property (depth 0), its units (1), each unit's leases (2),
+// then tenants (0). A record's count is how many documents choosing it lists, ignoring the search.
+export interface RecordRowDto {
+  kind: DocumentEntityKind;
+  id: number;
+  label: string;
+  depth: number;
+  count: number;
+}
+
+export interface BrowseDocumentsDto {
+  documents: DocumentDto[];
+  records: RecordRowDto[];
+  unlinkedCount: number;
+  totalCount: number;
+}
+
 // attach_document takes the file bytes as the raw request body and these as headers;
 // fileName is percent-encoded and byteLength must equal the body length.
+// entityKind and entityId are omitted together to save the file as an Unlinked document.
 export interface AttachDocumentHeaders {
-  entityKind: DocumentEntityKind;
-  entityId: string;
+  entityKind?: DocumentEntityKind;
+  entityId?: string;
   fileName: string;
   mime: string;
   byteLength: string;
@@ -344,6 +365,15 @@ export interface Commands {
     args: { kind: DocumentEntityKind; entityId: number };
     result: DocumentDto[];
   };
+  browse_documents: {
+    args: {
+      search: string | null;
+      unlinkedOnly: boolean;
+      recordKind: DocumentEntityKind | null;
+      recordId: number | null;
+    };
+    result: BrowseDocumentsDto;
+  };
   view_document: { args: { documentId: number }; result: ArrayBuffer };
   delete_document: { args: { documentId: number }; result: void };
 }
@@ -389,6 +419,7 @@ export const COMMAND_ARG_KEYS: {
   write_off_lease_debt: ["leaseId", "amount", "reason"],
   attach_document: [],
   list_documents: ["kind", "entityId"],
+  browse_documents: ["search", "unlinkedOnly", "recordKind", "recordId"],
   view_document: ["documentId"],
   delete_document: ["documentId"],
 };

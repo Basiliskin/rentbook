@@ -1,10 +1,15 @@
-use rentbook_core::documents::application::{DocumentRepository, DocumentRepositoryError};
+use std::collections::{BTreeMap, BTreeSet};
+
+use rentbook_core::documents::application::{
+    DocumentFilter, DocumentRepository, DocumentRepositoryError,
+};
 use rentbook_core::documents::domain::{
     BlobAddress, Document, DocumentFile, DocumentLink, DocumentParts, DocumentsError, EntityKind,
     ViewableKind,
 };
 use rentbook_core::shared::DocumentId;
-use rusqlite::{params, Connection, OptionalExtension, Row};
+use rusqlite::types::Value;
+use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Row};
 use thiserror::Error;
 
 use crate::mapping::{
@@ -57,6 +62,72 @@ fn viewable_kind_from_text(text: &str) -> Result<ViewableKind, StoreError> {
     }
 }
 
+fn document_from(row: DocumentRow, links: Vec<DocumentLink>) -> Result<Document, StoreError> {
+    let viewable_kind = row
+        .viewable_kind
+        .as_deref()
+        .map(viewable_kind_from_text)
+        .transpose()?;
+    Ok(Document::restore(DocumentParts {
+        id: DocumentId::from_raw(id_from_sql(row.id)?),
+        file: DocumentFile {
+            blob_address: BlobAddress::parse(&row.blob_address)?,
+            size: count_from_sql("size", row.size)?,
+            mime: row.mime,
+            original_name: row.original_name,
+            viewable_kind,
+        },
+        added_at: date_from_sql(&row.added_at)?,
+        links,
+    }))
+}
+
+fn link_from(kind: &str, entity_id: i64) -> Result<DocumentLink, StoreError> {
+    Ok(DocumentLink {
+        kind: EntityKind::parse(kind)?,
+        entity_id: id_from_sql(entity_id)?,
+    })
+}
+
+/// A WHERE clause over `documents_document d` and its values in placeholder order. Only `?`
+/// placeholders are generated; every value, the search text included, is bound.
+fn matching_clause(filter: &DocumentFilter) -> Result<(String, Vec<Value>), StoreError> {
+    let mut clause = String::from("1");
+    let mut values = Vec::new();
+    if let Some(search) = &filter.search {
+        clause.push_str(" AND d.original_name LIKE '%' || ? || '%' ESCAPE '\\'");
+        values.push(Value::Text(like_literal(search)));
+    }
+    if filter.unlinked_only {
+        clause.push_str(
+            " AND NOT EXISTS (SELECT 1 FROM documents_link m WHERE m.document_id = d.id)",
+        );
+    }
+    if let Some(links) = &filter.links {
+        clause.push_str(
+            " AND EXISTS (SELECT 1 FROM documents_link m WHERE m.document_id = d.id AND (0",
+        );
+        for link in links {
+            clause.push_str(" OR (m.entity_kind = ? AND m.entity_id = ?)");
+            values.push(Value::Text(link.kind.as_text().to_owned()));
+            values.push(Value::Integer(id_to_sql(link.entity_id)?));
+        }
+        clause.push_str("))");
+    }
+    Ok((clause, values))
+}
+
+fn like_literal(text: &str) -> String {
+    let mut escaped = String::with_capacity(text.len());
+    for c in text.chars() {
+        if matches!(c, '\\' | '%' | '_') {
+            escaped.push('\\');
+        }
+        escaped.push(c);
+    }
+    escaped
+}
+
 /// Documents and their links in `documents_document` / `documents_link` of a borrowed
 /// connection. Writes run inside a savepoint and never open a transaction of their own.
 pub struct SqliteDocumentRepository<'c> {
@@ -101,27 +172,11 @@ impl<'c> SqliteDocumentRepository<'c> {
             )?
             .query_row([id_to_sql(id.raw())?], DocumentRow::read)
             .optional()?;
-        row.map(|row| self.document_from(row)).transpose()
-    }
-
-    fn document_from(&self, row: DocumentRow) -> Result<Document, StoreError> {
-        let viewable_kind = row
-            .viewable_kind
-            .as_deref()
-            .map(viewable_kind_from_text)
-            .transpose()?;
-        Ok(Document::restore(DocumentParts {
-            id: DocumentId::from_raw(id_from_sql(row.id)?),
-            file: DocumentFile {
-                blob_address: BlobAddress::parse(&row.blob_address)?,
-                size: count_from_sql("size", row.size)?,
-                mime: row.mime,
-                original_name: row.original_name,
-                viewable_kind,
-            },
-            added_at: date_from_sql(&row.added_at)?,
-            links: self.links_of(row.id)?,
-        }))
+        row.map(|row| {
+            let links = self.links_of(row.id)?;
+            document_from(row, links)
+        })
+        .transpose()
     }
 
     fn links_of(&self, document_id: i64) -> Result<Vec<DocumentLink>, StoreError> {
@@ -130,16 +185,72 @@ impl<'c> SqliteDocumentRepository<'c> {
              WHERE document_id = ?1 ORDER BY rowid",
         )?;
         let rows = stmt
-            .query_map([document_id], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            .query_map([document_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<rusqlite::Result<Vec<(String, i64)>>>()?;
+        rows.into_iter()
+            .map(|(kind, entity_id)| link_from(&kind, entity_id))
+            .collect()
+    }
+
+    /// Two queries whatever the filter or the number of documents: the rows, then their links.
+    fn matching(&self, filter: &DocumentFilter) -> Result<Vec<Document>, StoreError> {
+        let (clause, values) = matching_clause(filter)?;
+        let mut links: BTreeMap<i64, Vec<DocumentLink>> = BTreeMap::new();
+        let mut stmt = self.conn.prepare(
+            &[
+                "SELECT l.document_id, l.entity_kind, l.entity_id FROM documents_link l \
+                 WHERE l.document_id IN (SELECT d.id FROM documents_document d WHERE ",
+                &clause,
+                ") ORDER BY l.rowid",
+            ]
+            .concat(),
+        )?;
+        let rows = stmt
+            .query_map(params_from_iter(&values), |row| {
+                Ok((row.get(0)?, row.get(1)?, row.get(2)?))
             })?
+            .collect::<rusqlite::Result<Vec<(i64, String, i64)>>>()?;
+        for (document_id, kind, entity_id) in rows {
+            links
+                .entry(document_id)
+                .or_default()
+                .push(link_from(&kind, entity_id)?);
+        }
+
+        let mut stmt = self.conn.prepare(
+            &[
+                "SELECT d.id, d.blob_address, d.size, d.mime, d.original_name, d.added_at, \
+                 d.viewable_kind FROM documents_document d WHERE ",
+                &clause,
+                " ORDER BY d.id",
+            ]
+            .concat(),
+        )?;
+        let rows = stmt
+            .query_map(params_from_iter(&values), DocumentRow::read)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         rows.into_iter()
-            .map(|(kind, entity_id)| {
-                Ok(DocumentLink {
-                    kind: EntityKind::parse(&kind)?,
-                    entity_id: id_from_sql(entity_id)?,
-                })
+            .map(|row| {
+                let links = links.remove(&row.id).unwrap_or_default();
+                document_from(row, links)
+            })
+            .collect()
+    }
+
+    fn every_link(&self) -> Result<Vec<(DocumentId, DocumentLink)>, StoreError> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT document_id, entity_kind, entity_id FROM documents_link \
+             ORDER BY document_id, rowid",
+        )?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .collect::<rusqlite::Result<Vec<(i64, String, i64)>>>()?;
+        rows.into_iter()
+            .map(|(document_id, kind, entity_id)| {
+                Ok((
+                    DocumentId::from_raw(id_from_sql(document_id)?),
+                    link_from(&kind, entity_id)?,
+                ))
             })
             .collect()
     }
@@ -197,24 +308,16 @@ impl<'c> SqliteDocumentRepository<'c> {
         Ok(())
     }
 
-    fn linked_to(&self, kind: EntityKind, entity_id: u64) -> Result<Vec<Document>, StoreError> {
-        let mut stmt = self.conn.prepare_cached(
-            "SELECT DISTINCT document_id FROM documents_link \
-             WHERE entity_kind = ?1 AND entity_id = ?2 ORDER BY document_id",
-        )?;
-        let ids = stmt
-            .query_map(params![kind.as_text(), id_to_sql(entity_id)?], |row| {
-                row.get::<_, i64>(0)
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        let mut documents = Vec::with_capacity(ids.len());
-        for id in ids {
-            let id = DocumentId::from_raw(id_from_sql(id)?);
-            if let Some(document) = self.load(id)? {
-                documents.push(document);
-            }
-        }
-        Ok(documents)
+    fn oldest_at(&self, address: &BlobAddress) -> Result<Option<DocumentId>, StoreError> {
+        let id: Option<i64> = self
+            .conn
+            .prepare_cached(
+                "SELECT id FROM documents_document WHERE blob_address = ?1 \
+                 ORDER BY added_at, id LIMIT 1",
+            )?
+            .query_row([address.as_str()], |row| row.get(0))
+            .optional()?;
+        Ok(id.map(id_from_sql).transpose()?.map(DocumentId::from_raw))
     }
 
     fn uses_address(&self, address: &BlobAddress) -> Result<bool, StoreError> {
@@ -278,7 +381,29 @@ impl DocumentRepository for SqliteDocumentRepository<'_> {
         kind: EntityKind,
         entity_id: u64,
     ) -> Result<Vec<Document>, DocumentRepositoryError> {
-        Ok(self.linked_to(kind, entity_id)?)
+        let filter = DocumentFilter {
+            links: Some(BTreeSet::from([DocumentLink { kind, entity_id }])),
+            ..DocumentFilter::default()
+        };
+        Ok(self.matching(&filter)?)
+    }
+
+    fn list_matching(
+        &self,
+        filter: &DocumentFilter,
+    ) -> Result<Vec<Document>, DocumentRepositoryError> {
+        Ok(self.matching(filter)?)
+    }
+
+    fn all_links(&self) -> Result<Vec<(DocumentId, DocumentLink)>, DocumentRepositoryError> {
+        Ok(self.every_link()?)
+    }
+
+    fn find_by_address(
+        &self,
+        address: &BlobAddress,
+    ) -> Result<Option<DocumentId>, DocumentRepositoryError> {
+        Ok(self.oldest_at(address)?)
     }
 
     fn address_in_use(&self, address: &BlobAddress) -> Result<bool, DocumentRepositoryError> {

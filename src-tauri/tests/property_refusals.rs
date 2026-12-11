@@ -100,6 +100,7 @@ fn refusal(kind: ErrorKind, message: &str) -> CommandError {
     CommandError {
         kind,
         message: message.into(),
+        existing_document_id: None,
     }
 }
 

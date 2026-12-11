@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-browse-documents"
+description = "Enables the browse_documents command without any pre-configured scope."
+commands.allow = ["browse_documents"]
+
+[[permission]]
+identifier = "deny-browse-documents"
+description = "Denies the browse_documents command without any pre-configured scope."
+commands.deny = ["browse_documents"]

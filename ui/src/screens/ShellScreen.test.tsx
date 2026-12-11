@@ -1,12 +1,12 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import type { ArrearsViewDto, OverviewSummaryDto } from "../ipc/contract";
+import type { ArrearsViewDto, BrowseDocumentsDto, OverviewSummaryDto } from "../ipc/contract";
 import type { Call, RawCall } from "../ipc/invoke";
 import { ShellScreen } from "./ShellScreen";
 
 afterEach(cleanup);
 
-const PAGES = ["Overview", "Properties", "Tenants", "Leases", "Arrears"];
+const PAGES = ["Overview", "Properties", "Tenants", "Leases", "Arrears", "Documents"];
 
 const SUMMARY: OverviewSummaryDto = {
   monthlyRent: 250000,
@@ -37,11 +37,19 @@ const ARREARS: ArrearsViewDto = {
   inCredit: [],
 };
 
+const BROWSED: BrowseDocumentsDto = {
+  documents: [{ id: 5, originalName: "gas-safety.pdf", size: 900, addedAt: "2026-10-01", viewableMime: "application/pdf" }],
+  records: [],
+  unlinkedCount: 1,
+  totalCount: 1,
+};
+
 function callAnswering(lock: () => Promise<void>) {
   return vi.fn((command: string) => {
     if (command === "lock") return lock();
     if (command === "get_overview_summary") return Promise.resolve(SUMMARY);
     if (command === "get_arrears") return Promise.resolve(ARREARS);
+    if (command === "browse_documents") return Promise.resolve(BROWSED);
     return Promise.resolve([]);
   });
 }
@@ -169,6 +177,21 @@ test("the Arrears nav item switches to the Arrears page", async () => {
   expect(await screen.findByText("12 days overdue")).not.toBeNull();
   expect(screen.getByText("1200.00 EUR")).not.toBeNull();
   expect(call).toHaveBeenCalledWith("get_arrears");
+});
+
+test("the Documents nav item switches to the Documents page", async () => {
+  const { call } = renderShell(() => new Promise(() => {}));
+  fireEvent.click(navButton("Documents"));
+
+  expectActivePage("Documents");
+  expect(await screenHeading("Documents")).not.toBeNull();
+  expect(await screen.findByText("gas-safety.pdf")).not.toBeNull();
+  expect(call).toHaveBeenCalledWith("browse_documents", {
+    search: null,
+    unlinkedOnly: false,
+    recordKind: null,
+    recordId: null,
+  });
 });
 
 test("going back to Overview moves the breadcrumb and title with it", async () => {

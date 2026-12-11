@@ -1,6 +1,9 @@
 use rentbook_core::application::AppError;
+use std::collections::BTreeSet;
+
 use rentbook_core::documents::application::{
-    attach_document, DocumentRepository, DocumentRepositoryError, RepositoryLinkedEntities,
+    attach_document, DocumentFilter, DocumentRepository, DocumentRepositoryError,
+    RepositoryLinkedEntities,
 };
 use rentbook_core::documents::domain::{
     BlobAddress, Document, DocumentFile, DocumentLink, EntityKind, ViewableKind,
@@ -265,7 +268,7 @@ fn attach_to_new_tenant(
                     "invented-id-card.png",
                     Some(ViewableKind::Png),
                 ),
-                link(EntityKind::Tenant, 1),
+                Some(link(EntityKind::Tenant, 1)),
                 date!(2026 - 06 - 01),
             )?;
             then?;
@@ -292,4 +295,109 @@ fn a_committed_unit_of_work_stores_the_attached_document() {
     let listed = repo.list_for(EntityKind::Tenant, 1).unwrap();
     assert_eq!(ids(&listed), [id.raw()]);
     assert_eq!(listed[0].original_name(), "invented-id-card.png");
+}
+
+fn unlinked(raw: u64, blob: BlobAddress, name: &str, added_at: time::Date) -> Document {
+    Document::unlinked(DocumentId::from_raw(raw), file(blob, name, None), added_at).unwrap()
+}
+
+fn search(repo: &SqliteDocumentRepository<'_>, text: &str) -> Vec<u64> {
+    let filter = DocumentFilter {
+        search: Some(text.into()),
+        ..DocumentFilter::default()
+    };
+    ids(&repo.list_matching(&filter).unwrap())
+}
+
+#[test]
+fn filtered_lists_match_names_literally_unlinked_and_link_sets() {
+    let (_dir, vault) = open_vault();
+    let mut repo = SqliteDocumentRepository::new(vault.connection());
+    let day = date!(2026 - 05 - 14);
+    let mut parts = unlinked(1, address('1'), "lease-2025.pdf", day).into_parts();
+    parts.links = vec![link(EntityKind::Unit, 1), link(EntityKind::Lease, 4)];
+    let shared = Document::restore(parts);
+    let on_tenant = Document::attach(
+        DocumentId::from_raw(2),
+        file(address('2'), "500.pdf", None),
+        day,
+        link(EntityKind::Tenant, 1),
+    )
+    .unwrap();
+    for document in [
+        shared.clone(),
+        on_tenant.clone(),
+        unlinked(3, address('3'), "axb.png", day),
+        unlinked(4, address('4'), "Notes_100%.txt", day),
+    ] {
+        repo.save(&document).unwrap();
+    }
+
+    assert_eq!(search(&repo, "LEASE"), vec![1]);
+    assert_eq!(search(&repo, "50%"), Vec::<u64>::new());
+    assert_eq!(search(&repo, "a_b"), Vec::<u64>::new());
+    assert_eq!(search(&repo, "_100%"), vec![4]);
+    assert_eq!(search(&repo, "pdf"), vec![1, 2]);
+
+    let unlinked_only = DocumentFilter {
+        unlinked_only: true,
+        ..DocumentFilter::default()
+    };
+    assert_eq!(
+        ids(&repo.list_matching(&unlinked_only).unwrap()),
+        vec![3, 4]
+    );
+
+    let tree = DocumentFilter {
+        links: Some(BTreeSet::from([
+            link(EntityKind::Unit, 1),
+            link(EntityKind::Lease, 4),
+            link(EntityKind::Tenant, 9),
+        ])),
+        ..DocumentFilter::default()
+    };
+    assert_eq!(repo.list_matching(&tree), Ok(vec![shared.clone()]));
+    let nothing = DocumentFilter {
+        links: Some(BTreeSet::new()),
+        ..DocumentFilter::default()
+    };
+    assert_eq!(repo.list_matching(&nothing), Ok(vec![]));
+    assert_eq!(
+        repo.list_matching(&DocumentFilter::default())
+            .unwrap()
+            .len(),
+        4
+    );
+
+    assert_eq!(
+        repo.all_links(),
+        Ok(vec![
+            (shared.id(), link(EntityKind::Unit, 1)),
+            (shared.id(), link(EntityKind::Lease, 4)),
+            (on_tenant.id(), link(EntityKind::Tenant, 1)),
+        ])
+    );
+}
+
+#[test]
+fn find_by_address_names_the_oldest_copy() {
+    let (_dir, vault) = open_vault();
+    let mut repo = SqliteDocumentRepository::new(vault.connection());
+    for document in [
+        unlinked(1, address('e'), "later.pdf", date!(2026 - 05 - 20)),
+        unlinked(
+            3,
+            address('e'),
+            "same-day-higher.pdf",
+            date!(2026 - 05 - 14),
+        ),
+        unlinked(2, address('e'), "same-day-lower.pdf", date!(2026 - 05 - 14)),
+    ] {
+        repo.save(&document).unwrap();
+    }
+    assert_eq!(
+        repo.find_by_address(&address('e')),
+        Ok(Some(DocumentId::from_raw(2)))
+    );
+    assert_eq!(repo.find_by_address(&address('f')), Ok(None));
 }

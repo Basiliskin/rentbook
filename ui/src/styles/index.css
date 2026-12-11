@@ -9,6 +9,7 @@
 @import "./components/pill.css";
 @import "./components/avatar.css";
 @import "./components/documents.css";
+@import "./components/batch-upload-report.css";
 @import "./screens/setup.css";
 @import "./screens/unlock.css";
 @import "./screens/properties.css";
@@ -19,3 +20,4 @@
 @import "./screens/recovery.css";
 @import "./screens/shell.css";
 @import "./screens/overview.css";
+@import "./screens/documents.css";

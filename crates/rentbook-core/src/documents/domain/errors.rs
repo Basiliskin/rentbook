@@ -1,5 +1,7 @@
 use thiserror::Error;
 
+use crate::shared::DocumentId;
+
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum DocumentsError {
     #[error("a document can be at most 25 MB")]
@@ -10,4 +12,8 @@ pub enum DocumentsError {
     UnknownEntityKind,
     #[error("a stored document address is malformed")]
     InvalidBlobAddress,
+    #[error("this file is already stored as a document")]
+    AlreadyStored(DocumentId),
+    #[error("unlinked documents cannot be filtered by a record")]
+    UnlinkedWithRecord,
 }

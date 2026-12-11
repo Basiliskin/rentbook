@@ -1,0 +1,338 @@
+{
+  "roadmapFile": "docs/roadmaps/rentbook/horizons/horizon-22-documents-gallery-screen-roadmap.json",
+  "roadmapTask": "Documents screen, Gallery layout",
+  "createdAt": "2026-12-11T18:07:27Z",
+  "updatedAt": "2026-12-11T19:35:56Z",
+  "roadmapRevision": 0,
+  "phases": [
+    {
+      "phaseId": "upload-unlinked-and-refuse-already-stored",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-11T18:07:27Z",
+      "baseRef": "37cecd885a52dc0b9a3ef088bd7b8cb1c0a8c8d8",
+      "baseDirty": true,
+      "notes": "dirty at start: docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/next-horizon-brief.md,docs/roadmaps/rentbook/state.md,docs/roadmaps/rentbook/horizons/horizon-22-documents-gallery-screen-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-22-documents-gallery-screen-roadmap.md | Changed: core document.rs (Document::unlinked + shared new(), inv_d6), errors.rs (AlreadyStored(DocumentId)), ports.rs + in-memory Stage + SqliteDocumentRepository (find_by_address, oldest by added_at,id), use_cases.rs (attach_document takes Option<DocumentLink>; Unlinked + stored address -> AlreadyStored; inv_d7 x2 + record-upload test), commands/documents.rs (Upload.link Option; entity headers both-or-neither; link check only when linked), error.rs (ErrorKind::DocumentAlreadyStored, CommandError camelCase + optional existingDocumentId), contract.ts (kind + field), documents_commands.rs (4 new tests + refusal-text case). Unplanned: store test call site of attach_document (Some(link)); 3 command tests add existing_document_id: None to CommandError literals; release_unstarted_holds_migration.rs is a cargo fmt-only reflow of pre-existing unformatted code. No amendments. | Compensation: revert the commit; no schema change, Unlinked rows stay valid.",
+      "unplannedFiles": [
+        "crates/rentbook-store/tests/document_repository.rs",
+        "src-tauri/tests/property_refusals.rs",
+        "src-tauri/tests/leasing_refusals.rs",
+        "src-tauri/tests/lease_lifecycle_commands.rs",
+        "crates/rentbook-store/tests/release_unstarted_holds_migration.rs"
+      ],
+      "completedAt": "2026-12-11T18:15:26Z",
+      "gateRun": "fmt: pass, clippy: pass, test: pass, ui-typecheck: pass, ui-vitest: pass, ui-build: pass",
+      "gradeResult": {
+        "phaseId": "upload-unlinked-and-refuse-already-stored",
+        "dimensionScores": [
+          {
+            "dimensionId": "record-headers-both-or-neither",
+            "score": 9,
+            "pass": true,
+            "evidence": "read_upload both-or-neither match; 5-header loop and entityId=first case unchanged; new unlinked-read test refuses each half-pair."
+          },
+          {
+            "dimensionId": "already-stored-refusal-shape",
+            "score": 9,
+            "pass": true,
+            "evidence": "camelCase + skip_serializing_if; serde test shows key only on DocumentAlreadyStored; oldest by added_at,id in both repos; contract.ts mirrored."
+          },
+          {
+            "dimensionId": "refusal-keeps-the-shared-file",
+            "score": 8,
+            "pass": true,
+            "evidence": "1 blob, next_id==first+1 (proxy for row count), first still viewable; blobs.remove only in delete_document_in; size and link checks before put."
+          },
+          {
+            "dimensionId": "record-uploads-unchanged",
+            "score": 9,
+            "pass": true,
+            "evidence": "inv_s19/d4/d5 bodies untouched; new command and core tests accept record upload of stored bytes."
+          },
+          {
+            "dimensionId": "core-owns-the-duplicate-rule",
+            "score": 9,
+            "pass": true,
+            "evidence": "no find_by_address in src-tauri; rule in core attach_document; unlinked shares validation; inv_d7 on in-memory incl staged; core deps unchanged."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "Record uploads check the linked record twice (command before put, core in attach_document); planned, but redundant code to keep in step.",
+        "answers": {
+          "rightProblem": "Batch upload needs record-less saves without duplicates; rule in core, no new command.",
+          "simplest": "One port method, shared private constructor, one error variant, one optional field.",
+          "reliable": "Refusal in same run as save; put of stored bytes is a no-op so no orphan blob; nothing accumulates beyond one row per upload.",
+          "fitsRepo": "Reuses on_documents, RepositoryLinkedEntities, Stage merged() scan, prepare_cached pattern."
+        },
+        "sizeChecks": [],
+        "lessonsApplied": [],
+        "evidence": [
+          "commands/documents.rs:206 only blobs.remove",
+          "migrations/0008_documents.sql:19 index",
+          "document_repository.rs:262 next_id"
+        ]
+      }
+    },
+    {
+      "phaseId": "documents-filter-with-roll-up-and-counts",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-11T18:16:17Z",
+      "baseRef": "37cecd885a52dc0b9a3ef088bd7b8cb1c0a8c8d8",
+      "baseDirty": true,
+      "notes": "dirty at start (phase 0 uncommitted + memory): crates/rentbook-core/src/application/unit_of_work.rs,crates/rentbook-core/src/documents/application/ports.rs,crates/rentbook-core/src/documents/application/use_cases.rs,crates/rentbook-core/src/documents/domain/document.rs,crates/rentbook-core/src/documents/domain/errors.rs,crates/rentbook-store/src/document_repository.rs,crates/rentbook-store/tests/document_repository.rs,crates/rentbook-store/tests/release_unstarted_holds_migration.rs,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/next-horizon-brief.md,docs/roadmaps/rentbook/state.md,src-tauri/src/commands/documents.rs,src-tauri/src/error.rs,src-tauri/tests/documents_commands.rs,src-tauri/tests/lease_lifecycle_commands.rs,src-tauri/tests/leasing_refusals.rs,src-tauri/tests/property_refusals.rs,ui/src/ipc/contract.ts,docs/roadmaps/rentbook/horizons/horizon-22-documents-gallery-screen-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-22-documents-gallery-screen-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-22-documents-gallery-screen-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-22-documents-gallery-screen-roadmap.status.last_good.json | Changed (this phase): ports.rs (DocumentFilter{search,unlinked_only,links}; list_matching, all_links), mod.rs (exports DocumentFilter, browse_documents, DocumentQuery/DocumentBrowse/DocumentCounts), unit_of_work.rs (in-memory list_matching with ASCII-case-insensitive search, all_links), use_cases.rs (browse_documents: UnlinkedWithRecord refusal, roll-up via Property.units()+leases_on_unit, counts de-duplicated by DocumentId per rolled-up record set, unlinked + total; tests inv_d8, inv_d9, inv_d10, search parity, refusal), errors.rs (DocumentsError::UnlinkedWithRecord), src-tauri error.rs (maps it to Validation), store document_repository.rs (matching(): 2 queries, generated ? placeholders only, LIKE ... ESCAPE with %/_/\\\\ escaped; every_link(); list_for now uses matching instead of per-id load), store tests/document_repository.rs (SQLite filter test + find_by_address oldest test). Unplanned: none. No amendments. | Compensation: no schema or contract change; revert the change to undo.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-11T18:28:47Z",
+      "gateRun": "clippy: pass, fmt: pass, test: pass (first run hit an intermittent rentbook-vault inv_s11 SQLCipher failure in an untouched crate; --no-fail-fast rerun green), ui-typecheck: pass, ui-vitest: pass, ui-build: pass",
+      "gradeResult": {
+        "phaseId": "documents-filter-with-roll-up-and-counts",
+        "overallPass": true,
+        "dimensionScores": [
+          {
+            "dimensionId": "roll-up-follows-the-record-tree",
+            "score": 9,
+            "pass": true,
+            "evidence": "inv_d8/inv_d9 pass; shared unit+lease document once; tenant direct only; sibling unit excluded; roll-up via units()+leases_on_unit; draft leases covered. Not 10: no ended lease tested."
+          },
+          {
+            "dimensionId": "counts-equal-results",
+            "score": 9,
+            "pass": true,
+            "evidence": "inv_d10 compares count with list length for all 10 fixture records; property 1 = 3 with shared doc once; unlinked 1; total 6 incl. Unlinked; search leaves counts unchanged."
+          },
+          {
+            "dimensionId": "sqlite-queries-are-set-based",
+            "score": 9,
+            "pass": true,
+            "evidence": "matching(): 2 queries, no per-id load; LIKE ... ESCAPE with like_literal; only generated ? placeholders, no format!; store tests cover LEASE/50%/a_b, Unlinked only, link set once, find_by_address oldest + None."
+          },
+          {
+            "dimensionId": "conflicting-filter-is-refused",
+            "score": 9,
+            "pass": true,
+            "evidence": "Core test gets UnlinkedWithRecord; error.rs:351 maps to Validation with id-free text; workspace builds. Not 10: no src-tauri test of the mapping."
+          },
+          {
+            "dimensionId": "roll-up-stays-in-core",
+            "score": 9,
+            "pass": true,
+            "evidence": "No property/lease tables in store queries; no rusqlite in core; browse_documents takes the three read ports from tx.documents(); exports in mod.rs."
+          }
+        ]
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "Every browse_documents call recomputes all counts (all_links, properties.all, leases_on_unit per unit, and list_matching(unlinked_only) loading whole Documents just to count them), so each search keystroke pays this cost.",
+        "sizeChecks": [
+          {
+            "what": "bound SQL variables in link-set filter",
+            "math": "2 x (1 property + 50 units + 500 leases) ~ 1,102 (estimate)",
+            "limit": "SQLITE_MAX_VARIABLE_NUMBER 32,766",
+            "ok": true
+          },
+          {
+            "what": "all_links rows in memory per browse",
+            "math": "~40 B x ~5,000 links ~ 200 KB (estimate)",
+            "limit": "process memory",
+            "ok": true
+          }
+        ],
+        "evidence": [
+          "git diff 37cecd8 on phase files",
+          "cargo test --workspace --no-fail-fast exit 0"
+        ]
+      }
+    },
+    {
+      "phaseId": "browse-documents-command",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-11T18:31:05Z",
+      "baseRef": "37cecd885a52dc0b9a3ef088bd7b8cb1c0a8c8d8",
+      "baseDirty": true,
+      "notes": "dirty at start: phases 1-2 uncommitted (see their rows) + horizon-22 roadmap files + memory files; src-tauri/src/commands/documents.rs, src-tauri/tests/documents_commands.rs, ui/src/ipc/contract.ts were already dirty from phase 1. | Changed (this phase): commands/documents.rs (browse_documents + browse_documents_in: one on_documents run calls core browse_documents, maps to BrowseDocumentsDto{documents, records, unlinkedCount, totalCount}; RecordRowDto{kind,id,label,depth,count}; record_filter refuses kind/id mismatch, unknown kind, negative id (u64::try_from) as Validation; labels: property = core address_label, unit = unit label, lease = \"<unit> — <tenants> — from YYYY-MM-DD\"; counts from DocumentCounts::of), build.rs/lib.rs/capabilities/default.json register browse_documents, tests/commands.rs count 36->37, contract.ts RecordRowDto/BrowseDocumentsDto + Commands + COMMAND_ARG_KEYS, documents_commands.rs 10 new tests (inv_d8/d9/d10 roll-up, tenant direct, search, unlinked, counts, order+labels, validation, not-on-file, JSON keys). Unplanned: core application/overview.rs + mod.rs (address_label made pub and re-exported, reused instead of duplicated), permissions/autogenerated/browse_documents.toml (generated by build.rs, tracked like the other 36). No amendments. | Compensation (not invoked): remove browse_documents from build.rs, lib.rs, capabilities/default.json and permissions/autogenerated, set count back to 36, drop the contract.ts entries.",
+      "unplannedFiles": [
+        "crates/rentbook-core/src/application/overview.rs",
+        "crates/rentbook-core/src/application/mod.rs",
+        "src-tauri/permissions/autogenerated/browse_documents.toml"
+      ],
+      "completedAt": "2026-12-11T18:37:38Z",
+      "gateRun": "cargo fmt --check: pass; cargo clippy: pass; cargo test --workspace: pass; ui typecheck: pass; ui vitest: pass; ui build: pass",
+      "gradeResult": {
+        "phaseId": "browse-documents-command",
+        "dimensionScores": [
+          {
+            "dimensionId": "browse-dto-json-shape",
+            "score": 9,
+            "pass": true,
+            "evidence": "camelCase DTOs reuse DocumentDto; kind via EntityKind::as_text; key test asserts top-level, record and document keys; contract.ts types, Commands entry and COMMAND_ARG_KEYS; ui gates pass."
+          },
+          {
+            "dimensionId": "record-rows-order-and-labels",
+            "score": 9,
+            "pass": true,
+            "evidence": "Exact (kind, depth, label) sequence across 3 properties incl. empty unit/property and tenants last; renewal gets distinct label by start date; empty property count 0; invented data."
+          },
+          {
+            "dimensionId": "arguments-refused-cleanly",
+            "score": 9,
+            "pass": true,
+            "evidence": "All 5 refusal cases asserted as Validation; u64::try_from, no as-cast; id 999 for every kind lists nothing without panic; counts for unknown id not asserted directly."
+          },
+          {
+            "dimensionId": "command-only-maps",
+            "score": 9,
+            "pass": true,
+            "evidence": "One with_store, one on_documents run, one browse_documents call; counts from DocumentCounts; no filter/len over documents; inv_d10 asserts row counts equal chosen documents.len()."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "lease_label drops tenant ids with no tenant row (filter_map), so a missing tenant would yield 'Flat 1 —  — from …' silently; tenants are never deleted today, so low risk.",
+        "answers": {
+          "rightProblem": "One command returns documents, labelled nested rows and counts; UI no longer builds labels.",
+          "simplest": "Two DTOs, three private helpers, address_label reused from core; no new port or layer.",
+          "reliable": "Read-only, one run; bad args refused before the store is opened; small duplicate read of properties/leases within the same transaction.",
+          "fitsRepo": "Follows async wrapper + spawn_blocking + *_in pattern and existing registry in all three places."
+        },
+        "sizeChecks": [],
+        "lessonsApplied": [],
+        "simplerPath": "",
+        "evidence": [
+          "src-tauri/src/commands/documents.rs:38-57,223-331",
+          "src-tauri/tests/documents_commands.rs",
+          "ui/src/ipc/contract.ts:256-269,367-375,421",
+          "src-tauri/tests/commands.rs:671"
+        ]
+      }
+    },
+    {
+      "phaseId": "documents-page-gallery-browse",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-11T19:27:18Z",
+      "baseRef": "37cecd885a52dc0b9a3ef088bd7b8cb1c0a8c8d8",
+      "baseDirty": true,
+      "notes": "already dirty at start: crates/rentbook-core/src/application/mod.rs,crates/rentbook-core/src/application/overview.rs,crates/rentbook-core/src/application/unit_of_work.rs,crates/rentbook-core/src/documents/application/mod.rs,crates/rentbook-core/src/documents/application/ports.rs,crates/rentbook-core/src/documents/application/use_cases.rs,crates/rentbook-core/src/documents/domain/document.rs,crates/rentbook-core/src/documents/domain/errors.rs,crates/rentbook-store/src/document_repository.rs,crates/rentbook-store/tests/document_repository.rs,crates/rentbook-store/tests/release_unstarted_holds_migration.rs,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/next-horizon-brief.md,docs/roadmaps/rentbook/state.md,src-tauri/build.rs,src-tauri/capabilities/default.json,src-tauri/src/commands/documents.rs,src-tauri/src/error.rs,src-tauri/src/lib.rs,src-tauri/tests/commands.rs,src-tauri/tests/documents_commands.rs,src-tauri/tests/lease_lifecycle_commands.rs,src-tauri/tests/leasing_refusals.rs,src-tauri/tests/property_refusals.rs,ui/src/ipc/contract.ts,docs/roadmaps/rentbook/horizons/horizon-22-documents-gallery-screen-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-22-documents-gallery-screen-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-22-documents-gallery-screen-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-22-documents-gallery-screen-roadmap.status.last_good.json,src-tauri/permissions/autogenerated/browse_documents.toml | Changed: ui/src/screens/{Sidebar,ShellScreen,ShellScreen.test,DocumentViewer}.tsx, ui/src/styles/index.css; new: ui/src/screens/{DocumentsScreen,DocumentFilterColumn,DocumentsScreen.test}.tsx, ui/src/screens/useDocumentBlobUrl.ts, ui/src/styles/screens/documents.css. Adds the Documents sidebar page: filter column + thumbnail grid from browse_documents (debounced search, stale replies ignored), lazy image-only thumbnails via shared useDocumentBlobUrl with a 4-slot limiter and revoke on leaving view, per-tile Delete with confirm then same-filter reload. ui/src/ipc/contract.ts was dirty before this phase and is not part of it. | Compensation known: remove Documents from Sidebar/ShellScreen, delete the 5 new files, inline the blob logic back into DocumentViewer; no data effect. Minor follow-up from candid review: a browse refusal alert is not cleared by a later successful browse.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-11T19:32:33Z",
+      "gateRun": [
+        {
+          "name": "ui-typecheck",
+          "command": "cd ui && npm run typecheck",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "ui-vitest",
+          "command": "cd ui && npm test",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "ui-build",
+          "command": "cd ui && npm run build",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "cargo-fmt",
+          "command": "cargo fmt --check",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "cargo-clippy",
+          "command": "cargo clippy --workspace --all-targets -- -D warnings",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "cargo-test",
+          "command": "cargo test --workspace",
+          "exit": 0,
+          "pass": true
+        }
+      ],
+      "gradeResult": {
+        "phaseId": "documents-page-gallery-browse",
+        "dimensionScores": [
+          {
+            "dimensionId": "page-renders-rust-answers",
+            "score": 9,
+            "pass": true,
+            "evidence": "Counts/labels rendered as returned; only .length uses are empty-state and observer entries; All42 test with totalCount≠length; depth classes."
+          },
+          {
+            "dimensionId": "filter-calls-and-stale-replies",
+            "score": 9,
+            "pass": true,
+            "evidence": "Unit and Unlinked args asserted; fake-timer debounce gives one 'lea' call; newer-before-older stale reply test."
+          },
+          {
+            "dimensionId": "thumbnails-bounded-and-images-only",
+            "score": 9,
+            "pass": true,
+            "evidence": "image/ gate; stubbed IntersectionObserver; PDF/null never fetch; 4 pending of 6, slot released on finish; revoke + img removed on leaving view; DocumentViewer uses hook; tauri.conf.json unchanged."
+          },
+          {
+            "dimensionId": "tile-delete-confirms-and-refreshes",
+            "score": 9,
+            "pass": true,
+            "evidence": "Inline confirm; cancel sends nothing; delete then browse with same tenant filter; DocumentNotFound shown in role=alert; open viewer closes."
+          },
+          {
+            "dimensionId": "sidebar-and-styles-wired",
+            "score": 9,
+            "pass": true,
+            "evidence": "Sidebar PAGES/ICONS and ShellScreen.test PAGES + nav test; documents.css 187 lines, imported once; no class overlap with components/documents.css."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "The grid renders every matching Document at once with one IntersectionObserver per tile; thumbnail memory is bounded but DOM and observer count grow with vault size (no paging/virtualization).",
+        "sizeChecks": [
+          {
+            "what": "Decoded thumbnail blob: URLs held by the grid",
+            "math": "tiles in view + 200px margin, ~12-30 x few MB ≈ 30-100 MB peak, independent of vault size; 4 in-flight",
+            "limit": "WebView memory (GBs)",
+            "ok": true
+          },
+          {
+            "what": "Limiter waiting queue",
+            "math": "≤1 closure per tile queued; drains on grant; hundreds x closure negligible",
+            "limit": "JS heap",
+            "ok": true
+          }
+        ],
+        "simplerPath": ""
+      }
+    },
+    {
+      "phaseId": "documents-page-batch-upload",
+      "status": "awaiting-verification",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-11T19:33:16Z",
+      "baseRef": "37cecd885a52dc0b9a3ef088bd7b8cb1c0a8c8d8",
+      "baseDirty": true,
+      "notes": "Changed: ui/src/ipc/contract.ts (AttachDocumentHeaders entityKind/entityId optional), src-tauri/tauri.conf.json (dragDropEnabled false on main window), ui/src/screens/DocumentsScreen.tsx (callRaw prop, Add files multiple input, page-level dragover/drop, sequential per-file upload with filter-derived headers, one browse after batch, See existing highlight+scroll), new ui/src/screens/BatchUploadReport.tsx, new ui/src/screens/DocumentsScreen.upload.test.tsx (12 tests), new ui/src/styles/components/batch-upload-report.css + import in styles/index.css; ShellScreen passes callRaw; existing DocumentsScreen.test.tsx render helper passes a callRaw stub; toolbar/highlight styles in styles/screens/documents.css. invoke.ts unchanged (header type lives in contract.ts). User tauri:dev hand check not yet done. Already dirty at start (earlier h22 phases, uncommitted): crates/rentbook-core/src/application/mod.rs,crates/rentbook-core/src/application/overview.rs,crates/rentbook-core/src/application/unit_of_work.rs,crates/rentbook-core/src/documents/application/mod.rs,crates/rentbook-core/src/documents/application/ports.rs,crates/rentbook-core/src/documents/application/use_cases.rs,crates/rentbook-core/src/documents/domain/document.rs,crates/rentbook-core/src/documents/domain/errors.rs,crates/rentbook-store/src/document_repository.rs,crates/rentbook-store/tests/document_repository.rs,crates/rentbook-store/tests/release_unstarted_holds_migration.rs,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/next-horizon-brief.md,docs/roadmaps/rentbook/state.md,src-tauri/build.rs,src-tauri/capabilities/default.json,src-tauri/src/commands/documents.rs,src-tauri/src/error.rs,src-tauri/src/lib.rs,src-tauri/tests/commands.rs,src-tauri/tests/documents_commands.rs,src-tauri/tests/lease_lifecycle_commands.rs,src-tauri/tests/leasing_refusals.rs,src-tauri/tests/property_refusals.rs,ui/src/ipc/contract.ts,ui/src/screens/DocumentViewer.tsx,ui/src/screens/ShellScreen.test.tsx,ui/src/screens/ShellScreen.tsx,ui/src/screens/Sidebar.tsx,ui/src/styles/index.css,docs/roadmaps/rentbook/horizons/horizon-22-documents-gallery-screen-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-22-documents-gallery-screen-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-22-documents-gallery-screen-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-22-documents-gallery-screen-roadmap.status.last_good.json,src-tauri/permissions/autogenerated/browse_documents.toml,ui/src/screens/DocumentFilterColumn.tsx,ui/src/screens/DocumentsScreen.test.tsx,ui/src/screens/DocumentsScreen.tsx,ui/src/screens/useDocumentBlobUrl.ts,ui/src/styles/screens/documents.css",
+      "unplannedFiles": [
+        "ui/src/screens/ShellScreen.tsx",
+        "ui/src/screens/DocumentsScreen.test.tsx",
+        "ui/src/styles/screens/documents.css"
+      ]
+    }
+  ]
+}

@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
-import { errorMessage, type DocumentDto } from "../ipc/contract";
+import type { DocumentDto } from "../ipc/contract";
 import type { Call } from "../ipc/invoke";
+import { useDocumentBlobUrl } from "./useDocumentBlobUrl";
 
 interface DocumentViewerProps {
   call: Call;
@@ -10,26 +10,8 @@ interface DocumentViewerProps {
 }
 
 export function DocumentViewer({ call, document, onClose, onRefusal }: DocumentViewerProps) {
-  const [url, setUrl] = useState<string | null>(null);
   const { id, viewableMime } = document;
-
-  useEffect(() => {
-    let active = true;
-    let created: string | null = null;
-    setUrl(null);
-    call("view_document", { documentId: id }).then(
-      (bytes) => {
-        if (!active) return;
-        created = URL.createObjectURL(new Blob([bytes], { type: viewableMime }));
-        setUrl(created);
-      },
-      (failure) => active && onRefusal(errorMessage(failure)),
-    );
-    return () => {
-      active = false;
-      if (created !== null) URL.revokeObjectURL(created);
-    };
-  }, [call, id, viewableMime, onRefusal]);
+  const url = useDocumentBlobUrl(call, id, viewableMime, { onFailure: onRefusal });
 
   return (
     <section className="document-viewer" aria-label={`Viewing ${document.originalName}`}>

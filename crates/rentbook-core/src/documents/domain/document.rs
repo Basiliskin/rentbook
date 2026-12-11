@@ -138,6 +138,23 @@ impl Document {
         added_at: Date,
         link: DocumentLink,
     ) -> Result<Self, DocumentsError> {
+        Self::new(id, file, added_at, vec![link])
+    }
+
+    pub fn unlinked(
+        id: DocumentId,
+        file: DocumentFile,
+        added_at: Date,
+    ) -> Result<Self, DocumentsError> {
+        Self::new(id, file, added_at, Vec::new())
+    }
+
+    fn new(
+        id: DocumentId,
+        file: DocumentFile,
+        added_at: Date,
+        links: Vec<DocumentLink>,
+    ) -> Result<Self, DocumentsError> {
         if file.size > MAX_DOCUMENT_BYTES {
             return Err(DocumentsError::TooLarge);
         }
@@ -153,7 +170,7 @@ impl Document {
             id,
             file,
             added_at,
-            links: vec![link],
+            links,
         })
     }
 
@@ -272,6 +289,26 @@ mod tests {
         let document = attach(10, "  signed lease.pdf ").unwrap();
         assert_eq!(document.original_name(), "signed lease.pdf");
         assert_eq!(document.links(), &[lease_link()]);
+    }
+
+    #[test]
+    fn inv_d6_document_may_have_no_links() {
+        let unlinked = |size, name| {
+            Document::unlinked(
+                DocumentId::from_raw(2),
+                file(size, name),
+                date!(2026 - 03 - 01),
+            )
+        };
+        let document = unlinked(10, " invented receipt.pdf ").unwrap();
+        assert!(document.links().is_empty());
+        assert!(!document.has_links());
+        assert_eq!(document.original_name(), "invented receipt.pdf");
+        assert_eq!(unlinked(10, "  "), Err(DocumentsError::EmptyName));
+        assert_eq!(
+            unlinked(MAX_DOCUMENT_BYTES + 1, "big.pdf"),
+            Err(DocumentsError::TooLarge)
+        );
     }
 
     #[test]

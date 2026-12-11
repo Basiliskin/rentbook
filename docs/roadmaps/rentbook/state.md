@@ -44,3 +44,4 @@
 - 2026-12-11 | horizon 20 | completed | Write-off from Arrears: 2 phases done (write_off_lease_debt command + Write off action on Arrears page), 2 amendments, 0 overrides
 - 2026-12-11 | horizon 21 | planned | Document archive: 6 phases, gate pass after one direct heal (g3 PDF fallback moved to Rust)
 - 2026-12-11 | horizon 21 | completed | Document archive: 6 phases done (core, vault blob store, store repo, commands, Documents panel, page buttons), 1 amendment, 0 overrides
+- 2026-12-11 | horizon 22 | planned | Documents page, Gallery layout: 5 phases, gate pass after direct heal of 3 major issues (no blockers)

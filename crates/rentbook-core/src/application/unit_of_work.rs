@@ -7,8 +7,8 @@ use crate::billing::application::{
     LedgerRepositoryError,
 };
 use crate::billing::domain::{LeaseLedger, LeaseTracking};
-use crate::documents::application::{DocumentRepository, DocumentRepositoryError};
-use crate::documents::domain::{BlobAddress, Document, EntityKind};
+use crate::documents::application::{DocumentFilter, DocumentRepository, DocumentRepositoryError};
+use crate::documents::domain::{BlobAddress, Document, DocumentLink, EntityKind};
 use crate::leasing::application::{
     LeaseRepository, LeaseRepositoryError, TenantRepository, TenantRepositoryError,
 };
@@ -598,6 +598,52 @@ impl DocumentRepository for Stage<'_, DocumentId, Document> {
             .into_iter()
             .filter(|document| document.is_linked_to(kind, entity_id))
             .collect())
+    }
+
+    fn list_matching(
+        &self,
+        filter: &DocumentFilter,
+    ) -> Result<Vec<Document>, DocumentRepositoryError> {
+        let search = filter.search.as_deref().map(str::to_ascii_lowercase);
+        Ok(self
+            .values()
+            .into_iter()
+            .filter(|document| {
+                search.as_deref().is_none_or(|search| {
+                    document
+                        .original_name()
+                        .to_ascii_lowercase()
+                        .contains(search)
+                })
+            })
+            .filter(|document| !filter.unlinked_only || !document.has_links())
+            .filter(|document| {
+                filter
+                    .links
+                    .as_ref()
+                    .is_none_or(|links| document.links().iter().any(|link| links.contains(link)))
+            })
+            .collect())
+    }
+
+    fn all_links(&self) -> Result<Vec<(DocumentId, DocumentLink)>, DocumentRepositoryError> {
+        Ok(self
+            .merged()
+            .into_values()
+            .flat_map(|document| document.links().iter().map(|link| (document.id(), *link)))
+            .collect())
+    }
+
+    fn find_by_address(
+        &self,
+        address: &BlobAddress,
+    ) -> Result<Option<DocumentId>, DocumentRepositoryError> {
+        Ok(self
+            .merged()
+            .values()
+            .filter(|document| document.blob_address() == address)
+            .min_by_key(|document| (document.added_at(), document.id()))
+            .map(|document| document.id()))
     }
 
     fn address_in_use(&self, address: &BlobAddress) -> Result<bool, DocumentRepositoryError> {

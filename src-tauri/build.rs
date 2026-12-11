@@ -33,6 +33,7 @@ const COMMANDS: &[&str] = &[
     "write_off_lease_debt",
     "attach_document",
     "list_documents",
+    "browse_documents",
     "view_document",
     "delete_document",
 ];

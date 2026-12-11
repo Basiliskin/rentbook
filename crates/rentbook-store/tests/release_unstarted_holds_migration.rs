@@ -59,8 +59,11 @@ fn holds_on_leases_that_have_not_started_are_released_and_started_ones_stay() {
         insert_held_lease(conn, 1, "2000-01-01");
         insert_held_lease(conn, 2, "2998-06-01");
         insert_held_lease(conn, 3, "2998-06-01");
-        conn.execute("INSERT INTO billing_ledger (lease_id, currency) VALUES (3, 'ILS')", [])
-            .unwrap();
+        conn.execute(
+            "INSERT INTO billing_ledger (lease_id, currency) VALUES (3, 'ILS')",
+            [],
+        )
+        .unwrap();
         conn.execute(
             "INSERT INTO billing_entry (lease_id, entry_id, type, amount_minor, currency, date) \
              VALUES (3, 1, 'PAYMENT', -100, 'ILS', '2026-01-01')",

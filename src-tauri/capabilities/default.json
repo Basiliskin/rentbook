@@ -38,6 +38,7 @@
     "allow-write-off-lease-debt",
     "allow-attach-document",
     "allow-list-documents",
+    "allow-browse-documents",
     "allow-view-document",
     "allow-delete-document"
   ]

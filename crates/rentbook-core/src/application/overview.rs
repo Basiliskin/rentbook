@@ -198,7 +198,7 @@ fn labels(
 
 /// "street house-number, city"; an address migrated without a street shows its first
 /// preserved line instead.
-fn address_label(address: &PropertyAddress) -> String {
+pub fn address_label(address: &PropertyAddress) -> String {
     if address.street().is_empty() {
         return address
             .preserved_lines()
