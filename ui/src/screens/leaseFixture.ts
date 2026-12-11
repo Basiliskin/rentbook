@@ -1,3 +1,4 @@
+import { fireEvent, screen, within } from "@testing-library/react";
 import { vi } from "vitest";
 import type { CommandName, LeaseRowDto, PropertyDto, TenantDto } from "../ipc/contract";
 import type { RawCall } from "../ipc/invoke";
@@ -45,6 +46,25 @@ export function lease(overrides: Partial<LeaseRowDto>): LeaseRowDto {
 
 export type Answer = (args: unknown) => Promise<unknown>;
 
+/** What the selected lease's inline ledger and documents get when a test does not answer them itself. */
+const DEFAULT_ANSWERS: Partial<Record<CommandName, unknown>> = {
+  get_lease_ledger: { lines: [], closingBalance: 0 },
+  list_documents: [],
+};
+
+/** Selects a lease in the list and returns its detail pane. */
+export async function openLease(id: number): Promise<HTMLElement> {
+  fireEvent.click(await screen.findByRole("button", { name: `Lease ${id}` }));
+  return screen.findByRole("article", { name: `Lease ${id}` });
+}
+
+/** The ids of the leases the list shows, in order. */
+export function listedLeaseIds(): (string | null)[] {
+  return within(screen.getByRole("list", { name: "Leases" }))
+    .getAllByRole("button")
+    .map((button) => button.getAttribute("aria-label"));
+}
+
 /** A fake `call` that answers list_leases with each list in turn, then repeats the last one. */
 export function fakeCall(lists: LeaseRowDto[][], answers: Partial<Record<CommandName, Answer>> = {}) {
   let listed = 0;
@@ -57,7 +77,7 @@ export function fakeCall(lists: LeaseRowDto[][], answers: Partial<Record<Command
       case "list_tenants":
         return Promise.resolve([DANA, OMER]);
       default:
-        return answers[command]?.(args) ?? Promise.resolve(undefined);
+        return answers[command]?.(args) ?? Promise.resolve(DEFAULT_ANSWERS[command]);
     }
   });
 }

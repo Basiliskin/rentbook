@@ -3,7 +3,7 @@ import { afterEach, expect, test } from "vitest";
 import type { CommandName, LeaseRowDto, LedgerViewDto } from "../ipc/contract";
 import type { Call } from "../ipc/invoke";
 import { LeasesScreen } from "./LeasesScreen";
-import { type Answer, callsOf, fakeCall, lease, noRawCall } from "./leaseFixture";
+import { type Answer, callsOf, fakeCall, lease, noRawCall, openLease } from "./leaseFixture";
 import { formatMinor } from "./money";
 
 afterEach(cleanup);
@@ -54,27 +54,33 @@ function renderLeases(lists: LeaseRowDto[][], answers: Partial<Record<CommandNam
 }
 
 async function openLedger(leaseId: number) {
-  fireEvent.click(await screen.findByRole("button", { name: `Ledger for lease ${leaseId}` }));
-  return screen.getByRole("dialog", { name: "Ledger" });
+  const detail = await openLease(leaseId);
+  fireEvent.click(within(detail).getByRole("tab", { name: "Ledger" }));
+  return within(detail).getByRole("tabpanel", { name: "Ledger" });
 }
 
 const bodyRows = (dialog: HTMLElement) =>
   within(within(dialog).getByRole("table", { name: "Ledger lines" })).getAllByRole("row").slice(1, -1);
 
-test("every lease row has a Ledger button, whatever its status", async () => {
+test("every lease opens on its Ledger tab, whatever its status", async () => {
   renderLeases([[DRAFT, SIGNED, ACTIVE, ENDED]]);
 
   for (const { id } of [DRAFT, SIGNED, ACTIVE, ENDED]) {
-    expect(await screen.findByRole("button", { name: `Ledger for lease ${id}` })).toBeTruthy();
+    const detail = await openLease(id);
+    expect(within(detail).getByRole("tab", { name: "Ledger" }).getAttribute("aria-selected")).toBe("true");
   }
 });
 
-test("opening a row's ledger asks Rust for that lease only", async () => {
+test("the first lease's ledger loads on its own, and selecting another asks Rust for that lease only", async () => {
   const call = renderLeases([[DRAFT, ACTIVE, ENDED]], { get_lease_ledger: () => Promise.resolve(VIEW) });
 
+  await screen.findByRole("article", { name: "Lease 3" });
   await openLedger(9);
 
-  expect(callsOf(call, "get_lease_ledger")).toEqual([["get_lease_ledger", { leaseId: 9 }]]);
+  expect(callsOf(call, "get_lease_ledger")).toEqual([
+    ["get_lease_ledger", { leaseId: 3 }],
+    ["get_lease_ledger", { leaseId: 9 }],
+  ]);
 });
 
 test("the panel shows Rust's running and closing balances exactly, without adding anything up", async () => {
@@ -143,7 +149,7 @@ test("a loading state shows until the ledger arrives, never the empty-state mess
   expect(within(dialog).queryByText("Loading ledger…")).toBeNull();
 });
 
-test("a refused ledger shows the refusal in the slide-over and no table", async () => {
+test("a refused ledger shows the refusal in the ledger tab and no table", async () => {
   renderLeases([[ACTIVE]], {
     get_lease_ledger: () => Promise.reject({ kind: "Domain", message: "that lease is not on record" }),
   });
@@ -158,7 +164,6 @@ test("opening another lease's ledger loads that lease", async () => {
   const call = renderLeases([[ACTIVE, ENDED]], { get_lease_ledger: () => Promise.resolve(VIEW) });
 
   await openLedger(7);
-  fireEvent.click(screen.getByRole("button", { name: "Close panel" }));
   await openLedger(9);
 
   expect(callsOf(call, "get_lease_ledger").map(([, args]) => args)).toEqual([{ leaseId: 7 }, { leaseId: 9 }]);

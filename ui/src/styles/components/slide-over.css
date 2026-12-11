@@ -11,7 +11,7 @@
 .slide-over {
   display: flex;
   flex-direction: column;
-  width: 440px;
+  width: min(480px, 92vw);
   height: 100%;
   overflow-y: auto;
   background: white;
@@ -60,7 +60,7 @@
 
 .slide-over-form {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 1rem;
   padding: 1.25rem 1.5rem;
 }
@@ -81,6 +81,9 @@
 .slide-over-form input,
 .slide-over-form select,
 .slide-over-form textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
   padding: 0.6rem 0.75rem;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -95,4 +98,10 @@
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.slide-over-form .lease-summary {
+  padding: 0.85rem 1rem;
+  border-radius: 10px;
+  background: var(--bg);
 }

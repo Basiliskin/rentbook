@@ -3,7 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { CommandName, LeaseDisplayStatus, LeaseRowDto, PaymentSplitDto } from "../ipc/contract";
 import type { Call } from "../ipc/invoke";
 import { LeasesScreen } from "./LeasesScreen";
-import { type Answer, callsOf, fakeCall, lease, noRawCall } from "./leaseFixture";
+import { type Answer, callsOf, fakeCall, lease, noRawCall, openLease } from "./leaseFixture";
 import { formatMinor } from "./money";
 
 afterEach(cleanup);
@@ -197,7 +197,7 @@ test.each([
   ["Cancelled", false, false],
 ] as const)("a %s row needing tracking start %s shows Record payment: %s", async (status, needsTrackingStart, shown) => {
   renderLeases([[lease({ id: 9, displayStatus: status as LeaseDisplayStatus, needsTrackingStart })]]);
-  const row = await screen.findByRole("row", { name: "Lease 9" });
+  const row = await openLease(9);
 
   expect(within(row).queryByRole("button", { name: "Record payment for lease 9" }) !== null).toBe(shown);
 });

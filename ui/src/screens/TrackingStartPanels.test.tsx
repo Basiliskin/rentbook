@@ -3,7 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { CommandName, LeaseRowDto } from "../ipc/contract";
 import type { Call } from "../ipc/invoke";
 import { LeasesScreen } from "./LeasesScreen";
-import { type Answer, callsOf, fakeCall, lease, noRawCall } from "./leaseFixture";
+import { type Answer, callsOf, fakeCall, lease, noRawCall, openLease } from "./leaseFixture";
 
 afterEach(cleanup);
 
@@ -97,14 +97,18 @@ test("a tracking start Rust refuses on the draft shows its own message", async (
   expect(alert.textContent).not.toMatch(/raw text/);
 });
 
-test("only rows that need a tracking start show the badge and the Set tracking start button", async () => {
+test("only leases that need a tracking start are flagged in the list and show it as their next step", async () => {
   renderLeases([[HELD, TRACKED]]);
-  const held = await screen.findByRole("row", { name: "Lease 4" });
-  const tracked = screen.getByRole("row", { name: "Lease 5" });
+  const list = await screen.findByRole("list", { name: "Leases" });
+  const flagged = within(list).getAllByTitle("Needs tracking start");
+  expect(flagged.map((flag) => flag.closest("button")?.getAttribute("aria-label"))).toEqual(["Lease 4"]);
 
-  expect(within(held).getByText("Needs tracking start").className).toBe("pill pill-needs-tracking");
+  const held = await openLease(4);
+  expect(within(held).getByText("Next step")).not.toBeNull();
   expect(within(held).getByRole("button", { name: "Set tracking start for lease 4" })).not.toBeNull();
-  expect(within(tracked).queryByText("Needs tracking start")).toBeNull();
+
+  const tracked = await openLease(5);
+  expect(within(tracked).queryByText("Next step")).toBeNull();
   expect(within(tracked).queryByRole("button", { name: /Set tracking start/ })).toBeNull();
 });
 

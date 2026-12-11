@@ -143,10 +143,6 @@
   font-size: 0.88rem;
 }
 
-td.num .btn-small + .btn-small {
-  margin-left: 0.35rem;
-}
-
 .lease-note {
   margin-left: 0.35rem;
   color: var(--ink-2);
@@ -205,4 +201,240 @@ td.num .btn-small + .btn-small {
 
 .post-rent-result {
   color: var(--ink-2);
+}
+
+.lease-browser {
+  display: grid;
+  grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
+  min-height: 420px;
+}
+
+.lease-list {
+  margin: 0;
+  padding: 0.5rem;
+  border-right: 1px solid var(--line);
+  background: #fbfcfe;
+  list-style: none;
+}
+
+.lease-list-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.2rem;
+  width: 100%;
+  padding: 0.6rem 0.75rem;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.lease-list-item:hover {
+  background: var(--bg);
+}
+
+.lease-list-item[aria-pressed="true"] {
+  background: white;
+  box-shadow: 0 0 0 1px var(--line), 0 1px 3px rgb(15 23 42 / 0.06);
+}
+
+.lease-list-line {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.lease-list-unit {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.lease-list-attention {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f59e0b;
+}
+
+.lease-list-rent {
+  color: var(--ink-2);
+  font-size: 0.8rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.lease-list-tenants {
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: 0.78rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lease-list-status {
+  flex: none;
+  color: var(--ink-3);
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.lease-list-status.status-active {
+  color: var(--ok);
+}
+
+.lease-list-status.status-signed {
+  color: var(--accent);
+}
+
+.lease-list-status.status-holdover {
+  color: var(--bad);
+}
+
+.lease-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+  min-width: 0;
+  padding: 1.5rem 1.75rem;
+}
+
+.lease-detail-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.lease-detail-title {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.lease-detail-title h3 {
+  margin: 0;
+  font-size: 1.25rem;
+}
+
+.lease-detail-address {
+  margin: 0.2rem 0 0;
+  color: var(--ink-2);
+  font-size: 0.88rem;
+}
+
+.lease-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.4rem;
+}
+
+.lease-detail-confirm .lease-cancel {
+  align-items: flex-start;
+  max-width: 24rem;
+}
+
+.lease-next-step {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.9rem 1.1rem;
+  border: 1px solid #fde68a;
+  border-radius: 10px;
+  background: var(--warn-soft);
+}
+
+.lease-next-step strong {
+  color: var(--warn);
+  font-size: 0.75rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.lease-next-step p {
+  margin: 0.2rem 0 0;
+  color: var(--ink);
+  font-size: 0.9rem;
+}
+
+.lease-next-step button {
+  flex: none;
+}
+
+.lease-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 1rem;
+  margin: 0;
+}
+
+.lease-facts dt {
+  margin-bottom: 0.25rem;
+  color: var(--ink-3);
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.lease-facts dd {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 500;
+}
+
+.lease-facts small {
+  display: block;
+  color: var(--ink-3);
+  font-size: 0.78rem;
+  font-weight: 400;
+}
+
+.lease-tabs {
+  display: flex;
+  gap: 1.25rem;
+  margin-top: 0.5rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.lease-tabs button {
+  margin-bottom: -1px;
+  padding: 0.5rem 0;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.lease-tabs button[aria-selected="true"] {
+  border-bottom-color: var(--accent);
+  color: var(--ink);
+}
+
+.lease-tabpanel .documents {
+  padding: 0;
+}
+
+.lease-tab-refusal {
+  margin: 0 0 1rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid #fecaca;
+  border-radius: 10px;
+  background: var(--bad-soft);
+  color: var(--bad);
+  font-size: 0.88rem;
 }

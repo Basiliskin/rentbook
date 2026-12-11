@@ -4,7 +4,7 @@ import type { CommandName, LeaseRowDto } from "../ipc/contract";
 import type { Call } from "../ipc/invoke";
 import { LeasesScreen } from "./LeasesScreen";
 import { minorToInput, toMinorUnits } from "./money";
-import { type Answer, callsOf, fakeCall, lease, noRawCall } from "./leaseFixture";
+import { type Answer, callsOf, fakeCall, lease, noRawCall, openLease } from "./leaseFixture";
 
 afterEach(cleanup);
 
@@ -49,7 +49,7 @@ test.each([
   [6, "Cancelled", false, false, false],
 ] as const)("lease %i (%s, holdover %s): End lease %s, Change rent %s", async (id, displayStatus, isHoldover, canEnd, canChange) => {
   renderLeases([[lease({ id, displayStatus, isHoldover })]]);
-  const row = await screen.findByRole("row", { name: `Lease ${id}` });
+  const row = await openLease(id);
 
   expect(within(row).queryByRole("button", { name: `End lease ${id}` }) !== null).toBe(canEnd);
   expect(within(row).queryByRole("button", { name: `Change rent for lease ${id}` }) !== null).toBe(canChange);
@@ -79,7 +79,7 @@ test("ending sends only the lease and the chosen date, then closes and reloads",
   await vi.waitFor(() => expect(callsOf(call, "list_leases")).toHaveLength(2));
   expect(callsOf(call, "end_lease")).toEqual([["end_lease", { leaseId: 4, actualEnd: "2026-11-15" }]]);
   expect(screen.queryByRole("dialog")).toBeNull();
-  expect(await within(await screen.findByRole("row", { name: "Lease 4" })).findByText("Ended")).not.toBeNull();
+  expect(await within(await openLease(4)).findByText("Ended")).not.toBeNull();
 });
 
 test("ending without a date is refused in the panel before anything is sent", async () => {
@@ -123,7 +123,7 @@ test("changing rent sends the month and the typed amount in minor units, then cl
     ["change_rent", { leaseId: 4, effectiveFrom: "2026-09", amountMinor: 450050 }],
   ]);
   expect(screen.queryByRole("dialog")).toBeNull();
-  expect(await screen.findByText("4800.00 ILS")).not.toBeNull();
+  expect(await within(await openLease(4)).findByText("4800.00 ILS")).not.toBeNull();
 });
 
 test.each([
@@ -214,7 +214,7 @@ test.each([
   [6, "Cancelled", false, false],
 ] as const)("lease %i (%s, holdover %s): Renew lease %s", async (id, displayStatus, isHoldover, canRenew) => {
   renderLeases([[lease({ id, displayStatus, isHoldover })]]);
-  const row = await screen.findByRole("row", { name: `Lease ${id}` });
+  const row = await openLease(id);
 
   expect(within(row).queryByRole("button", { name: `Renew lease ${id}` }) !== null).toBe(canRenew);
   expect(within(row).queryByText("Renewal pending")).toBeNull();
@@ -222,7 +222,7 @@ test.each([
 
 test("an active lease with a pending renewal shows a note instead of Renew", async () => {
   renderLeases([[lease({ id: 4, displayStatus: "Active", isHoldover: true, hasPendingRenewal: true })]]);
-  const row = await screen.findByRole("row", { name: "Lease 4" });
+  const row = await openLease(4);
 
   expect(within(row).queryByRole("button", { name: "Renew lease 4" })).toBeNull();
   expect(within(row).getByText("Renewal pending").tagName).not.toBe("BUTTON");

@@ -11,11 +11,10 @@ import {
 import type { Call, RawCall } from "../ipc/invoke";
 import { formatAddress } from "./address";
 import { ChangeRentForm, changeRentRefusal } from "./ChangeRentForm";
-import { DocumentsPanel } from "./DocumentsPanel";
 import { DraftLeaseForm } from "./DraftLeaseForm";
 import { EndLeaseForm, endLeaseRefusal } from "./EndLeaseForm";
 import { tenantNames, unitName } from "./leaseDisplay";
-import { LedgerPanel } from "./LedgerPanel";
+import { LeaseDetail, leaseStatusLabel } from "./LeaseDetail";
 import { formatMinor } from "./money";
 import { PostRentButton } from "./PostRentButton";
 import { RecordPaymentForm, recordPaymentRefusal } from "./RecordPaymentForm";
@@ -61,14 +60,7 @@ type Panel =
   | { kind: "changeRent"; lease: LeaseRowDto }
   | { kind: "renew"; lease: LeaseRowDto }
   | { kind: "recordPayment"; lease: LeaseRowDto }
-  | { kind: "setTrackingStart"; lease: LeaseRowDto }
-  | { kind: "ledger"; lease: LeaseRowDto }
-  | { kind: "documents"; lease: LeaseRowDto };
-
-const RENT_CHANGEABLE: ReadonlySet<LeaseDisplayStatus> = new Set(["Draft", "Signed", "Active"]);
-
-const canRecordPayment = (lease: LeaseRowDto) =>
-  (lease.displayStatus === "Active" || lease.displayStatus === "Ended") && !lease.needsTrackingStart;
+  | { kind: "setTrackingStart"; lease: LeaseRowDto };
 
 interface ConfirmationWording {
   phrase: string;
@@ -110,10 +102,14 @@ function unitPlace(properties: PropertyDto[], unitId: number) {
   for (const property of properties) {
     const unit = property.units.find((candidate) => candidate.id === unitId);
     if (unit) {
-      return { label: unit.label, address: formatAddress(property.address) };
+      return { unitLabel: unit.label, address: formatAddress(property.address) };
     }
   }
-  return { label: `Unit ${unitId}`, address: null };
+  return { unitLabel: `Unit ${unitId}`, address: null };
+}
+
+function tenantList(tenants: TenantDto[], tenantIds: number[]): string[] {
+  return tenantIds.map((id) => tenants.find((tenant) => tenant.id === id)?.displayName ?? `Tenant ${id}`);
 }
 
 export function LeasesScreen({ call, callRaw, openRequest = 0 }: LeasesScreenProps) {
@@ -125,6 +121,8 @@ export function LeasesScreen({ call, callRaw, openRequest = 0 }: LeasesScreenPro
   const [panel, setPanel] = useState<Panel | null>(null);
   const [panelRefusal, setPanelRefusal] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [version, setVersion] = useState(0);
 
   const reload = useCallback(async () => {
     const [leases, properties, tenants] = await Promise.all([
@@ -133,6 +131,7 @@ export function LeasesScreen({ call, callRaw, openRequest = 0 }: LeasesScreenPro
       call("list_tenants"),
     ]);
     setRecords({ leases, properties, tenants });
+    setVersion((count) => count + 1);
   }, [call]);
 
   useEffect(() => {
@@ -184,6 +183,24 @@ export function LeasesScreen({ call, callRaw, openRequest = 0 }: LeasesScreenPro
   };
 
   const shown = records?.leases.filter((lease) => FILTERS[filter](lease.displayStatus)) ?? [];
+  const selected = shown.find((lease) => lease.id === selectedId) ?? shown[0];
+
+  const confirmationFor = (lease: LeaseRowDto) =>
+    discardingId === lease.id && lease.displayStatus === "Draft" ? (
+      <TypedConfirmation
+        wording={discardWording(lease.id)}
+        busy={busy}
+        onConfirm={() => change(() => call("discard_lease", { leaseId: lease.id }), discardRefusal)}
+        onBack={() => setDiscardingId(null)}
+      />
+    ) : cancellingId === lease.id && lease.displayStatus === "Signed" ? (
+      <TypedConfirmation
+        wording={cancelWording(lease.id)}
+        busy={busy}
+        onConfirm={() => change(() => call("cancel_lease", { leaseId: lease.id }))}
+        onBack={() => setCancellingId(null)}
+      />
+    ) : null;
 
   return (
     <section className="leases" aria-labelledby="leases-title">
@@ -215,49 +232,38 @@ export function LeasesScreen({ call, callRaw, openRequest = 0 }: LeasesScreenPro
               </button>
             ))}
           </div>
-          {shown.length === 0 ? (
+          {shown.length === 0 || !selected ? (
             <p className="leases-none">No leases match this filter.</p>
           ) : (
-            <table className="table" aria-label="Leases">
-              <thead>
-                <tr>
-                  <th>Unit</th>
-                  <th>Tenants</th>
-                  <th>Term</th>
-                  <th className="num">Rent</th>
-                  <th>Status</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
+            <div className="lease-browser">
+              <ul className="lease-list" aria-label="Leases">
                 {shown.map((lease) => (
-                  <LeaseRow
-                    key={lease.id}
-                    lease={lease}
-                    records={records}
-                    busy={busy}
-                    cancelling={cancellingId === lease.id}
-                    discarding={discardingId === lease.id}
-                    onSign={() => change(() => call("sign_lease", { leaseId: lease.id }))}
-                    onStartCancel={() => setCancellingId(lease.id)}
-                    onConfirmCancel={() => change(() => call("cancel_lease", { leaseId: lease.id }))}
-                    onKeep={() => setCancellingId(null)}
-                    onStartDiscard={() => setDiscardingId(lease.id)}
-                    onConfirmDiscard={() =>
-                      change(() => call("discard_lease", { leaseId: lease.id }), discardRefusal)
-                    }
-                    onKeepDraft={() => setDiscardingId(null)}
-                    onEnd={() => openPanel({ kind: "end", lease })}
-                    onChangeRent={() => openPanel({ kind: "changeRent", lease })}
-                    onRenew={() => openPanel({ kind: "renew", lease })}
-                    onSetTrackingStart={() => openPanel({ kind: "setTrackingStart", lease })}
-                    onRecordPayment={() => openPanel({ kind: "recordPayment", lease })}
-                    onLedger={() => openPanel({ kind: "ledger", lease })}
-                    onDocuments={() => openPanel({ kind: "documents", lease })}
-                  />
+                  <li key={lease.id}>
+                    <LeaseListItem
+                      lease={lease}
+                      records={records}
+                      selected={lease.id === selected.id}
+                      onSelect={() => setSelectedId(lease.id)}
+                    />
+                  </li>
                 ))}
-              </tbody>
-            </table>
+              </ul>
+              <LeaseDetail
+                key={selected.id}
+                lease={selected}
+                {...unitPlace(records.properties, selected.unitId)}
+                tenants={tenantList(records.tenants, selected.tenantIds)}
+                busy={busy}
+                confirmation={confirmationFor(selected)}
+                version={version}
+                call={call}
+                callRaw={callRaw}
+                onSign={() => change(() => call("sign_lease", { leaseId: selected.id }))}
+                onStartDiscard={() => setDiscardingId(selected.id)}
+                onStartCancel={() => setCancellingId(selected.id)}
+                onOpen={(kind) => openPanel({ kind, lease: selected })}
+              />
+            </div>
           )}
         </section>
       )}
@@ -361,220 +367,40 @@ export function LeasesScreen({ call, callRaw, openRequest = 0 }: LeasesScreenPro
           />
         </SlideOver>
       )}
-      {panel?.kind === "ledger" && (
-        <SlideOver title="Ledger" refusal={panelRefusal} onClose={closePanel}>
-          <LedgerPanel
-            call={call}
-            leaseId={panel.lease.id}
-            currency={panel.lease.currency}
-            onRefusal={setPanelRefusal}
-          />
-        </SlideOver>
-      )}
-      {panel?.kind === "documents" && (
-        <SlideOver title="Documents" refusal={panelRefusal} onClose={closePanel}>
-          <DocumentsPanel
-            call={call}
-            callRaw={callRaw}
-            entityKind="lease"
-            entityId={panel.lease.id}
-            onRefusal={setPanelRefusal}
-          />
-        </SlideOver>
-      )}
     </section>
   );
 }
 
-interface LeaseRowProps {
+interface LeaseListItemProps {
   lease: LeaseRowDto;
   records: Records;
-  busy: boolean;
-  cancelling: boolean;
-  discarding: boolean;
-  onSign: () => void;
-  onStartCancel: () => void;
-  onConfirmCancel: () => void;
-  onKeep: () => void;
-  onStartDiscard: () => void;
-  onConfirmDiscard: () => void;
-  onKeepDraft: () => void;
-  onEnd: () => void;
-  onChangeRent: () => void;
-  onRenew: () => void;
-  onSetTrackingStart: () => void;
-  onRecordPayment: () => void;
-  onLedger: () => void;
-  onDocuments: () => void;
+  selected: boolean;
+  onSelect: () => void;
 }
 
-function LeaseRow({
-  lease,
-  records,
-  busy,
-  cancelling,
-  discarding,
-  onSign,
-  onStartCancel,
-  onConfirmCancel,
-  onKeep,
-  onStartDiscard,
-  onConfirmDiscard,
-  onKeepDraft,
-  onEnd,
-  onChangeRent,
-  onRenew,
-  onSetTrackingStart,
-  onRecordPayment,
-  onLedger,
-  onDocuments,
-}: LeaseRowProps) {
+function LeaseListItem({ lease, records, selected, onSelect }: LeaseListItemProps) {
   const place = unitPlace(records.properties, lease.unitId);
-  const status = lease.isHoldover ? "Holdover" : lease.displayStatus;
+  const status = leaseStatusLabel(lease);
   return (
-    <tr aria-label={`Lease ${lease.id}`}>
-      <td className="strong">
-        {place.label}
-        {place.address && <small className="lease-address">{place.address}</small>}
-      </td>
-      <td>{tenantNames(records.tenants, lease.tenantIds)}</td>
-      <td className="muted">
-        {lease.start} – {lease.end}
-      </td>
-      <td className="num">{formatMinor(lease.currentRent, lease.currency)}</td>
-      <td>
-        <span className={`pill pill-${status.toLowerCase()}`}>{status}</span>
-        {lease.needsTrackingStart && <span className="pill pill-needs-tracking">Needs tracking start</span>}
-      </td>
-      <td className="num">
-        {discarding && lease.displayStatus === "Draft" ? (
-          <TypedConfirmation
-            wording={discardWording(lease.id)}
-            busy={busy}
-            onConfirm={onConfirmDiscard}
-            onBack={onKeepDraft}
-          />
-        ) : (
-          <>
-            {lease.needsTrackingStart && (
-              <button
-                type="button"
-                className="btn-small"
-                aria-label={`Set tracking start for lease ${lease.id}`}
-                disabled={busy}
-                onClick={onSetTrackingStart}
-              >
-                Set tracking start
-              </button>
-            )}
-            {lease.displayStatus === "Draft" && (
-              <>
-                <button
-                  type="button"
-                  className="btn-small"
-                  aria-label={`Sign lease ${lease.id}`}
-                  disabled={busy}
-                  onClick={onSign}
-                >
-                  Sign
-                </button>
-                <button
-                  type="button"
-                  className="btn-small ghost"
-                  aria-label={`Discard lease ${lease.id}`}
-                  disabled={busy}
-                  onClick={onStartDiscard}
-                >
-                  Discard
-                </button>
-              </>
-            )}
-            {lease.displayStatus === "Signed" &&
-              (cancelling ? (
-                <TypedConfirmation
-                  wording={cancelWording(lease.id)}
-                  busy={busy}
-                  onConfirm={onConfirmCancel}
-                  onBack={onKeep}
-                />
-              ) : (
-                <button
-                  type="button"
-                  className="btn-small ghost"
-                  aria-label={`Cancel lease ${lease.id}`}
-                  onClick={onStartCancel}
-                >
-                  Cancel
-                </button>
-              ))}
-            {lease.displayStatus === "Active" && (
-              <>
-                {lease.hasPendingRenewal ? (
-                  <span className="lease-note">Renewal pending</span>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn-small ghost"
-                    aria-label={`Renew lease ${lease.id}`}
-                    disabled={busy}
-                    onClick={onRenew}
-                  >
-                    Renew
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className="btn-small ghost"
-                  aria-label={`End lease ${lease.id}`}
-                  disabled={busy}
-                  onClick={onEnd}
-                >
-                  End
-                </button>
-              </>
-            )}
-            {canRecordPayment(lease) && (
-              <button
-                type="button"
-                className="btn-small"
-                aria-label={`Record payment for lease ${lease.id}`}
-                disabled={busy}
-                onClick={onRecordPayment}
-              >
-                Record payment
-              </button>
-            )}
-            {RENT_CHANGEABLE.has(lease.displayStatus) && (
-              <button
-                type="button"
-                className="btn-small ghost"
-                aria-label={`Change rent for lease ${lease.id}`}
-                disabled={busy}
-                onClick={onChangeRent}
-              >
-                Change rent
-              </button>
-            )}
-            <button
-              type="button"
-              className="btn-small ghost"
-              aria-label={`Ledger for lease ${lease.id}`}
-              onClick={onLedger}
-            >
-              Ledger
-            </button>
-            <button
-              type="button"
-              className="btn-small ghost"
-              aria-label={`Documents for lease ${lease.id}`}
-              onClick={onDocuments}
-            >
-              Documents
-            </button>
-          </>
-        )}
-      </td>
-    </tr>
+    <button
+      type="button"
+      className="lease-list-item"
+      aria-label={`Lease ${lease.id}`}
+      aria-pressed={selected}
+      onClick={onSelect}
+    >
+      <span className="lease-list-line">
+        <span className="lease-list-unit">
+          {place.unitLabel}
+          {lease.needsTrackingStart && <span className="lease-list-attention" title="Needs tracking start" />}
+        </span>
+        <span className="lease-list-rent">{formatMinor(lease.currentRent, lease.currency)}</span>
+      </span>
+      <span className="lease-list-line">
+        <span className="lease-list-tenants">{tenantNames(records.tenants, lease.tenantIds)}</span>
+        <span className={`lease-list-status status-${status.toLowerCase()}`}>{status}</span>
+      </span>
+    </button>
   );
 }
 

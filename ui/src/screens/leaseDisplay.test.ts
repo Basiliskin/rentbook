@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import type { LeaseDisplayStatus, LeaseRowDto, PropertyDto, TenantDto } from "../ipc/contract";
-import { currentLeaseCount, tenantNames, unitName, unitStatus } from "./leaseDisplay";
+import { currentLeaseCount, formatDay, tenantNames, termRemaining, unitName, unitStatus } from "./leaseDisplay";
 
 const PROPERTIES: PropertyDto[] = [
   {
@@ -135,4 +135,20 @@ describe("currentLeaseCount", () => {
   test("a tenant on no leases has zero", () => {
     expect(currentLeaseCount(3, [lease("Active")])).toBe(0);
   });
+});
+
+test("formatDay writes an ISO day as day, short month and year", () => {
+  expect(formatDay("2026-06-01")).toBe("1 Jun 2026");
+  expect(formatDay("2027-12-31")).toBe("31 Dec 2027");
+});
+
+test.each([
+  ["2026-05-20", "starts 1 Jun 2026"],
+  ["2026-06-01", "11 months left"],
+  ["2027-04-15", "1 month left"],
+  ["2027-05-02", "ends this month"],
+  ["2027-06-01", "term over"],
+])("termRemaining on %s says '%s'", (today, text) => {
+  const [year, month, day] = today.split("-").map(Number);
+  expect(termRemaining("2026-06-01", "2027-05-31", new Date(year, month - 1, day))).toBe(text);
 });

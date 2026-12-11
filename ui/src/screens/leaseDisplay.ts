@@ -43,3 +43,22 @@ export function currentLeaseCount(tenantId: number, leases: LeaseRowDto[]): numb
     (lease) => lease.tenantIds.includes(tenantId) && CURRENT_STATUSES.has(lease.displayStatus),
   ).length;
 }
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** Formats an ISO day such as "2026-06-01" as "1 Jun 2026". */
+export function formatDay(iso: string): string {
+  const [year, month, day] = iso.split("-").map(Number);
+  return `${day} ${MONTHS[month - 1]} ${year}`;
+}
+
+/** Says where today sits in a lease term: "starts 1 Jun 2026", "5 months left", "ends this month" or "term over". */
+export function termRemaining(start: string, end: string, today: Date): string {
+  const todayIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
+  if (todayIso < start) return `starts ${formatDay(start)}`;
+  if (todayIso > end) return "term over";
+  const [endYear, endMonth] = end.split("-").map(Number);
+  const months = (endYear - today.getFullYear()) * 12 + (endMonth - 1 - today.getMonth());
+  if (months === 0) return "ends this month";
+  return months === 1 ? "1 month left" : `${months} months left`;
+}
