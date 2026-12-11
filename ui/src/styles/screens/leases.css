@@ -155,39 +155,6 @@
   color: var(--warn);
 }
 
-.tracking-start {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 0.75rem;
-  margin: 0;
-  padding: 0;
-  border: 0;
-}
-
-.tracking-start legend {
-  margin-bottom: 0.35rem;
-  color: var(--ink-2);
-  font-size: 0.82rem;
-  font-weight: 500;
-}
-
-.tracking-start-side {
-  display: flex;
-  gap: 1rem;
-}
-
-.slide-over-form .tracking-start-side label {
-  flex-direction: row;
-  align-items: center;
-  gap: 0.4rem;
-  color: var(--ink);
-  font-size: 0.9rem;
-}
-
-.slide-over-form .tracking-start-side input {
-  padding: 0;
-}
-
 .post-rent {
   display: flex;
   align-items: center;
@@ -437,4 +404,51 @@
   background: var(--bad-soft);
   color: var(--bad);
   font-size: 0.88rem;
+}
+
+.slide-over:has(.draft-lease) {
+  width: min(520px, 94vw);
+}
+
+.draft-lease {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  padding: 1.25rem 1.5rem 1.5rem;
+}
+
+.draft-lease-section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.draft-lease-section h3 {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.draft-lease-section h3 span {
+  display: inline-grid;
+  place-items: center;
+  width: 1.4rem;
+  height: 1.4rem;
+  border-radius: 50%;
+  background: var(--ink);
+  color: white;
+  font-size: 0.72rem;
+}
+
+.draft-lease .leases-form-actions {
+  padding-top: 1rem;
+  border-top: 1px solid var(--line);
+}
+
+.tracking-balance {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
 }

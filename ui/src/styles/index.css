@@ -2,6 +2,8 @@
 @import "./base.css";
 @import "./components/buttons.css";
 @import "./components/slide-over.css";
+@import "./components/forms.css";
+@import "./components/tenant-picker.css";
 @import "./components/card.css";
 @import "./components/table.css";
 @import "./components/pill.css";

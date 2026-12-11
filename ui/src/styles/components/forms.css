@@ -1,0 +1,157 @@
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+  color: var(--ink-2);
+  font-size: 0.82rem;
+  font-weight: 500;
+}
+
+.form-label {
+  color: var(--ink-2);
+}
+
+.form-field input:not([type="checkbox"], [type="radio"]),
+.form-field select {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: white;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.92rem;
+  font-weight: 400;
+}
+
+.form-field input:focus,
+.form-field select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.form-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.form-hint {
+  color: var(--ink-3);
+  font-size: 0.78rem;
+  font-weight: 400;
+}
+
+.form-lead {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 0.88rem;
+}
+
+.form-note {
+  margin: 0;
+  padding: 0.7rem 0.9rem;
+  border-radius: 10px;
+  background: var(--ok-soft);
+  color: var(--ok);
+  font-size: 0.86rem;
+}
+
+.input-affix {
+  position: relative;
+}
+
+.form-field .input-affix input {
+  padding-right: 3.5rem;
+}
+
+.input-affix span {
+  position: absolute;
+  top: 50%;
+  right: 0.75rem;
+  color: var(--ink-3);
+  font-size: 0.82rem;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+
+.form-shortcuts {
+  display: flex;
+  gap: 0.35rem;
+  margin-top: -0.35rem;
+}
+
+.form-shortcuts button {
+  padding: 0.2rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: white;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 0.76rem;
+  cursor: pointer;
+}
+
+.form-shortcuts button:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.form-shortcuts button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.choice-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.choice-cards legend {
+  margin-bottom: 0.45rem;
+  color: var(--ink);
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.choice-cards .choice-card {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 0.6rem;
+  padding: 0.65rem 0.8rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.choice-cards .choice-card:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.choice-card input {
+  margin-top: 0.2rem;
+}
+
+.choice-card strong {
+  display: block;
+  color: var(--ink);
+  font-size: 0.88rem;
+}
+
+.choice-card small {
+  display: block;
+  margin-top: 0.15rem;
+  color: var(--ink-2);
+  font-size: 0.8rem;
+  font-weight: 400;
+}

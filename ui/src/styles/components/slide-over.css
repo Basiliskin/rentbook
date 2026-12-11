@@ -81,9 +81,6 @@
 .slide-over-form input,
 .slide-over-form select,
 .slide-over-form textarea {
-  box-sizing: border-box;
-  width: 100%;
-  min-width: 0;
   padding: 0.6rem 0.75rem;
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -104,4 +101,12 @@
   padding: 0.85rem 1rem;
   border-radius: 10px;
   background: var(--bg);
+}
+
+.slide-over-form input:not([type="checkbox"], [type="radio"]),
+.slide-over-form select,
+.slide-over-form textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
 }

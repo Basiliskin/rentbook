@@ -270,6 +270,7 @@ export function LeasesScreen({ call, callRaw, openRequest = 0 }: LeasesScreenPro
       {panel?.kind === "draft" && records && (
         <SlideOver title="Draft lease" refusal={panelRefusal} onClose={closePanel}>
           <DraftLeaseForm
+            currency={records.leases[0]?.currency}
             properties={records.properties}
             tenants={records.tenants}
             busy={busy}

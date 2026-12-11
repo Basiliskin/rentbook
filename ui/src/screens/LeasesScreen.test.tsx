@@ -4,7 +4,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { CommandName, LeaseRowDto } from "../ipc/contract";
 import type { Call } from "../ipc/invoke";
 import { LeasesScreen } from "./LeasesScreen";
-import { type Answer, callsOf, fakeCall, lease, listedLeaseIds, noRawCall, openLease } from "./leaseFixture";
+import { type Answer, callsOf, chooseTenant, fakeCall, lease, listedLeaseIds, noRawCall, openLease } from "./leaseFixture";
 import { toMinorUnits } from "./money";
 
 afterEach(cleanup);
@@ -43,9 +43,9 @@ async function fillDraft(rent: string) {
   await openDraft();
   const form = await screen.findByRole("form", { name: "Draft lease" });
   fireEvent.change(within(form).getByLabelText("Unit"), { target: { value: "11" } });
-  fireEvent.click(within(form).getByLabelText("Omer Cohen"));
-  type(within(form).getByLabelText("Start date"), "2026-06-01");
-  type(within(form).getByLabelText("End date"), "2027-05-31");
+  chooseTenant(form, "Omer Cohen");
+  type(within(form).getByLabelText("Start date"), "2030-06-01");
+  type(within(form).getByLabelText("End date"), "2031-05-31");
   type(within(form).getByLabelText("Monthly rent"), rent);
   type(within(form).getByLabelText("Due day of the month"), "5");
   type(within(form).getByLabelText("Deposit"), "9000");
@@ -90,14 +90,56 @@ test("the draft form offers units from list_properties and tenants from list_ten
 
   expect(call).toHaveBeenCalledWith("list_properties");
   expect(call).toHaveBeenCalledWith("list_tenants");
-  const options = within(within(form).getByLabelText("Unit")).getAllByRole("option");
-  expect(options.map((option) => option.textContent)).toEqual([
-    "Choose a unit",
-    "Invented St 1, Haifa, IL — A",
-    "Invented St 1, Haifa, IL — B",
-  ]);
-  expect(within(form).getByLabelText("Dana Levi")).not.toBeNull();
-  expect(within(form).getByLabelText("Omer Cohen")).not.toBeNull();
+  const unit = within(form).getByLabelText("Unit");
+  expect(within(unit).getAllByRole("option").map((option) => option.textContent)).toEqual(["Choose a unit", "A", "B"]);
+  expect(within(unit).getByRole("group", { name: "Invented St 1, Haifa, IL" })).not.toBeNull();
+
+  fireEvent.focus(within(form).getByLabelText("Find a tenant"));
+  const matches = within(form).getByRole("list", { name: "Matching tenants" });
+  expect(within(matches).getAllByRole("button")).toHaveLength(2);
+  expect(within(matches).getByRole("button", { name: "Dana Levi" })).not.toBeNull();
+  expect(within(matches).getByRole("button", { name: "Omer Cohen" })).not.toBeNull();
+});
+
+test("the tenant search narrows by name, adds on Enter, and a chosen tenant can be removed", async () => {
+  renderLeases([[]]);
+  const form = within(await openDraft()).getByRole("form", { name: "Draft lease" });
+  const search = within(form).getByLabelText("Find a tenant");
+  fireEvent.focus(search);
+  type(search, "oMe");
+  const matches = within(form).getByRole("list", { name: "Matching tenants" });
+  expect(within(matches).getAllByRole("button")).toHaveLength(1);
+  expect(within(matches).getByRole("button", { name: "Omer Cohen" })).not.toBeNull();
+
+  fireEvent.keyDown(search, { key: "Enter" });
+  const chosen = within(form).getByRole("list", { name: "Chosen tenants" });
+  expect(within(chosen).getByText("Omer Cohen")).not.toBeNull();
+  expect((search as HTMLInputElement).value).toBe("");
+
+  fireEvent.click(within(chosen).getByRole("button", { name: "Remove Omer Cohen" }));
+  expect(within(form).queryByRole("list", { name: "Chosen tenants" })).toBeNull();
+});
+
+test("a start date fills in a one-year end and the due day; the shortcuts change the term", async () => {
+  renderLeases([[]]);
+  const form = within(await openDraft()).getByRole("form", { name: "Draft lease" });
+  type(within(form).getByLabelText("Start date"), "2030-03-15");
+
+  expect((within(form).getByLabelText("End date") as HTMLInputElement).value).toBe("2031-03-14");
+  expect((within(form).getByLabelText("Due day of the month") as HTMLInputElement).value).toBe("15");
+  fireEvent.click(within(form).getByRole("button", { name: "2 years" }));
+  expect((within(form).getByLabelText("End date") as HTMLInputElement).value).toBe("2032-03-14");
+  expect(within(form).getByText(/Starts in the future: billing begins on 15 Mar 2030/)).not.toBeNull();
+  expect(within(form).queryByText("Before Rentbook")).toBeNull();
+});
+
+test("the deposit shortcuts multiply the typed rent", async () => {
+  renderLeases([[]]);
+  const form = within(await openDraft()).getByRole("form", { name: "Draft lease" });
+  type(within(form).getByLabelText("Monthly rent"), "4500");
+  fireEvent.click(within(form).getByRole("button", { name: "2× rent" }));
+
+  expect((within(form).getByLabelText("Deposit") as HTMLInputElement).value).toBe("9000.00");
 });
 
 test("drafting sends typed amounts as integer minor units and shows the refreshed list", async () => {
@@ -115,8 +157,8 @@ test("drafting sends typed amounts as integer minor units and shows the refreshe
     terms: {
       unitId: 11,
       tenantIds: [2],
-      start: "2026-06-01",
-      end: "2027-05-31",
+      start: "2030-06-01",
+      end: "2031-05-31",
       rent: 450050,
       dueDay: 5,
       deposit: 900000,

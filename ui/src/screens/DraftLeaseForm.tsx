@@ -1,52 +1,91 @@
-import { useState, type FormEvent } from "react";
+import { useId, useState, type FormEvent, type ReactNode } from "react";
 import type { DraftLeaseTerms, PropertyDto, TenantDto } from "../ipc/contract";
-import { unitName } from "./leaseDisplay";
+import { formatAddress } from "./address";
+import { formatDay } from "./leaseDisplay";
 import { toMinorUnits } from "./money";
-import { NO_TRACKING_START, OPENING_BALANCE_HINT, openingBalanceMinor, TrackingStartFields } from "./TrackingStartForm";
+import { TenantPicker } from "./TenantPicker";
+import { ALL_SQUARE, OPENING_BALANCE_HINT, openingBalanceMinor, OpeningBalanceFields } from "./TrackingStartForm";
 
 interface DraftLeaseFormProps {
   properties: PropertyDto[];
   tenants: TenantDto[];
+  /** The installation currency, shown next to amounts when known. */
+  currency?: string;
+  /** Today as ISO `YYYY-MM-DD`; a lease starting before it is asked where things stood. */
+  today?: string;
   busy: boolean;
   onInvalid: (message: string) => void;
   onSubmit: (terms: DraftLeaseTerms) => void;
   onCancel: () => void;
 }
 
-export function DraftLeaseForm({ properties, tenants, busy, onInvalid, onSubmit, onCancel }: DraftLeaseFormProps) {
+type RecordsFrom = "thisMonth" | "leaseStart";
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+export function localToday(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}
+
+/** The day before the same date `months` later: a 12-month lease from 1 Jun 2026 ends 31 May 2027. */
+export function termEnd(start: string, months: number): string {
+  const [year, month, day] = start.split("-").map(Number);
+  const end = new Date(year, month - 1 + months, day - 1);
+  return `${end.getFullYear()}-${pad(end.getMonth() + 1)}-${pad(end.getDate())}`;
+}
+
+const TERMS: [number, string][] = [
+  [6, "6 months"],
+  [12, "1 year"],
+  [24, "2 years"],
+];
+
+export function DraftLeaseForm({
+  properties,
+  tenants,
+  currency,
+  today = localToday(),
+  busy,
+  onInvalid,
+  onSubmit,
+  onCancel,
+}: DraftLeaseFormProps) {
   const [unitId, setUnitId] = useState("");
   const [tenantIds, setTenantIds] = useState<number[]>([]);
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
+  const [endChosen, setEndChosen] = useState(false);
   const [rent, setRent] = useState("");
   const [dueDay, setDueDay] = useState("1");
-  const [deposit, setDeposit] = useState("0");
-  const [tracking, setTracking] = useState(NO_TRACKING_START);
+  const [dueDayChosen, setDueDayChosen] = useState(false);
+  const [deposit, setDeposit] = useState("");
+  const [recordsFrom, setRecordsFrom] = useState<RecordsFrom>("thisMonth");
+  const [balance, setBalance] = useState(ALL_SQUARE);
+  const recordsName = useId();
 
-  const toggleTenant = (tenantId: number) =>
-    setTenantIds((chosen) =>
-      chosen.includes(tenantId) ? chosen.filter((id) => id !== tenantId) : [...chosen, tenantId],
-    );
+  const startedAlready = start !== "" && start < today;
+  const firstOfThisMonth = `${today.slice(0, 8)}01`;
+  const thisMonthStart = start > firstOfThisMonth ? start : firstOfThisMonth;
+  const trackingStart = recordsFrom === "leaseStart" ? start : thisMonthStart;
+  const rentMinor = toMinorUnits(rent);
+
+  const chooseStart = (value: string) => {
+    setStart(value);
+    if (!value) return;
+    if (!endChosen) setEnd(termEnd(value, 12));
+    if (!dueDayChosen) setDueDay(String(Math.min(28, Number(value.slice(8)))));
+  };
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    const rentMinor = toMinorUnits(rent);
-    const depositMinor = toMinorUnits(deposit);
-    const openingBalance = openingBalanceMinor(tracking);
+    const depositMinor = deposit.trim() === "" ? 0 : toMinorUnits(deposit);
     if (unitId === "" || tenantIds.length === 0) {
       onInvalid("Choose a unit and at least one tenant.");
       return;
     }
     if (rentMinor === null || depositMinor === null) {
       onInvalid("Enter rent and deposit as plain amounts such as 4500 or 4500.50.");
-      return;
-    }
-    if (openingBalance === null) {
-      onInvalid(OPENING_BALANCE_HINT);
-      return;
-    }
-    if (openingBalance !== undefined && tracking.trackingStart === "") {
-      onInvalid("Choose the tracking start the opening balance is carried in on.");
       return;
     }
     const terms: DraftLeaseTerms = {
@@ -58,76 +97,163 @@ export function DraftLeaseForm({ properties, tenants, busy, onInvalid, onSubmit,
       dueDay: Number(dueDay),
       deposit: depositMinor,
     };
-    if (tracking.trackingStart !== "") terms.trackingStart = tracking.trackingStart;
-    if (openingBalance !== undefined) terms.openingBalance = openingBalance;
+    if (startedAlready) {
+      const openingBalance = openingBalanceMinor(balance);
+      if (openingBalance === null) {
+        onInvalid(OPENING_BALANCE_HINT);
+        return;
+      }
+      terms.trackingStart = trackingStart;
+      terms.openingBalance = openingBalance;
+    }
     onSubmit(terms);
   };
 
+  const recordOptions: [RecordsFrom, string, string][] = [
+    [
+      "thisMonth",
+      `From ${formatDay(thisMonthStart)}`,
+      "Easiest. Tell Rentbook where the money stood on that day; it bills from there.",
+    ],
+    [
+      "leaseStart",
+      `From the lease start, ${start ? formatDay(start) : ""}`,
+      "Rentbook bills every month since the start; you then record every payment made since then.",
+    ],
+  ];
+
   return (
-    <form className="slide-over-form" aria-label="Draft lease" onSubmit={submit}>
-      <label className="span2">
-        Unit
-        <select value={unitId} onChange={(event) => setUnitId(event.target.value)}>
-          <option value="">Choose a unit</option>
-          {properties.flatMap((property) =>
-            property.units.map((unit) => (
-              <option key={unit.id} value={unit.id}>
-                {unitName(properties, unit.id)}
-              </option>
-            )),
+    <form className="draft-lease" aria-label="Draft lease" onSubmit={submit}>
+      <Section number={1} title="Unit & tenants">
+        <Field label="Unit">
+          {(id) => (
+            <select id={id} value={unitId} onChange={(event) => setUnitId(event.target.value)}>
+              <option value="">Choose a unit</option>
+              {properties.map((property) => (
+                <optgroup key={property.id} label={formatAddress(property.address)}>
+                  {property.units.map((unit) => (
+                    <option key={unit.id} value={unit.id}>
+                      {unit.label}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
           )}
-        </select>
-      </label>
-      <fieldset className="leases-tenants span2">
-        <legend>Tenants</legend>
-        {tenants.length === 0 && <p>Add a tenant first.</p>}
-        {tenants.map((tenant) => (
-          <label key={tenant.id}>
-            <input
-              type="checkbox"
-              checked={tenantIds.includes(tenant.id)}
-              onChange={() => toggleTenant(tenant.id)}
-            />
-            {tenant.displayName}
-          </label>
-        ))}
-      </fieldset>
-      <label>
-        Monthly rent
-        <input inputMode="decimal" value={rent} onChange={(event) => setRent(event.target.value)} />
-      </label>
-      <label>
-        Deposit
-        <input
-          inputMode="decimal"
-          value={deposit}
-          onChange={(event) => setDeposit(event.target.value)}
-        />
-      </label>
-      <label>
-        Start date
-        <input type="date" value={start} onChange={(event) => setStart(event.target.value)} />
-      </label>
-      <label>
-        End date
-        <input type="date" value={end} onChange={(event) => setEnd(event.target.value)} />
-      </label>
-      <label>
-        Due day of the month
-        <input
-          type="number"
-          min={1}
-          max={28}
-          value={dueDay}
-          onChange={(event) => setDueDay(event.target.value)}
-        />
-      </label>
-      <TrackingStartFields
-        legend="Already running before Rentbook? (optional)"
-        values={tracking}
-        onChange={setTracking}
-      />
-      <div className="leases-form-actions span2">
+        </Field>
+        <div className="form-field">
+          <span className="form-label">Tenants</span>
+          <TenantPicker tenants={tenants} chosen={tenantIds} onChange={setTenantIds} />
+        </div>
+      </Section>
+
+      <Section number={2} title="Term">
+        <div className="form-row">
+          <Field label="Start date">
+            {(id) => <input id={id} type="date" value={start} onChange={(event) => chooseStart(event.target.value)} />}
+          </Field>
+          <Field label="End date">
+            {(id) => (
+              <input
+                id={id}
+                type="date"
+                value={end}
+                onChange={(event) => {
+                  setEndChosen(true);
+                  setEnd(event.target.value);
+                }}
+              />
+            )}
+          </Field>
+        </div>
+        <div className="form-shortcuts" role="group" aria-label="Term shortcuts">
+          {TERMS.map(([months, label]) => (
+            <button
+              key={months}
+              type="button"
+              disabled={!start}
+              onClick={() => {
+                setEndChosen(true);
+                setEnd(termEnd(start, months));
+              }}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      </Section>
+
+      <Section number={3} title="Money">
+        <div className="form-row">
+          <Field label="Monthly rent" currency={currency}>
+            {(id) => <input id={id} inputMode="decimal" value={rent} onChange={(event) => setRent(event.target.value)} />}
+          </Field>
+          <Field label="Due day of the month">
+            {(id) => (
+              <input
+                id={id}
+                type="number"
+                min={1}
+                max={28}
+                value={dueDay}
+                onChange={(event) => {
+                  setDueDayChosen(true);
+                  setDueDay(event.target.value);
+                }}
+              />
+            )}
+          </Field>
+        </div>
+        <Field label="Deposit" currency={currency} hint="Optional — leave empty for no deposit.">
+          {(id) => (
+            <input id={id} inputMode="decimal" value={deposit} onChange={(event) => setDeposit(event.target.value)} />
+          )}
+        </Field>
+        {rentMinor !== null && rentMinor > 0 && (
+          <div className="form-shortcuts" role="group" aria-label="Deposit shortcuts">
+            {[1, 2, 3].map((months) => (
+              <button key={months} type="button" onClick={() => setDeposit(((rentMinor * months) / 100).toFixed(2))}>
+                {months}× rent
+              </button>
+            ))}
+          </div>
+        )}
+      </Section>
+
+      {startedAlready ? (
+        <Section number={4} title="Before Rentbook">
+          <p className="form-lead">
+            This lease started on {formatDay(start)}, before today, so Rentbook needs to know where things stood.
+          </p>
+          <fieldset className="choice-cards">
+            <legend>Where should Rentbook's records for this lease begin?</legend>
+            {recordOptions.map(([value, title, help]) => (
+              <label key={value} className="choice-card">
+                <input
+                  type="radio"
+                  name={recordsName}
+                  checked={recordsFrom === value}
+                  onChange={() => setRecordsFrom(value)}
+                />
+                <span>
+                  <strong>{title}</strong>
+                  <small>{help}</small>
+                </span>
+              </label>
+            ))}
+          </fieldset>
+          <OpeningBalanceFields asOf={formatDay(trackingStart)} currency={currency} values={balance} onChange={setBalance} />
+        </Section>
+      ) : (
+        start && (
+          <p className="form-note">
+            Starts {start === today ? "today" : "in the future"}: billing begins on {formatDay(start)}. Nothing else to
+            set up.
+          </p>
+        )
+      )}
+
+      <div className="leases-form-actions">
         <button type="submit" className="btn-primary" disabled={busy}>
           Save draft
         </button>
@@ -136,5 +262,44 @@ export function DraftLeaseForm({ properties, tenants, busy, onInvalid, onSubmit,
         </button>
       </div>
     </form>
+  );
+}
+
+function Section({ number, title, children }: { number: number; title: string; children: ReactNode }) {
+  const headingId = useId();
+  return (
+    <section className="draft-lease-section" aria-labelledby={headingId}>
+      <h3 id={headingId}>
+        <span aria-hidden="true">{number}</span>
+        {title}
+      </h3>
+      {children}
+    </section>
+  );
+}
+
+interface FieldProps {
+  label: string;
+  currency?: string;
+  hint?: string;
+  children: (id: string) => ReactNode;
+}
+
+/** A labelled field; the currency sits beside the input, outside the label, so the label reads as just its name. */
+function Field({ label, currency, hint, children }: FieldProps) {
+  const id = useId();
+  return (
+    <div className="form-field">
+      <label htmlFor={id}>{label}</label>
+      {currency ? (
+        <div className="input-affix">
+          {children(id)}
+          <span aria-hidden="true">{currency}</span>
+        </div>
+      ) : (
+        children(id)
+      )}
+      {hint && <small className="form-hint">{hint}</small>}
+    </div>
   );
 }

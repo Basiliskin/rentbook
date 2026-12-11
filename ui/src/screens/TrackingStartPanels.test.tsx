@@ -2,8 +2,9 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, expect, test, vi } from "vitest";
 import type { CommandName, LeaseRowDto } from "../ipc/contract";
 import type { Call } from "../ipc/invoke";
+import { localToday } from "./DraftLeaseForm";
 import { LeasesScreen } from "./LeasesScreen";
-import { type Answer, callsOf, fakeCall, lease, noRawCall, openLease } from "./leaseFixture";
+import { type Answer, callsOf, chooseTenant, fakeCall, lease, noRawCall, openLease } from "./leaseFixture";
 
 afterEach(cleanup);
 
@@ -19,17 +20,19 @@ const type = (field: HTMLElement, value: string) => fireEvent.change(field, { ta
 const HELD = lease({ id: 4, displayStatus: "Active", needsTrackingStart: true });
 const TRACKED = lease({ id: 5, displayStatus: "Active", needsTrackingStart: false });
 
-async function fillDraft(tracking: { start?: string; amount?: string; side?: "Owed" | "Credit" } = {}) {
+type Side = "Were all square" | "Owed me money" | "Had paid ahead";
+
+/** A lease that started on 2024-06-01, long before any day these tests run. */
+async function fillDraft(before: { from?: "lease start"; side?: Side; amount?: string } = {}) {
   const form = await screen.findByRole("form", { name: "Draft lease" });
   fireEvent.change(within(form).getByLabelText("Unit"), { target: { value: "11" } });
-  fireEvent.click(within(form).getByLabelText("Omer Cohen"));
+  chooseTenant(form, "Omer Cohen");
   type(within(form).getByLabelText("Start date"), "2024-06-01");
   type(within(form).getByLabelText("End date"), "2027-05-31");
   type(within(form).getByLabelText("Monthly rent"), "4500");
-  type(within(form).getByLabelText("Deposit"), "9000");
-  if (tracking.start) type(within(form).getByLabelText("Tracking start"), tracking.start);
-  if (tracking.amount) type(within(form).getByLabelText("Opening balance"), tracking.amount);
-  if (tracking.side) fireEvent.click(within(form).getByLabelText(tracking.side));
+  if (before.from) fireEvent.click(within(form).getByLabelText(/From the lease start/));
+  if (before.side) fireEvent.click(within(form).getByLabelText(new RegExp(before.side)));
+  if (before.amount !== undefined) type(within(form).getByLabelText(/How much/), before.amount);
   return form;
 }
 
@@ -38,51 +41,55 @@ async function draftedTerms(call: ReturnType<typeof fakeCall>) {
   return (callsOf(call, "draft_lease")[0][1] as { terms: Record<string, unknown> }).terms;
 }
 
-test.each([
-  ["500", "Owed", 50000],
-  ["500", "Credit", -50000],
-  ["0", "Owed", 0],
-  ["0", "Credit", 0],
-] as const)("'%s' %s is sent as opening balance %i with the tracking start", async (amount, side, minor) => {
+test("a lease that already started asks where records begin; by default from this month, all square", async () => {
   const call = renderLeases([[]], { draft_lease: () => Promise.resolve(1) });
-  fireEvent.submit(await fillDraft({ start: "2026-11-01", amount, side }));
+  const form = await fillDraft();
+  expect(within(form).getByRole("heading", { name: /Before Rentbook/ })).not.toBeNull();
+  expect(within(form).queryByLabelText(/How much/)).toBeNull();
+  fireEvent.submit(form);
 
   const terms = await draftedTerms(call);
-  expect(terms.trackingStart).toBe("2026-11-01");
-  expect(terms.openingBalance).toBe(minor);
+  expect(terms.trackingStart).toBe(`${localToday().slice(0, 8)}01`);
+  expect(terms.openingBalance).toBe(0);
 });
 
-test("with both tracking fields blank the draft carries neither key", async () => {
+test.each([
+  ["Owed me money", "500", 50000],
+  ["Had paid ahead", "500", -50000],
+  ["Owed me money", "0", 0],
+] as const)("'%s' of %s is sent as opening balance %i", async (side, amount, minor) => {
   const call = renderLeases([[]], { draft_lease: () => Promise.resolve(1) });
-  fireEvent.submit(await fillDraft());
+  fireEvent.submit(await fillDraft({ side, amount }));
+
+  expect((await draftedTerms(call)).openingBalance).toBe(minor);
+});
+
+test("records from the lease start send the lease start as the tracking start", async () => {
+  const call = renderLeases([[]], { draft_lease: () => Promise.resolve(1) });
+  fireEvent.submit(await fillDraft({ from: "lease start", side: "Owed me money", amount: "120.50" }));
+
+  const terms = await draftedTerms(call);
+  expect(terms.trackingStart).toBe("2024-06-01");
+  expect(terms.openingBalance).toBe(12050);
+});
+
+test("a lease starting in the future asks nothing about before Rentbook and carries neither key", async () => {
+  const call = renderLeases([[]], { draft_lease: () => Promise.resolve(1) });
+  const form = await fillDraft();
+  type(within(form).getByLabelText("Start date"), "2099-06-01");
+  expect(within(form).queryByRole("heading", { name: /Before Rentbook/ })).toBeNull();
+  fireEvent.submit(form);
 
   const terms = await draftedTerms(call);
   expect("trackingStart" in terms).toBe(false);
   expect("openingBalance" in terms).toBe(false);
 });
 
-test("a tracking start without an amount is sent alone", async () => {
+test.each(["-500", "1,000", "abc", "5.555", ""])("an amount of '%s' is refused before anything is sent", async (amount) => {
   const call = renderLeases([[]], { draft_lease: () => Promise.resolve(1) });
-  fireEvent.submit(await fillDraft({ start: "2026-11-01" }));
+  fireEvent.submit(await fillDraft({ side: "Had paid ahead", amount }));
 
-  const terms = await draftedTerms(call);
-  expect(terms.trackingStart).toBe("2026-11-01");
-  expect("openingBalance" in terms).toBe(false);
-});
-
-test.each(["-500", "1,000", "abc", "5.555"])("an opening balance of '%s' is refused before anything is sent", async (amount) => {
-  const call = renderLeases([[]], { draft_lease: () => Promise.resolve(1) });
-  fireEvent.submit(await fillDraft({ start: "2026-11-01", amount, side: "Credit" }));
-
-  expect((await screen.findByRole("alert")).textContent).toMatch(/opening balance as a plain amount/);
-  expect(callsOf(call, "draft_lease")).toHaveLength(0);
-});
-
-test("an opening balance without a tracking start is refused before anything is sent", async () => {
-  const call = renderLeases([[]], { draft_lease: () => Promise.resolve(1) });
-  fireEvent.submit(await fillDraft({ amount: "500" }));
-
-  expect((await screen.findByRole("alert")).textContent).toMatch(/Choose the tracking start/);
+  expect((await screen.findByRole("alert")).textContent).toMatch(/plain amount/);
   expect(callsOf(call, "draft_lease")).toHaveLength(0);
 });
 
@@ -90,7 +97,7 @@ test("a tracking start Rust refuses on the draft shows its own message", async (
   renderLeases([[]], {
     draft_lease: () => Promise.reject({ kind: "TrackingStartBeforeTermStart", message: "raw text from Rust" }),
   });
-  fireEvent.submit(await fillDraft({ start: "2024-01-01" }));
+  fireEvent.submit(await fillDraft({ from: "lease start" }));
 
   const alert = await screen.findByRole("alert");
   expect(alert.textContent).toMatch(/cannot be before the lease starts/);
@@ -117,10 +124,12 @@ async function openSetTrackingStart() {
   return screen.getByRole("dialog", { name: "Set tracking start" });
 }
 
-function submitTracking(dialog: HTMLElement, start: string, amount = "", side: "Owed" | "Credit" = "Owed") {
-  type(within(dialog).getByLabelText("Tracking start"), start);
-  if (amount) type(within(dialog).getByLabelText("Opening balance"), amount);
-  fireEvent.click(within(dialog).getByLabelText(side));
+function submitTracking(dialog: HTMLElement, start: string, amount = "", side: Side = "Owed me money") {
+  type(within(dialog).getByLabelText("Rentbook's records begin on"), start);
+  if (amount) {
+    fireEvent.click(within(dialog).getByLabelText(new RegExp(side)));
+    type(within(dialog).getByLabelText(/How much/), amount);
+  }
   fireEvent.submit(within(dialog).getByRole("form", { name: "Set tracking start" }));
 }
 
@@ -129,8 +138,8 @@ test("the panel sends the lease, tracking start and signed opening balance, then
     set_tracking_start: () => Promise.resolve(undefined),
   });
   const dialog = await openSetTrackingStart();
-  expect(within(dialog).getByText("2026-06-01")).not.toBeNull();
-  submitTracking(dialog, "2026-11-01", "120.50", "Credit");
+  expect(within(dialog).getByText("1 Jun 2026")).not.toBeNull();
+  submitTracking(dialog, "2026-11-01", "120.50", "Had paid ahead");
 
   await vi.waitFor(() => expect(callsOf(call, "list_leases")).toHaveLength(2));
   expect(callsOf(call, "set_tracking_start")).toEqual([
@@ -140,7 +149,7 @@ test("the panel sends the lease, tracking start and signed opening balance, then
   expect(screen.queryByText("Needs tracking start")).toBeNull();
 });
 
-test("a blank amount in the panel is sent as a null opening balance", async () => {
+test("all square in the panel is sent as a zero opening balance", async () => {
   const call = renderLeases([[HELD]], { set_tracking_start: () => Promise.resolve(undefined) });
   submitTracking(await openSetTrackingStart(), "2026-11-01");
 
@@ -148,7 +157,7 @@ test("a blank amount in the panel is sent as a null opening balance", async () =
   expect(callsOf(call, "set_tracking_start")[0][1]).toEqual({
     leaseId: 4,
     trackingStart: "2026-11-01",
-    openingBalance: null,
+    openingBalance: 0,
   });
 });
 

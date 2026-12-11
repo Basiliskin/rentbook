@@ -86,3 +86,11 @@ export const callsOf = (call: ReturnType<typeof fakeCall>, name: CommandName) =>
   call.mock.calls.filter(([command]) => command === name);
 
 export const noRawCall: RawCall = () => Promise.reject(new Error("attach_document is not expected here"));
+
+/** Adds a tenant to the Draft lease form through its search, as a person would. */
+export function chooseTenant(form: HTMLElement, name: string) {
+  const search = within(form).getByLabelText("Find a tenant");
+  fireEvent.focus(search);
+  fireEvent.change(search, { target: { value: name } });
+  fireEvent.click(within(within(form).getByRole("list", { name: "Matching tenants" })).getByRole("button", { name }));
+}
