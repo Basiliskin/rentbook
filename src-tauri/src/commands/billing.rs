@@ -162,6 +162,19 @@ pub async fn record_payment(
 }
 
 #[tauri::command]
+pub async fn write_off_lease_debt(
+    session: State<'_, Arc<Session>>,
+    lease_id: u64,
+    amount: i64,
+    reason: String,
+) -> Result<(), CommandError> {
+    let session = Arc::clone(&session);
+    spawn_blocking(move || write_off_lease_debt_in(&session, lease_id, amount, reason))
+        .await
+        .map_err(join_failed)?
+}
+
+#[tauri::command]
 pub async fn get_lease_ledger(
     session: State<'_, Arc<Session>>,
     lease_id: u64,
@@ -303,6 +316,36 @@ pub fn record_payment_in(
             &[],
         )?;
         Ok(split.into())
+    })
+}
+
+/// Writes off `amount` (minor units, installation currency) of an Ended lease's debt, dated
+/// the session's today.
+pub fn write_off_lease_debt_in(
+    session: &Session,
+    lease_id: u64,
+    amount: i64,
+    reason: String,
+) -> Result<(), CommandError> {
+    let lease_id = LeaseId::from_raw(lease_id);
+    session.with_store(|store, today| {
+        let amount = installation_money(amount, store.installation())?;
+        store.run(
+            |tx| {
+                let (leases, ledgers, _tracking) = tx.rent_posting();
+                use_cases::write_off(
+                    &RepositoryLeaseTerms(leases),
+                    ledgers,
+                    &FixedClock::new(today),
+                    lease_id,
+                    amount,
+                    &reason,
+                )?;
+                Ok(((), Vec::<LeasingEvent>::new()))
+            },
+            &[],
+        )?;
+        Ok(())
     })
 }
 

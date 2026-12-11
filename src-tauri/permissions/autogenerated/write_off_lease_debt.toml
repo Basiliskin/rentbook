@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-write-off-lease-debt"
+description = "Enables the write_off_lease_debt command without any pre-configured scope."
+commands.allow = ["write_off_lease_debt"]
+
+[[permission]]
+identifier = "deny-write-off-lease-debt"
+description = "Denies the write_off_lease_debt command without any pre-configured scope."
+commands.deny = ["write_off_lease_debt"]

@@ -30,6 +30,7 @@ const COMMANDS: &[&str] = &[
     "record_payment",
     "get_lease_ledger",
     "get_arrears",
+    "write_off_lease_debt",
 ];
 
 fn main() {

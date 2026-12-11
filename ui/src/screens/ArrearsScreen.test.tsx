@@ -1,6 +1,6 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import type { ArrearsViewDto, LeaseRowDto } from "../ipc/contract";
+import type { ArrearsViewDto, ErrorKind, LeaseRowDto } from "../ipc/contract";
 import type { Call } from "../ipc/invoke";
 import { ArrearsScreen } from "./ArrearsScreen";
 import { DANA, OMER, PROPERTY, lease } from "./leaseFixture";
@@ -125,4 +125,130 @@ test("a failed load shows the refusal message as an alert", async () => {
   renderArrears(Promise.reject({ kind: "Domain", message: "the arrears could not be read" }));
   expect((await screen.findByRole("alert")).textContent).toBe("the arrears could not be read");
   expect(screen.queryByText("Loading…")).toBeNull();
+});
+
+const ENDED_LEASES: LeaseRowDto[] = [
+  lease({ id: 4, unitId: 10, tenantIds: [1], displayStatus: "Ended" }),
+  lease({ id: 5, unitId: 11, tenantIds: [2], displayStatus: "Cancelled" }),
+  lease({ id: 6, unitId: 99, tenantIds: [1, 7], displayStatus: "Active" }),
+];
+
+const ARREARS_FOR_ALL: ArrearsViewDto = {
+  currency: "ILS",
+  arrears: [
+    { leaseId: 4, overdue: [{ chargeId: 21, pending: false, period: "2026-06", outstanding: 450050, agingDays: 3 }] },
+    { leaseId: 5, overdue: [{ chargeId: 30, pending: false, period: "2026-07", outstanding: 1, agingDays: 1 }] },
+    { leaseId: 6, overdue: [{ chargeId: 40, pending: false, period: "2026-08", outstanding: 9900, agingDays: 2 }] },
+    { leaseId: 8, overdue: [{ chargeId: 50, pending: false, period: "2026-09", outstanding: 7700, agingDays: 4 }] },
+  ],
+  inCredit: [],
+};
+
+const AFTER_WRITE_OFF: ArrearsViewDto = {
+  ...ARREARS_FOR_ALL,
+  arrears: [
+    { leaseId: 4, overdue: [{ chargeId: 21, pending: false, period: "2026-06", outstanding: 31337, agingDays: 3 }] },
+    ...ARREARS_FOR_ALL.arrears.slice(1),
+  ],
+};
+
+function renderWriteOff(
+  writeOff: (args: unknown) => Promise<unknown>,
+  leases: LeaseRowDto[] = ENDED_LEASES,
+) {
+  const views = [ARREARS_FOR_ALL, AFTER_WRITE_OFF];
+  let viewed = 0;
+  const call = vi.fn((command: string, args?: unknown) => {
+    if (command === "get_arrears") return Promise.resolve(views[Math.min(viewed++, views.length - 1)]);
+    if (command === "list_leases") return Promise.resolve(leases);
+    if (command === "list_properties") return Promise.resolve([PROPERTY]);
+    if (command === "list_tenants") return Promise.resolve([DANA, OMER]);
+    if (command === "write_off_lease_debt") return writeOff(args);
+    return Promise.reject(new Error(`unexpected ${command}`));
+  });
+  render(<ArrearsScreen call={call as unknown as Call} />);
+  return call;
+}
+
+const countOf = (call: ReturnType<typeof vi.fn>, command: string) =>
+  call.mock.calls.filter(([name]) => name === command).length;
+
+const writeOffButton = (label: string) => screen.queryByRole("button", { name: `Write off debt for ${label}` });
+
+async function fillWriteOff(label: string, amount: string, reason: string) {
+  fireEvent.click(await screen.findByRole("button", { name: `Write off debt for ${label}` }));
+  const form = screen.getByRole("form", { name: `Write off debt for ${label}` });
+  fireEvent.change(within(form).getByLabelText(/Amount/), { target: { value: amount } });
+  fireEvent.change(within(form).getByLabelText("Reason"), { target: { value: reason } });
+  return form;
+}
+
+test("Write off is offered on ended and cancelled leases only, not on active or unknown leases", async () => {
+  renderWriteOff(() => Promise.resolve(undefined), [
+    ...ENDED_LEASES,
+    lease({ id: 9, unitId: 10, tenantIds: [2], displayStatus: "Signed" }),
+  ]);
+  await screen.findByRole("heading", { level: 3, name: LABEL_4 });
+
+  expect(writeOffButton(LABEL_4)).not.toBeNull();
+  expect(writeOffButton(LABEL_5)).not.toBeNull();
+  expect(writeOffButton(LABEL_6)).toBeNull();
+  expect(writeOffButton("Lease 8")).toBeNull();
+  expect(screen.getAllByRole("button", { name: /^Write off debt for/ })).toHaveLength(2);
+});
+
+test("a successful write-off sends the typed values and reloads only the arrears", async () => {
+  const call = renderWriteOff(() => Promise.resolve(undefined));
+  const form = await fillWriteOff(LABEL_4, "4500", " tenant left ");
+
+  fireEvent.submit(form);
+
+  expect(await screen.findByText("313.37 ILS")).not.toBeNull();
+  expect(call).toHaveBeenCalledWith("write_off_lease_debt", { leaseId: 4, amount: 450000, reason: " tenant left " });
+  expect(countOf(call, "get_arrears")).toBe(2);
+  expect(countOf(call, "list_leases")).toBe(1);
+  expect(countOf(call, "list_properties")).toBe(1);
+  expect(countOf(call, "list_tenants")).toBe(1);
+  expect(screen.queryByRole("form", { name: `Write off debt for ${LABEL_4}` })).toBeNull();
+});
+
+test.each<[ErrorKind, string]>([
+  ["LeaseNotEnded", "Debt can only be written off once the lease has ended."],
+  ["MissingWriteOffReason", "Enter a reason for the write-off."],
+  ["WriteOffExceedsOwed", "That is more than this lease still owes."],
+  ["NoOpenCharge", "This lease has no unpaid charge to write off."],
+  ["Domain", "that lease is not on record"],
+])("a %s refusal shows its text, keeps the form as typed and does not reload", async (kind, text) => {
+  const call = renderWriteOff(() => Promise.reject({ kind, message: "that lease is not on record" }));
+  const form = await fillWriteOff(LABEL_5, "12.50", "moved abroad");
+
+  fireEvent.submit(form);
+
+  expect((await screen.findByRole("alert")).textContent).toBe(text);
+  expect((within(form).getByLabelText(/Amount/) as HTMLInputElement).value).toBe("12.50");
+  expect((within(form).getByLabelText("Reason") as HTMLInputElement).value).toBe("moved abroad");
+  expect(screen.getByRole("form", { name: `Write off debt for ${LABEL_5}` })).toBe(form);
+  expect(countOf(call, "get_arrears")).toBe(1);
+});
+
+test("while the write-off is running the buttons are disabled and a second submit sends nothing", async () => {
+  const call = renderWriteOff(() => new Promise(() => {}));
+  const form = await fillWriteOff(LABEL_4, "100", "settled privately");
+
+  fireEvent.submit(form);
+  fireEvent.submit(form);
+
+  expect(countOf(call, "write_off_lease_debt")).toBe(1);
+  expect((within(form).getByRole("button", { name: "Write off" }) as HTMLButtonElement).disabled).toBe(true);
+  expect((within(form).getByRole("button", { name: "Cancel" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+test("Cancel closes the form without calling anything", async () => {
+  const call = renderWriteOff(() => Promise.resolve(undefined));
+  const form = await fillWriteOff(LABEL_4, "100", "x");
+
+  fireEvent.click(within(form).getByRole("button", { name: "Cancel" }));
+
+  expect(screen.queryByRole("form", { name: `Write off debt for ${LABEL_4}` })).toBeNull();
+  expect(countOf(call, "write_off_lease_debt")).toBe(0);
 });

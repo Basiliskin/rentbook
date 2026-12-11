@@ -58,6 +58,10 @@ export const ERROR_KINDS = [
   "PaymentBeforeTrackingStart",
   "NonPositivePayment",
   "LeaseNotBilledYet",
+  "LeaseNotEnded",
+  "MissingWriteOffReason",
+  "WriteOffExceedsOwed",
+  "NoOpenCharge",
 ] as const;
 export type ErrorKind = (typeof ERROR_KINDS)[number];
 
@@ -304,6 +308,11 @@ export interface Commands {
     result: LedgerViewDto;
   };
   get_arrears: { args: NoArgs; result: ArrearsViewDto };
+  // amount is signed minor units in the installation currency.
+  write_off_lease_debt: {
+    args: { leaseId: number; amount: number; reason: string };
+    result: void;
+  };
 }
 
 export type CommandName = keyof Commands;
@@ -344,6 +353,7 @@ export const COMMAND_ARG_KEYS: {
   record_payment: ["leaseId", "amount", "date", "paidBy"],
   get_lease_ledger: ["leaseId"],
   get_arrears: [],
+  write_off_lease_debt: ["leaseId", "amount", "reason"],
 };
 
 export function isCommandError(value: unknown): value is CommandError {

@@ -56,6 +56,10 @@ pub enum ErrorKind {
     PaymentBeforeTrackingStart,
     NonPositivePayment,
     LeaseNotBilledYet,
+    LeaseNotEnded,
+    MissingWriteOffReason,
+    WriteOffExceedsOwed,
+    NoOpenCharge,
 }
 
 /// What the webview sees of a failure: a stable kind to branch on and text to show.
@@ -271,6 +275,22 @@ fn billing_refusal(error: BillingError) -> CommandError {
         BillingError::LeaseNotBilledYet => CommandError::new(
             ErrorKind::LeaseNotBilledYet,
             "payments can be recorded once the lease has started",
+        ),
+        BillingError::LeaseNotEnded => CommandError::new(
+            ErrorKind::LeaseNotEnded,
+            "debt can only be written off on an ended lease",
+        ),
+        BillingError::MissingWriteOffReason => CommandError::new(
+            ErrorKind::MissingWriteOffReason,
+            "a write-off needs a reason",
+        ),
+        BillingError::ExceedsOutstanding { .. } => CommandError::new(
+            ErrorKind::WriteOffExceedsOwed,
+            "that is more than this lease still owes",
+        ),
+        BillingError::NoOpenCharge => CommandError::new(
+            ErrorKind::NoOpenCharge,
+            "this lease has no unpaid charge to write off",
         ),
         _ => CommandError::domain("the change breaks one of the rules for these records"),
     }

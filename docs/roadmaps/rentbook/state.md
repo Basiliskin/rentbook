@@ -40,3 +40,5 @@
 - 2026-12-11 | horizon 18 | completed | 3 phases done; 1 amendment, 0 overrides; Leases rows open a read-only Ledger panel showing Rust-computed running and closing balances with a pending marker
 - 2026-12-11 | horizon 19 | planned | 4 phases (arrears-screen); full path, gate passed: 0 blockers, 1 major fixed directly, 2 minors fixed; candid Go
 - 2026-12-11 | horizon 19 | completed | Arrears screen: 4 phases done (get_arrears command + Arrears sidebar page), 0 amendments, 0 overrides
+- 2026-12-11 | horizon 20 | planned | 2 phases, template of horizon 19 (no quality gate; user-confirmed)
+- 2026-12-11 | horizon 20 | completed | Write-off from Arrears: 2 phases done (write_off_lease_debt command + Write off action on Arrears page), 2 amendments, 0 overrides

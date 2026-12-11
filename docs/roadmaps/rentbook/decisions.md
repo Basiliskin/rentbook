@@ -128,3 +128,6 @@
 - 2026-12-11 | horizon 19 | A positive past-due Pending opening balance counts as an overdue charge (no ledger entry id) only for leases in leases_to_post(today); zero/negative Pending counts as neither overdue nor credit — user-confirmed
 - 2026-12-11 | horizon 19 | Arrears lease labels are joined in the UI with leaseDisplay helpers as LeasesScreen does; no new ErrorKind, unknown lease uses redacted Domain error — user-confirmed
 - 2026-12-11 | horizon 19 | INV-B14 = reading the Arrears view writes nothing (no ledger save, no tracking put/remove); test inv_b14_reading_arrears_writes_nothing; next free billing id is INV-B15
+- 2026-12-11 | horizon 20 | Write-off from Arrears stays limited to Ended leases (incl. Cancelled/Renewed); the Write off action shows only on Ended or Cancelled rows and Rust still refuses others — user-confirmed
+- 2026-12-11 | horizon 20 | Write-off amount is typed by the landlord with a required reason; the UI prefills nothing and computes no total — user-confirmed
+- 2026-12-11 | horizon 20 | After a successful write-off only the Arrears page reloads (get_arrears); other pages are not refreshed — user-confirmed
