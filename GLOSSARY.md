@@ -132,6 +132,20 @@ _Avoid_: Cost, bill, work order
 The last day, set by a lease's notice period, on which landlord or tenant can say they will not renew.
 _Avoid_: Expiry, end date (when meaning the notice deadline)
 
+### Documents
+
+**Document**:
+One stored file, such as a scan, photo or PDF, kept once no matter how many records it is linked to; the exact same file is never two documents. Deleting a document removes it from every record.
+_Avoid_: Attachment, upload, file (as the record name)
+
+**Link**:
+A connection between a document and one property, unit, lease or tenant. A document can have many links; removing a link never deletes the document.
+_Avoid_: Attachment, tag, assignment
+
+**Unlinked document**:
+A document that has no links yet, waiting to be linked to a record.
+_Avoid_: Orphan, loose file
+
 ### Security and storage
 
 **Master key**:
