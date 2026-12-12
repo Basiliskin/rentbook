@@ -668,9 +668,52 @@ fn registered_declared_and_permitted_commands_are_the_same_list() {
     expected.sort_unstable();
     permitted.sort_unstable();
 
-    assert_eq!(declared.len(), 39);
+    assert_eq!(declared.len(), 43);
     assert_eq!(registered, declared);
     assert_eq!(permitted, expected);
+}
+
+#[test]
+fn the_webview_gets_no_dialog_or_file_access() {
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let read = |file: &str| fs::read_to_string(manifest_dir.join(file)).unwrap();
+
+    let capabilities = read("capabilities/default.json");
+    for forbidden in ["\"dialog:", "\"fs:", "\"shell:", "\"http:"] {
+        assert!(!capabilities.contains(forbidden), "{forbidden}");
+    }
+    assert!(!read("src/lib.rs").contains("tauri_plugin_fs"));
+    assert!(!read("../ui/package.json").contains("@tauri-apps/plugin-"));
+}
+
+/// The text of every `#[tauri::command]` function, from its first line to its closing brace.
+fn command_functions() -> Vec<String> {
+    let commands = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/commands");
+    fs::read_dir(commands)
+        .unwrap()
+        .flat_map(|entry| {
+            let source = fs::read_to_string(entry.unwrap().path()).unwrap();
+            source
+                .split("#[tauri::command")
+                .skip(1)
+                .map(|rest| {
+                    let function = rest.split_once('\n').unwrap().1;
+                    function.split("\n}").next().unwrap().to_owned()
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+#[test]
+fn every_command_waits_for_the_vault_off_the_window_thread() {
+    let functions = command_functions();
+
+    assert_eq!(functions.len(), 43);
+    for function in functions {
+        assert!(function.starts_with("pub async fn "), "{function}");
+        assert!(function.contains("spawn_blocking(move ||"), "{function}");
+    }
 }
 
 fn address(street: &str) -> AddressInput {

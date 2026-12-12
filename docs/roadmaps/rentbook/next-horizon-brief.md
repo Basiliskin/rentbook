@@ -1,6 +1,7 @@
 # Next horizon brief — after horizon 22 (Documents Gallery)
 
 > Used by horizon 23 (planned 2026-12-12). Still open after it: documents in export/backup, rename and note, lightbox, bulk actions.
+> Read by horizon 24 (planned 2026-12-12), which plans documents in export/backup. Still open after it: rename and note, lightbox, bulk actions, change password, stray blob cleanup.
 
 Written by horizon 22's PLAN run. Describes the next unstarted horizon.
 

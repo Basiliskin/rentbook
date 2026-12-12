@@ -296,6 +296,19 @@ export interface AttachDocumentHeaders {
   byteLength: string;
 }
 
+// A left-out document's stored file was missing or damaged, so the export does not hold it.
+// addedAt is YYYY-MM-DD.
+export interface LeftOutDocumentDto {
+  id: number;
+  originalName: string;
+  addedAt: string;
+}
+
+// cancelled: the landlord closed the save window without choosing a place.
+export type ExportVaultDto =
+  | { kind: "cancelled" }
+  | { kind: "exported"; leftOut: LeftOutDocumentDto[] };
+
 // monthlyRent is integer minor units in `currency`.
 export interface OverviewSummaryDto {
   monthlyRent: number;
@@ -401,6 +414,12 @@ export interface Commands {
     result: DocumentDto;
   };
   delete_document: { args: { documentId: number }; result: void };
+  export_vault: { args: NoArgs; result: ExportVaultDto };
+  // The chosen file's name, or null if the landlord cancelled, which keeps an earlier choice.
+  choose_import_file: { args: NoArgs; result: string | null };
+  // Both import the chosen file. It stays chosen after a failure, so the secret can be retyped.
+  import_vault_with_password: { args: { password: string }; result: void };
+  import_vault_with_words: { args: { words: string }; result: void };
 }
 
 export type CommandName = keyof Commands;
@@ -449,6 +468,10 @@ export const COMMAND_ARG_KEYS: {
   link_document: ["documentId", "kind", "entityId"],
   unlink_document: ["documentId", "kind", "entityId"],
   delete_document: ["documentId"],
+  export_vault: [],
+  choose_import_file: [],
+  import_vault_with_password: ["password"],
+  import_vault_with_words: ["words"],
 };
 
 export function isCommandError(value: unknown): value is CommandError {

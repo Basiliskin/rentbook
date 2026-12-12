@@ -8,6 +8,7 @@ pub mod activity_clock;
 pub mod blob_store;
 pub mod database;
 pub mod error;
+mod import;
 pub mod keyfile;
 pub mod keys;
 mod migrations;
@@ -30,7 +31,7 @@ pub use vault::{
     begin_setup, confirm_setup, confirm_setup_with, import_with_password,
     import_with_password_with, import_with_recovery_words, import_with_recovery_words_with,
     profile_state, recover_with_words_with, unlock_with_password, unlock_with_password_with,
-    unlock_with_recovery_words, unlock_with_recovery_words_with, LockOutcome, LockedVault,
-    PendingSetup, ProfileState, RecoveredLockOutcome, RecoveredVault, UnlockedVault,
+    unlock_with_recovery_words, unlock_with_recovery_words_with, ExportOutcome, LockOutcome,
+    LockedVault, PendingSetup, ProfileState, RecoveredLockOutcome, RecoveredVault, UnlockedVault,
     DEFAULT_INACTIVITY_TIMEOUT,
 };

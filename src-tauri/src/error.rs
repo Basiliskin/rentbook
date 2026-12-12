@@ -69,6 +69,16 @@ pub enum ErrorKind {
     DocumentAlreadyStored,
 }
 
+const EXPORT_NOT_SAVED: &str = "the export was not saved; check that the chosen disk has enough \
+    free space and that you can write to it. Some disks, such as FAT32 USB sticks, cannot hold a \
+    file larger than 4 GiB; if so, choose another disk";
+
+const IMPORT_NOT_FINISHED: &str = "nothing was imported; check that the export file can still be \
+    read and that this computer has enough free space";
+
+const DOCUMENT_FAILED_DURING_EXPORT: &str = "a document's file could not be read while it was \
+    being copied, so nothing was saved; export again";
+
 /// What the webview sees of a failure: a stable kind to branch on and text to show.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -131,6 +141,25 @@ impl CommandError {
             ErrorKind::DocumentNotViewable,
             "only images and PDF files can be shown here",
         )
+    }
+
+    /// The text for a failed export. Nearly every I/O error here comes from the chosen disk, so it
+    /// is about that disk and not about the vault files.
+    pub fn export_failed(error: VaultError) -> Self {
+        match error {
+            VaultError::Io(_) => Self::new(ErrorKind::Storage, EXPORT_NOT_SAVED),
+            VaultError::BlobMissing | VaultError::BlobTampered => {
+                Self::new(Self::from(error).kind, DOCUMENT_FAILED_DURING_EXPORT)
+            }
+            other => other.into(),
+        }
+    }
+
+    pub fn import_failed(error: VaultError) -> Self {
+        match error {
+            VaultError::Io(_) => Self::new(ErrorKind::Storage, IMPORT_NOT_FINISHED),
+            other => other.into(),
+        }
     }
 }
 
@@ -398,5 +427,50 @@ fn properties_refusal(error: PropertiesError) -> CommandError {
             ErrorKind::InvalidArea,
             "area must be between 1 and 100000 m²",
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use super::*;
+
+    #[test]
+    fn a_failed_export_write_talks_about_the_chosen_disk_and_names_no_path() {
+        let error = io::Error::new(io::ErrorKind::StorageFull, "/Volumes/Invented/export");
+
+        let shown = CommandError::export_failed(error.into());
+
+        assert_eq!(shown.kind, ErrorKind::Storage);
+        for part in ["free space", "can write to it", "4 GiB", "another disk"] {
+            assert!(shown.message.contains(part), "{part}");
+        }
+        assert!(!shown.message.contains('/'));
+        assert!(!shown.message.contains("vault files"));
+    }
+
+    #[test]
+    fn a_document_that_fails_during_the_copy_says_nothing_was_saved() {
+        for (error, kind) in [
+            (VaultError::BlobMissing, ErrorKind::DocumentFileMissing),
+            (VaultError::BlobTampered, ErrorKind::DamagedVault),
+        ] {
+            let shown = CommandError::export_failed(error);
+
+            assert_eq!(shown.kind, kind);
+            assert!(shown.message.contains("nothing was saved"));
+            assert!(shown.message.contains("export again"));
+        }
+    }
+
+    #[test]
+    fn other_commands_keep_the_vault_files_text() {
+        let shown = CommandError::from(VaultError::Io(io::Error::other("disk gone")));
+
+        assert_eq!(
+            shown.message,
+            "the vault files could not be read or written"
+        );
     }
 }

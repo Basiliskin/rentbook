@@ -3,13 +3,15 @@
 //!
 //! A vault counts as set up only once its keyfile exists, so the keyfile is always written last.
 
+use std::collections::HashSet;
 use std::fmt;
 use std::fs;
-use std::io::Write;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use rand_core::{OsRng, RngCore};
+use rentbook_core::documents::domain::BlobAddress;
 use rentbook_core::shared::Currency;
 use rusqlite::backup::Backup;
 use rusqlite::Connection;
@@ -17,14 +19,13 @@ use sha2::{Digest, Sha256};
 use zeroize::Zeroizing;
 
 use crate::activity_clock::{ActivityClock, SystemActivityClock};
-use crate::blob_store::Blobs;
+use crate::blob_store::{address_to_bytes, Blobs, StoredBlob};
 use crate::database::open_database;
 use crate::error::VaultError;
-use crate::keyfile::{replace_file_atomically, Keyfile};
+use crate::import::import;
+use crate::keyfile::{replace_file_with_writer, sync_parent_dir, Keyfile};
 use crate::keys::{Argon2Params, MasterKey, RecoveryKey};
-use crate::migrations::{
-    max_applied_version, run_migrations_with, supported_version, validate_extra, Migration,
-};
+use crate::migrations::{max_applied_version, run_migrations_with, Migration};
 use crate::recovery_words::WORD_COUNT;
 use crate::settings::{
     ensure_installation_id, read_installation_currency, read_installation_id,
@@ -32,8 +33,8 @@ use crate::settings::{
 };
 use crate::snapshot::{self, SnapshotManifest};
 
-const KEYFILE_NAME: &str = "rentbook.keyfile";
-const DATABASE_NAME: &str = "rentbook.db";
+pub(crate) const KEYFILE_NAME: &str = "rentbook.keyfile";
+pub(crate) const DATABASE_NAME: &str = "rentbook.db";
 const BACKUP_PAGES_PER_STEP: i32 = 256;
 
 pub const DEFAULT_INACTIVITY_TIMEOUT: Duration = Duration::from_secs(15 * 60);
@@ -184,13 +185,41 @@ impl UnlockedVault {
         replacement.write_atomic(&self.dir.join(KEYFILE_NAME))
     }
 
-    /// Writes an encrypted export of the whole vault to `file`, replacing any file already there.
+    /// Writes an encrypted export of the database and the stored files of `documents` to `file`,
+    /// replacing any file already there. On an error, `file` is as it was before.
     ///
     /// The header carries the keyfile as it is on disk now, so the export opens with the current
     /// password or the recovery words. `created_at` is unix seconds supplied by the caller.
-    pub fn export_to(&self, file: &Path, created_at: i64) -> Result<(), VaultError> {
+    ///
+    /// A document whose stored file is missing, damaged or unreadable does not stop the export; it
+    /// comes back in [`ExportOutcome::left_out`]. An address given twice is exported once.
+    pub fn export_to(
+        &self,
+        file: &Path,
+        created_at: i64,
+        documents: &[BlobAddress],
+    ) -> Result<ExportOutcome, VaultError> {
+        self.export_observed(file, created_at, documents, |_| Ok(()))
+    }
+
+    /// [`export_to`](Self::export_to), calling `before_copy` after all documents are checked and
+    /// before each one is copied; an error from it fails the export there.
+    fn export_observed(
+        &self,
+        file: &Path,
+        created_at: i64,
+        documents: &[BlobAddress],
+        mut before_copy: impl FnMut(&BlobAddress) -> io::Result<()>,
+    ) -> Result<ExportOutcome, VaultError> {
         let keyfile = read_keyfile(&self.dir)?;
         let db = self.copy_database()?;
+        let blobs = Blobs::new(&self.dir, &self.master);
+        let mut seen = HashSet::new();
+        let (included, left_out): (Vec<_>, Vec<_>) = documents
+            .iter()
+            .filter(|address| seen.insert(*address))
+            .cloned()
+            .partition(|address| blobs.inspect(address) == StoredBlob::Intact);
         let manifest = SnapshotManifest {
             schema_version: max_applied_version(&self.conn)?,
             app_version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -198,10 +227,22 @@ impl UnlockedVault {
             created_at,
             db_sha256: Sha256::digest(&db).into(),
             db_size: db.len() as u64,
-            blob_addresses: Vec::new(),
+            blob_addresses: included.iter().map(address_to_bytes).collect(),
         };
-        let sealed = snapshot::seal(&keyfile, &manifest, &db, &self.master.backup_key());
-        replace_file_atomically(file, &sealed, |_| Ok(()))
+        let copies = included.iter().map(|address| {
+            before_copy(address)?;
+            blobs.read_sealed(address)
+        });
+        let key = self.master.backup_key();
+        replace_file_with_writer(
+            file,
+            |out| snapshot::write(out, &keyfile, &manifest, &db, &key, copies),
+            |_| Ok(()),
+        )?;
+        // The complete export is in place by now, and some external and network disks cannot sync
+        // a folder, so a failure here is not a failed export.
+        let _ = sync_parent_dir(file);
+        Ok(ExportOutcome { left_out })
     }
 
     /// Copies the live database with SQLite's online backup API, so a concurrent write cannot tear
@@ -226,6 +267,14 @@ impl fmt::Debug for UnlockedVault {
             .field("currency", &self.currency)
             .finish_non_exhaustive()
     }
+}
+
+/// The result of a finished [`UnlockedVault::export_to`].
+#[must_use = "documents that were left out of the export must be reported"]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExportOutcome {
+    /// Documents whose stored file could not be exported, in the order they were given.
+    pub left_out: Vec<BlobAddress>,
 }
 
 /// A vault with no key in memory and no open database. Only unlocking again gets back in:
@@ -469,6 +518,9 @@ pub fn recover_with_words_with(
 /// [`unlock_with_password`] or [`unlock_with_recovery_words`]. Every check runs before anything is
 /// written: a wrong password, a damaged file, a newer schema or a folder that already holds a
 /// vault leaves the folder as it was, and a missing folder is created only on success.
+///
+/// Documents in the export are restored too. One already stored is kept if it opens and replaced
+/// if it does not. A failed write takes back everything the import added.
 pub fn import_with_password(dir: &Path, file: &Path, password: &str) -> Result<(), VaultError> {
     import_with_password_with(dir, file, password, &[])
 }
@@ -502,50 +554,6 @@ pub fn import_with_recovery_words_with(
     })
 }
 
-fn import(
-    dir: &Path,
-    file: &Path,
-    extra: &[Migration],
-    open: impl FnOnce(&Keyfile) -> Result<MasterKey, VaultError>,
-) -> Result<(), VaultError> {
-    validate_extra(extra)?;
-    ensure_empty_profile(dir)?;
-    let bytes = fs::read(file)?;
-    let (keyfile, _) = snapshot::parse_header(&bytes)?;
-    let master = open(&keyfile)?;
-    let (manifest, db) = snapshot::open_body(&bytes, &master.backup_key())?;
-    drop(master);
-    let supported = supported_version(extra);
-    if manifest.schema_version > supported {
-        return Err(VaultError::SchemaTooNew {
-            found: manifest.schema_version,
-            supported,
-        });
-    }
-    write_restored_profile(dir, &keyfile, &db)
-}
-
-/// Same order as setup: database under a temporary name, renamed into place, keyfile last.
-fn write_restored_profile(dir: &Path, keyfile: &Keyfile, db: &[u8]) -> Result<(), VaultError> {
-    fs::create_dir_all(dir)?;
-    let temp = TempDatabase(dir.join(temp_database_name("import")));
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temp.0)?;
-    file.write_all(db)?;
-    file.sync_all()?;
-    drop(file);
-    ensure_empty_profile(dir)?;
-    let db_path = dir.join(DATABASE_NAME);
-    fs::rename(&temp.0, &db_path)?;
-    if let Err(error) = keyfile.write_atomic(&dir.join(KEYFILE_NAME)) {
-        let _ = fs::remove_file(&db_path);
-        return Err(error);
-    }
-    Ok(())
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProfileState {
     Empty,
@@ -571,7 +579,7 @@ pub fn profile_state(dir: &Path) -> Result<ProfileState, VaultError> {
     Ok(ProfileState::Empty)
 }
 
-fn ensure_empty_profile(dir: &Path) -> Result<(), VaultError> {
+pub(crate) fn ensure_empty_profile(dir: &Path) -> Result<(), VaultError> {
     match profile_state(dir)? {
         ProfileState::Empty => Ok(()),
         ProfileState::SetUp => Err(VaultError::AlreadySetUp),
@@ -585,10 +593,14 @@ fn words_match(expected: &[String; WORD_COUNT], typed: &str) -> bool {
 }
 
 fn temp_database_name(purpose: &str) -> String {
+    temp_name(DATABASE_NAME, purpose)
+}
+
+pub(crate) fn temp_name(stem: &str, purpose: &str) -> String {
     let mut suffix = [0u8; 8];
     OsRng.fill_bytes(&mut suffix);
     let suffix: String = suffix.iter().map(|b| format!("{b:02x}")).collect();
-    format!(".{DATABASE_NAME}.{purpose}-tmp-{suffix}")
+    format!(".{stem}.{purpose}-tmp-{suffix}")
 }
 
 fn build_database(
@@ -653,8 +665,9 @@ fn open_unlocked(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::blob_store::in_flight;
     use crate::keys::derive_password_kek;
-    use crate::snapshot::{open_body, parse_header};
+    use crate::snapshot::{open_body, parse_header, FormatVersion};
     use rusqlite::params;
     use tempfile::TempDir;
 
@@ -676,10 +689,21 @@ mod tests {
         }
 
         fn export(&self) -> Vec<u8> {
-            self.vault
-                .export_to(&self.export_path(), CREATED_AT)
+            let outcome = self
+                .vault
+                .export_to(&self.export_path(), CREATED_AT, &[])
                 .unwrap();
+            assert!(outcome.left_out.is_empty());
             fs::read(self.export_path()).unwrap()
+        }
+
+        fn store(&mut self, contents: &[&[u8]]) -> Vec<BlobAddress> {
+            let (_, blobs) = self.vault.store_parts();
+            contents.iter().map(|c| blobs.put(c).unwrap()).collect()
+        }
+
+        fn stored_file(&self, address: &BlobAddress) -> PathBuf {
+            self.profile.path().join("blobs").join(address.as_str())
         }
 
         fn write_probe(&self) {
@@ -730,7 +754,8 @@ mod tests {
         let fixture = set_up();
         let bytes = fixture.export();
 
-        let (header_keyfile, _) = parse_header(&bytes).unwrap();
+        let (header_keyfile, version) = parse_header(&bytes).unwrap();
+        assert_eq!(version, FormatVersion::WithDocuments);
         assert_eq!(
             header_keyfile,
             read_keyfile(fixture.profile.path()).unwrap()
@@ -867,6 +892,132 @@ mod tests {
         assert_ne!(first, second);
         let (manifest, db) = opened(&fixture, &second);
         assert_eq!(manifest.db_size, db.len() as u64);
+        assert_eq!(entries(fixture.out.path()), ["rentbook.export"]);
+    }
+
+    #[test]
+    fn inv_s22_a_listed_document_that_fails_after_the_check_fails_the_export() {
+        type Harm = fn(&Path) -> io::Result<()>;
+        let damage: Harm = |path| {
+            let mut bytes = fs::read(path)?;
+            *bytes.last_mut().unwrap() ^= 0x01;
+            fs::write(path, bytes)
+        };
+        let delete: Harm = |path| fs::remove_file(path);
+        for (harm, expected) in [
+            (damage, VaultError::BlobTampered),
+            (delete, VaultError::BlobMissing),
+        ] {
+            for already_there in [Some(b"older export".as_slice()), None] {
+                let mut fixture = set_up();
+                let addresses = fixture.store(&[b"invented lease", b"invented receipt"]);
+                let target = fixture.export_path();
+                if let Some(bytes) = already_there {
+                    fs::write(&target, bytes).unwrap();
+                }
+                let last = fixture.stored_file(&addresses[1]);
+                let mut harmed = false;
+
+                let result = fixture
+                    .vault
+                    .export_observed(&target, CREATED_AT, &addresses, |_| {
+                        if std::mem::replace(&mut harmed, true) {
+                            return Ok(());
+                        }
+                        harm(&last)
+                    });
+
+                let error = result.unwrap_err();
+                assert_eq!(error.to_string(), expected.to_string());
+                assert_eq!(fs::read(&target).ok().as_deref(), already_there);
+                assert_eq!(
+                    entries(fixture.out.path()).len(),
+                    usize::from(already_there.is_some())
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn inv_s13_a_failure_partway_through_the_documents_keeps_the_older_export() {
+        let mut fixture = set_up();
+        let first = vec![7; 40_000];
+        let addresses = fixture.store(&[&first, b"invented receipt"]);
+        let target = fixture.export_path();
+        fs::write(&target, b"older export").unwrap();
+        let out = fixture.out.path().to_path_buf();
+        let mut written = Vec::new();
+
+        let result = fixture
+            .vault
+            .export_observed(&target, CREATED_AT, &addresses, |_| {
+                let names = entries(&out);
+                let temp = names.iter().find(|name| name.starts_with('.')).unwrap();
+                written.push(fs::metadata(out.join(temp))?.len());
+                match written.len() {
+                    2 => Err(io::Error::other("simulated full disk")),
+                    _ => Ok(()),
+                }
+            });
+
+        assert!(matches!(result, Err(VaultError::Io(_))));
+        assert!(
+            written[1] - written[0] > first.len() as u64,
+            "the first document was not on disk before the second was read"
+        );
+        assert_eq!(fs::read(&target).unwrap(), b"older export");
+        assert_eq!(entries(&out), ["rentbook.export"]);
+        assert_eq!(
+            entries(fixture.profile.path()),
+            ["blobs", DATABASE_NAME, KEYFILE_NAME]
+        );
+    }
+
+    #[test]
+    fn inv_s23_export_holds_one_document_at_a_time() {
+        let mut fixture = set_up();
+        let large = vec![7; 40_000];
+        let addresses = fixture.store(&[b"invented lease", &large, b"invented note", b"4"]);
+        let largest = fs::metadata(fixture.stored_file(&addresses[1]))
+            .unwrap()
+            .len();
+        let mut held_between_passes = None;
+        in_flight::reset_peak();
+
+        let outcome = fixture
+            .vault
+            .export_observed(&fixture.export_path(), CREATED_AT, &addresses, |_| {
+                held_between_passes.get_or_insert_with(|| {
+                    let checked = in_flight::peak();
+                    in_flight::reset_peak();
+                    (checked, in_flight::peak())
+                });
+                Ok(())
+            })
+            .unwrap();
+
+        assert!(outcome.left_out.is_empty());
+        assert_eq!(held_between_passes, Some((largest as usize, 0)));
+        assert_eq!(in_flight::peak(), largest as usize);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn inv_s13_a_folder_that_cannot_be_synced_does_not_fail_a_finished_export() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let fixture = set_up();
+        let set_mode = |mode| {
+            fs::set_permissions(fixture.out.path(), fs::Permissions::from_mode(mode)).unwrap();
+        };
+        set_mode(0o300);
+        let result = fixture
+            .vault
+            .export_to(&fixture.export_path(), CREATED_AT, &[]);
+        set_mode(0o700);
+
+        assert!(result.unwrap().left_out.is_empty());
+        opened(&fixture, &fs::read(fixture.export_path()).unwrap());
         assert_eq!(entries(fixture.out.path()), ["rentbook.export"]);
     }
 

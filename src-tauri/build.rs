@@ -38,6 +38,10 @@ const COMMANDS: &[&str] = &[
     "link_document",
     "unlink_document",
     "delete_document",
+    "export_vault",
+    "choose_import_file",
+    "import_vault_with_password",
+    "import_vault_with_words",
 ];
 
 fn main() {

@@ -84,6 +84,43 @@ test("an empty profile opens Setup", async () => {
   expect(heading("Set up Rentbook")).not.toBeNull();
 });
 
+async function importWithPassword() {
+  fireEvent.click(screen.getByRole("button", { name: "Import an export file" }));
+  fireEvent.click(screen.getByRole("button", { name: "Choose a file" }));
+  await act(async () => {});
+  fireEvent.change(screen.getByLabelText("Password from when the file was made"), {
+    target: { value: "correct horse" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Import" }));
+  await act(async () => {});
+}
+
+test("a finished import on an empty profile leads to Unlock without opening the vault", async () => {
+  status = "needsSetup";
+  handlers.choose_import_file = () => Promise.resolve("Rentbook 2026-01-02.rentbook");
+  await launch();
+  await importWithPassword();
+  expect(callMock).toHaveBeenCalledWith("import_vault_with_password", { password: "correct horse" });
+  expect(heading("Unlock Rentbook")).not.toBeNull();
+  expect(screen.queryByText("Vault unlocked")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(calls("begin_setup")).toBe(0);
+});
+
+test("an import refused because setup was left unfinished says to reopen Rentbook", async () => {
+  const refusal =
+    "setup was started but not finished; close Rentbook and open it again to import";
+  status = "pendingSetup";
+  handlers.choose_import_file = () => Promise.resolve("Rentbook 2026-01-02.rentbook");
+  handlers.import_vault_with_password = () =>
+    Promise.reject({ kind: "WrongState", message: refusal });
+  await launch();
+  await importWithPassword();
+  expect(screen.getByRole("alert").textContent).toBe(refusal);
+  expect(heading("Import an export file")).not.toBeNull();
+  expect(calls("begin_setup")).toBe(0);
+});
+
 test("a set-up profile opens Unlock", async () => {
   status = "locked";
   await launch();

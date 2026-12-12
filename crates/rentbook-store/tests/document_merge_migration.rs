@@ -254,7 +254,15 @@ fn an_older_export_with_copies_is_merged_when_the_import_is_unlocked() {
     store(&source, &before);
     let out = TempDir::new().unwrap();
     let file = out.path().join("rentbook.export");
-    source.export_to(&file, CREATED_AT).unwrap();
+    let addresses: Vec<BlobAddress> = before
+        .into_iter()
+        .map(|document| document.into_parts().file.blob_address)
+        .collect();
+    let outcome = source.export_to(&file, CREATED_AT, &addresses).unwrap();
+    assert_eq!(
+        outcome.left_out,
+        ['e', 'a', 'b', 'c', 'd'].map(invented_address)
+    );
 
     let target = TempDir::new().unwrap();
     import_with_password_with(target.path(), &file, PASSWORD, migrations()).unwrap();

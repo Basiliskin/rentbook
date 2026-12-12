@@ -6,18 +6,21 @@ import {
   type Currency,
 } from "../ipc/contract";
 import type { Call } from "../ipc/invoke";
+import { ImportForm } from "./ImportForm";
 
 interface SetupScreenProps {
   call: Call;
   onUnlocked: (activationWarning: string | null) => void;
+  onImported: () => void;
 }
 
 type Step =
   | { name: "password" }
+  | { name: "import" }
   | { name: "words"; words: string[] }
   | { name: "typeBack" };
 
-export function SetupScreen({ call, onUnlocked }: SetupScreenProps) {
+export function SetupScreen({ call, onUnlocked, onImported }: SetupScreenProps) {
   const [step, setStep] = useState<Step>({ name: "password" });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -56,6 +59,12 @@ export function SetupScreen({ call, onUnlocked }: SetupScreenProps) {
     }
   };
 
+  if (step.name === "import") {
+    return (
+      <ImportForm call={call} onImported={onImported} onBack={() => goTo({ name: "password" })} />
+    );
+  }
+
   return (
     <section className="setup" aria-labelledby="setup-title">
       <h1 id="setup-title">Set up Rentbook</h1>
@@ -70,6 +79,19 @@ export function SetupScreen({ call, onUnlocked }: SetupScreenProps) {
         <p className="setup-error" role="alert">
           {error}
         </p>
+      )}
+      {step.name === "password" && (
+        <div className="setup-import-offer">
+          <p>Moving from another computer, or starting again from a Rentbook export file?</p>
+          <button
+            type="button"
+            className="link-button"
+            onClick={() => goTo({ name: "import" })}
+            disabled={busy}
+          >
+            Import an export file
+          </button>
+        </div>
       )}
     </section>
   );

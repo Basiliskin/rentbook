@@ -14,8 +14,15 @@ function renderSetup(confirm: () => Promise<unknown> = () => Promise.resolve(OPE
     command === "begin_setup" ? Promise.resolve([...WORDS]) : confirm(),
   );
   const onUnlocked = vi.fn();
-  render(<SetupScreen call={call as unknown as Call} onUnlocked={onUnlocked} />);
-  return { call, onUnlocked };
+  const onImported = vi.fn();
+  render(
+    <SetupScreen
+      call={call as unknown as Call}
+      onUnlocked={onUnlocked}
+      onImported={onImported}
+    />,
+  );
+  return { call, onUnlocked, onImported };
 }
 
 function passwordFields() {
@@ -109,4 +116,47 @@ test("an activation warning from confirming setup is handed on", async () => {
   fireEvent.change(wordsField(), { target: { value: WORDS.join(" ") } });
   fireEvent.click(screen.getByRole("button", { name: "Finish setup" }));
   await vi.waitFor(() => expect(onUnlocked).toHaveBeenCalledWith("leases not activated"));
+});
+
+const importOffer = () => screen.queryByRole("button", { name: "Import an export file" });
+
+test("import is offered beside the password step and never beside the recovery words", async () => {
+  renderSetup();
+  expect(importOffer()).not.toBeNull();
+
+  submitPasswords("correct horse", "correct horse");
+  await screen.findByText("word1");
+  expect(importOffer()).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "I have written them down" }));
+  expect(wordsField()).not.toBeNull();
+  expect(importOffer()).toBeNull();
+});
+
+test("import cannot be opened while the vault is being created", () => {
+  renderSetup();
+  submitPasswords("correct horse", "correct horse");
+  expect((importOffer() as HTMLButtonElement).disabled).toBe(true);
+});
+
+test("going to import and back leaves no password or error behind", async () => {
+  const call = vi.fn(() => Promise.reject({ kind: "Validation", message: "that file cannot be used" }));
+  render(<SetupScreen call={call as unknown as Call} onUnlocked={vi.fn()} onImported={vi.fn()} />);
+  submitPasswords("correct horse", "correct hose");
+  expect(screen.getByRole("alert").textContent).toMatch(/passwords are different/);
+  fireEvent.change(passwordFields()[0], { target: { value: "half typed" } });
+
+  fireEvent.click(importOffer() as HTMLButtonElement);
+  expect(screen.getByRole("heading", { name: "Import an export file" })).not.toBeNull();
+  expect(screen.queryByRole("heading", { name: "Set up Rentbook" })).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  fireEvent.click(screen.getByRole("button", { name: "Choose a file" }));
+  expect((await screen.findByRole("alert")).textContent).toBe("that file cannot be used");
+
+  fireEvent.click(screen.getByRole("button", { name: "Back to setup" }));
+  expect(screen.getByRole("heading", { name: "Set up Rentbook" })).not.toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(passwordFields().every((field) => field.value === "")).toBe(true);
+  expect(call.mock.calls).toEqual([["choose_import_file"]]);
 });

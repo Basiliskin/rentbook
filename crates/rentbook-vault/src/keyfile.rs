@@ -197,23 +197,38 @@ pub(crate) fn replace_file_atomically(
     bytes: &[u8],
     before_rename: impl FnOnce(&Path) -> io::Result<()>,
 ) -> Result<(), VaultError> {
+    replace_file_with_writer(path, |file| Ok(file.write_all(bytes)?), before_rename)?;
+    Ok(sync_parent_dir(path)?)
+}
+
+/// [`replace_file_atomically`] for content that `write` produces piece by piece.
+///
+/// On an error the file at `path` is unchanged. On success it is complete, but the rename is not
+/// yet protected from a power failure: the caller runs [`sync_parent_dir`] and decides what its
+/// failure means.
+pub(crate) fn replace_file_with_writer(
+    path: &Path,
+    write: impl FnOnce(&mut File) -> Result<(), VaultError>,
+    before_rename: impl FnOnce(&Path) -> io::Result<()>,
+) -> Result<(), VaultError> {
     let file_name = path.file_name().ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, "keyfile path has no file name")
     })?;
-    let dir = match path.parent() {
+    let temp = parent_dir(path).join(temp_file_name(file_name));
+    let written = write_synced_with(&temp, write)
+        .and_then(|()| Ok(before_rename(&temp)?))
+        .and_then(|()| Ok(fs::rename(&temp, path)?));
+    if written.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    written
+}
+
+fn parent_dir(path: &Path) -> &Path {
+    match path.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         _ => Path::new("."),
-    };
-    let temp = dir.join(temp_file_name(file_name));
-    let written = write_synced(&temp, bytes)
-        .and_then(|()| before_rename(&temp))
-        .and_then(|()| fs::rename(&temp, path));
-    if let Err(error) = written {
-        let _ = fs::remove_file(&temp);
-        return Err(error.into());
     }
-    sync_dir(dir)?;
-    Ok(())
 }
 
 fn temp_file_name(target: &OsStr) -> String {
@@ -223,20 +238,31 @@ fn temp_file_name(target: &OsStr) -> String {
     format!(".{}.tmp-{suffix}", target.to_string_lossy())
 }
 
-fn write_synced(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn write_synced(path: &Path, bytes: &[u8]) -> Result<(), VaultError> {
+    write_synced_with(path, |file| Ok(file.write_all(bytes)?))
+}
+
+fn write_synced_with(
+    path: &Path,
+    write: impl FnOnce(&mut File) -> Result<(), VaultError>,
+) -> Result<(), VaultError> {
     let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()
+    write(&mut file)?;
+    Ok(file.sync_all()?)
+}
+
+pub(crate) fn sync_parent_dir(path: &Path) -> io::Result<()> {
+    sync_dir(parent_dir(path))
 }
 
 /// Without this the rename itself can be lost on power failure, leaving the old keyfile in place.
 #[cfg(unix)]
-fn sync_dir(dir: &Path) -> io::Result<()> {
+pub(crate) fn sync_dir(dir: &Path) -> io::Result<()> {
     File::open(dir)?.sync_all()
 }
 
 #[cfg(not(unix))]
-fn sync_dir(_dir: &Path) -> io::Result<()> {
+pub(crate) fn sync_dir(_dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
@@ -334,6 +360,26 @@ mod tests {
         })
         .unwrap();
         assert_eq!(temp_dir.as_deref(), Some(dir.path()));
+    }
+
+    #[test]
+    fn inv_s13_a_write_failing_partway_keeps_the_previous_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("rentbook.export");
+        fs::write(&path, b"old export").unwrap();
+
+        let result = replace_file_with_writer(
+            &path,
+            |file| {
+                file.write_all(b"first half")?;
+                Err(io::Error::other("simulated full disk").into())
+            },
+            |_| Ok(()),
+        );
+
+        assert!(matches!(result, Err(VaultError::Io(_))));
+        assert_eq!(fs::read(&path).unwrap(), b"old export");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]

@@ -167,7 +167,11 @@ fn documents_of_an_upgraded_vault_survive_export_and_import() {
 
     let out = TempDir::new().unwrap();
     let file = out.path().join("rentbook.export");
-    source.export_to(&file, CREATED_AT).unwrap();
+    let address = document.clone().into_parts().file.blob_address;
+    let outcome = source
+        .export_to(&file, CREATED_AT, std::slice::from_ref(&address))
+        .unwrap();
+    assert_eq!(outcome.left_out, [address]);
 
     let target = TempDir::new().unwrap();
     import_with_password_with(target.path(), &file, PASSWORD, migrations()).unwrap();

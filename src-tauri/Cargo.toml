@@ -16,6 +16,7 @@ rentbook-core = { path = "../crates/rentbook-core" }
 rentbook-vault = { path = "../crates/rentbook-vault" }
 rentbook-store = { path = "../crates/rentbook-store" }
 tauri = { version = "=2.13.0", features = [] }
+tauri-plugin-dialog = "=2.9.0"
 serde = { version = "=1.0.229", features = ["derive"] }
 chrono = { version = "=0.4.45", default-features = false, features = ["clock"] }
 time = { version = "=0.3.55", default-features = false }

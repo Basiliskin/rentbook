@@ -145,7 +145,9 @@ function renderView(
     case "loading":
       return null;
     case "setup":
-      return <SetupScreen call={guardedCall} onUnlocked={showHome} />;
+      return (
+        <SetupScreen call={guardedCall} onUnlocked={showHome} onImported={showUnlock} />
+      );
     case "unlock":
       return (
         <UnlockScreen call={guardedCall} onUnlocked={showHome} onRecover={showRecoveryWords} />

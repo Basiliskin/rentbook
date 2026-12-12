@@ -42,6 +42,10 @@
     "allow-view-document",
     "allow-link-document",
     "allow-unlink-document",
-    "allow-delete-document"
+    "allow-delete-document",
+    "allow-export-vault",
+    "allow-choose-import-file",
+    "allow-import-vault-with-password",
+    "allow-import-vault-with-words"
   ]
 }

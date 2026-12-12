@@ -52,7 +52,8 @@ impl Source {
 
     fn export(&self) -> PathBuf {
         let file = self.out.path().join("rentbook.export");
-        self.vault.export_to(&file, CREATED_AT).unwrap();
+        let outcome = self.vault.export_to(&file, CREATED_AT, &[]).unwrap();
+        assert!(outcome.left_out.is_empty());
         file
     }
 

@@ -13,12 +13,14 @@ use std::time::Duration;
 use rentbook_vault::{Argon2Params, DEFAULT_INACTIVITY_TIMEOUT};
 use tauri::Manager;
 
+use commands::backup::ImportChoice;
 use session::Session;
 
 const AUTO_LOCK_CHECK_INTERVAL: Duration = Duration::from_secs(30);
 
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
@@ -29,6 +31,7 @@ pub fn run() {
             ));
             spawn_auto_lock(Arc::clone(&session));
             app.manage(session);
+            app.manage(Arc::new(ImportChoice::default()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -71,6 +74,10 @@ pub fn run() {
             commands::documents::link_document,
             commands::documents::unlink_document,
             commands::documents::delete_document,
+            commands::backup::export_vault,
+            commands::backup::choose_import_file,
+            commands::backup::import_vault_with_password,
+            commands::backup::import_vault_with_words,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the Rentbook app");

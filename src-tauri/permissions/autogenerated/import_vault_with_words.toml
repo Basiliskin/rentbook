@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-import-vault-with-words"
+description = "Enables the import_vault_with_words command without any pre-configured scope."
+commands.allow = ["import_vault_with_words"]
+
+[[permission]]
+identifier = "deny-import-vault-with-words"
+description = "Denies the import_vault_with_words command without any pre-configured scope."
+commands.deny = ["import_vault_with_words"]

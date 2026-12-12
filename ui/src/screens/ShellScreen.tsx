@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { errorKind, errorMessage } from "../ipc/contract";
 import type { Call, RawCall } from "../ipc/invoke";
 import { ArrearsScreen } from "./ArrearsScreen";
+import { BackupScreen, type ExportStatus } from "./BackupScreen";
 import { DocumentsScreen } from "./DocumentsScreen";
 import { LeasesScreen } from "./LeasesScreen";
 import { OverviewScreen } from "./OverviewScreen";
@@ -27,6 +28,8 @@ export function ShellScreen({ call, callRaw, activationWarning, onLocked }: Shel
   const [page, setPage] = useState<Page>("Overview");
   const [error, setError] = useState<string | null>(null);
   const [openRequest, setOpenRequest] = useState(0);
+  const [exportStatus, setExportStatus] = useState<ExportStatus>({ kind: "idle" });
+  const exporting = useRef(false);
 
   const navigate = (next: Page) => {
     setPage(next);
@@ -51,6 +54,20 @@ export function ShellScreen({ call, callRaw, activationWarning, onLocked }: Shel
     }
   };
 
+  const exportVault = async () => {
+    if (exporting.current) return;
+    exporting.current = true;
+    setExportStatus({ kind: "running" });
+    try {
+      const result = await call("export_vault");
+      setExportStatus(result.kind === "cancelled" ? { kind: "idle" } : result);
+    } catch (failure) {
+      setExportStatus({ kind: "failed", message: errorMessage(failure) });
+    } finally {
+      exporting.current = false;
+    }
+  };
+
   return (
     <div className="shell">
       <Sidebar page={page} onNavigate={navigate} onLock={lock} />
@@ -72,6 +89,7 @@ export function ShellScreen({ call, callRaw, activationWarning, onLocked }: Shel
         {page === "Leases" && <LeasesScreen call={call} callRaw={callRaw} openRequest={openRequest} />}
         {page === "Arrears" && <ArrearsScreen call={call} />}
         {page === "Documents" && <DocumentsScreen call={call} callRaw={callRaw} />}
+        {page === "Backup" && <BackupScreen status={exportStatus} onExport={exportVault} />}
       </div>
     </div>
   );

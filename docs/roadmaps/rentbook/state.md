@@ -48,3 +48,5 @@
 - 2026-12-11 | horizon 22 | completed | Documents page (Gallery): 5 phases done, batch upload + drop; user tauri:dev hand check passed (drops arrive, PDF preview works)
 - 2026-12-12 | horizon 23 | planned | Link existing documents: 6 phases, gate pass, no blockers; phase size accepted by the user
 - 2026-12-12 | horizon 23 | completed | Link existing documents: 6 phases done; not yet hand-checked in the running app (copy the vault folder before the first unlock with migration 0010)
+- 2026-12-12 | horizon 24 | planned | Backup screen with documents: 6 phases, gate pass after direct heal (1 blocker: vault phase split in two with user approval; 1 major)
+- 2026-12-12 | horizon 24 | completed | Backup screen with documents: 6 phases done; export and import not yet hand-checked in the running app (steps in docs/backup-hand-check.md; copy the data folder first)

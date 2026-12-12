@@ -14,3 +14,40 @@
   user-select: none;
   -webkit-user-select: none;
 }
+
+.setup-import-offer {
+  margin-top: 2rem;
+}
+
+.setup-import-offer p {
+  margin: 0;
+}
+
+.setup-import-offer .link-button {
+  margin-top: 0.5rem;
+}
+
+.import-file p {
+  margin: 0.5rem 0 0;
+  overflow-wrap: anywhere;
+}
+
+.import-secret-kind {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0;
+  border: none;
+}
+
+.import-secret-kind legend {
+  margin-bottom: 0.5rem;
+  padding: 0;
+}
+
+.import-secret-kind label {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.5rem;
+}

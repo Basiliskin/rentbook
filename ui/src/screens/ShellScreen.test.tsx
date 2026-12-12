@@ -1,12 +1,12 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import type { ArrearsViewDto, BrowseDocumentsDto, OverviewSummaryDto } from "../ipc/contract";
+import type { ArrearsViewDto, BrowseDocumentsDto, ExportVaultDto, OverviewSummaryDto } from "../ipc/contract";
 import type { Call, RawCall } from "../ipc/invoke";
 import { ShellScreen } from "./ShellScreen";
 
 afterEach(cleanup);
 
-const PAGES = ["Overview", "Properties", "Tenants", "Leases", "Arrears", "Documents"];
+const PAGES = ["Overview", "Properties", "Tenants", "Leases", "Arrears", "Documents", "Backup"];
 
 const SUMMARY: OverviewSummaryDto = {
   monthlyRent: 250000,
@@ -44,9 +44,10 @@ const BROWSED: BrowseDocumentsDto = {
   totalCount: 1,
 };
 
-function callAnswering(lock: () => Promise<void>) {
+function callAnswering(lock: () => Promise<void>, exportVault: () => Promise<ExportVaultDto>) {
   return vi.fn((command: string) => {
     if (command === "lock") return lock();
+    if (command === "export_vault") return exportVault();
     if (command === "get_overview_summary") return Promise.resolve(SUMMARY);
     if (command === "get_arrears") return Promise.resolve(ARREARS);
     if (command === "browse_documents") return Promise.resolve(BROWSED);
@@ -54,8 +55,12 @@ function callAnswering(lock: () => Promise<void>) {
   });
 }
 
-function renderShell(lock: () => Promise<void>, activationWarning: string | null = null) {
-  const call = callAnswering(lock);
+function renderShell(
+  lock: () => Promise<void>,
+  activationWarning: string | null = null,
+  exportVault: () => Promise<ExportVaultDto> = () => new Promise(() => {}),
+) {
+  const call = callAnswering(lock, exportVault);
   const callRaw = vi.fn();
   const onLocked = vi.fn();
   render(
@@ -257,4 +262,95 @@ test("the Leases page offers '+ Draft lease' in the header, which opens the Draf
 
   fireEvent.click(screen.getByRole("button", { name: "+ Draft lease" }));
   expect(await screen.findByRole("dialog", { name: "Draft lease" })).not.toBeNull();
+});
+
+function openBackup(exportVault: () => Promise<ExportVaultDto>) {
+  const { call } = renderShell(() => new Promise(() => {}), null, exportVault);
+  fireEvent.click(navButton("Backup"));
+  return { exportCalls: () => call.mock.calls.filter(([command]) => command === "export_vault").length };
+}
+
+function pendingExport() {
+  let finish!: (result: ExportVaultDto) => void;
+  const result = new Promise<ExportVaultDto>((resolve) => {
+    finish = resolve;
+  });
+  return { exportVault: () => result, finish };
+}
+
+const exportButton = () => screen.getByRole("button", { name: /^Export/ }) as HTMLButtonElement;
+
+const LEFT_OUT: ExportVaultDto = {
+  kind: "exported",
+  leftOut: [{ id: 4, originalName: "boiler.pdf", addedAt: "2026-02-03" }],
+};
+
+test("the Backup nav item switches to the Backup page", () => {
+  const { exportCalls } = openBackup(() => new Promise(() => {}));
+
+  expectActivePage("Backup");
+  expect(exportButton().textContent).toBe("Export");
+  expect(exportCalls()).toBe(0);
+});
+
+test("two quick clicks on Export start one export", () => {
+  const { exportCalls } = openBackup(() => new Promise(() => {}));
+  const button = exportButton();
+  act(() => {
+    button.click();
+    button.click();
+  });
+
+  expect(exportCalls()).toBe(1);
+  expect(exportButton().disabled).toBe(true);
+});
+
+test("a running export and then its result survive switching pages", async () => {
+  const { exportVault, finish } = pendingExport();
+  const { exportCalls } = openBackup(exportVault);
+  fireEvent.click(exportButton());
+
+  fireEvent.click(navButton("Overview"));
+  fireEvent.click(navButton("Backup"));
+  expect(exportButton().disabled).toBe(true);
+  expect(screen.getByRole("status").textContent).toContain("Do not quit Rentbook");
+
+  fireEvent.click(navButton("Overview"));
+  await act(async () => finish(LEFT_OUT));
+  fireEvent.click(navButton("Backup"));
+  expect(screen.getByRole("alert").textContent).toContain("boiler.pdf Added 2026-02-03");
+  expect(exportButton().disabled).toBe(false);
+
+  fireEvent.click(navButton("Overview"));
+  fireEvent.click(navButton("Backup"));
+  expect(screen.getByRole("alert").textContent).toContain("boiler.pdf");
+  expect(exportCalls()).toBe(1);
+});
+
+test("a new export removes the previous result, and a cancel shows no message", async () => {
+  const { exportVault, finish } = pendingExport();
+  const answers = [() => Promise.resolve(LEFT_OUT), exportVault];
+  openBackup(() => answers.shift()!());
+  fireEvent.click(exportButton());
+  await screen.findByRole("alert");
+
+  fireEvent.click(exportButton());
+  expect(screen.queryByRole("alert")).toBeNull();
+
+  await act(async () => finish({ kind: "cancelled" }));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(exportButton().disabled).toBe(false);
+});
+
+test("a failed export shows the command's message and can be tried again", async () => {
+  const { exportCalls } = openBackup(() =>
+    Promise.reject({ kind: "Internal", message: "could not write the file" }),
+  );
+  fireEvent.click(exportButton());
+
+  expect((await screen.findByRole("alert")).textContent).toBe("could not write the file");
+  fireEvent.click(exportButton());
+  expect(exportCalls()).toBe(2);
+  await screen.findByRole("alert");
 });

@@ -1,0 +1,423 @@
+{
+  "roadmapFile": "docs/roadmaps/rentbook/horizons/horizon-24-backup-screen-with-documents-roadmap.json",
+  "roadmapTask": "Backup screen: export and import the vault, including documents",
+  "createdAt": "2026-12-12T14:15:57Z",
+  "updatedAt": "2026-12-12T16:14:10Z",
+  "roadmapRevision": 0,
+  "phases": [
+    {
+      "phaseId": "import-reads-export-v2",
+      "status": "done",
+      "attempts": 1,
+      "baseDirty": true,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-12T14:15:57Z",
+      "baseRef": "36d342ea2811f15b70d98ac0391c5f2a1ca418f8",
+      "notes": "Dirty at start: docs/roadmaps/rentbook/blockers.md, docs/roadmaps/rentbook/decisions.md, docs/roadmaps/rentbook/discoveries.md, docs/roadmaps/rentbook/next-horizon-brief.md, docs/roadmaps/rentbook/state.md, docs/roadmaps/LESSONS.md, docs/roadmaps/rentbook/horizons/horizon-24-backup-screen-with-documents-roadmap.json, docs/roadmaps/rentbook/horizons/horizon-24-backup-screen-with-documents-roadmap.md || Files changed: crates/rentbook-vault/src/{blob_store,snapshot,vault,import(new),keyfile,lib}.rs; crates/rentbook-store/tests/export_v1_fixture.rs (new); crates/rentbook-store/tests/fixtures/export_v1/invented-schema-9.rentbook (new binary). Import reads version 1 and 2 through one open handle, checks the whole file first, then places documents, database, keyfile behind one cleanup guard. The import procedure moved from vault.rs to a new private module import.rs (tests included); keyfile.rs only makes write_synced and sync_dir pub(crate). The fixture was generated before any source change by a throwaway test, since removed; it is NOT git-committed (the user has not asked for a commit). tests/import.rs needed no change. Memory: one encrypted document is held at a time; checking it also makes a short-lived decrypted copy of that same document, which the inv_s23 gauge does not count. cargo test for rentbook-store needs --workspace (pre-existing: time macros feature). || Compensation (not needed): remove the version 2 reader; no version 2 file exists outside tests until export-writes-v2.",
+      "unplannedFiles": [
+        "crates/rentbook-vault/src/import.rs",
+        "crates/rentbook-vault/src/keyfile.rs",
+        "crates/rentbook-vault/src/lib.rs"
+      ],
+      "gateRun": "build: pass; test: pass; clippy: pass; fmt: pass; ui-typecheck: pass; ui-test: pass; ui-build: pass",
+      "gradeResult": {
+        "phaseId": "import-reads-export-v2",
+        "dimensionScores": [
+          {
+            "dimensionId": "v1-files-still-import",
+            "score": 9,
+            "pass": true,
+            "evidence": "Fixture is version 1 at schema 9; imports by password and recovery words; all seeded records compared. Not 10: no repo test asserts the two pre-merge document rows; fixture is not git-committed."
+          },
+          {
+            "dimensionId": "v2-tamper-and-limits",
+            "score": 9,
+            "pass": true,
+            "evidence": "Separate test per kind of change, each expecting SnapshotTampered; every cut length tested; lengths checked before allocation; inv_s25_ covers each limit. Not 10: flipped header and body bytes are tested only on version 1."
+          },
+          {
+            "dimensionId": "failed-import-leaves-nothing",
+            "score": 9,
+            "pass": true,
+            "evidence": "Error injected after every write step; existing folders byte-identical, missing ones not created, second import succeeds. Not 10: no failure simulated part-way through the document renames."
+          },
+          {
+            "dimensionId": "import-one-document-in-memory",
+            "score": 9,
+            "pass": true,
+            "evidence": "Gauge in the real read path; peak equals the largest encrypted document; one handle for both passes. Not 10: the short-lived decrypted copy is not counted."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "Cleanup runs only on errors. A crash between the database rename and the keyfile write leaves a database with no keyfile, so a retry is refused as LeftoverDatabase. The old import had the same gap.",
+        "answers": {
+          "rightProblem": "Yes. import.rs reads versions 1 and 2 through the unchanged public functions; the fixture also opens with the baseRef code.",
+          "simplest": "Mostly. One cleanup guard, one reader for both versions. The Step enum and import_observed exist only for tests.",
+          "reliable": "Errors at every step are undone and a retry works (inv_s24_). Nothing grows without bound. A crash is the gap above.",
+          "fitsRepo": "Yes. Reuses write_synced, sync_dir, write_atomic and temp_name; the failure hook follows before_rename in keyfile.rs."
+        },
+        "sizeChecks": [
+          {
+            "what": "Document bytes held in memory during import",
+            "math": "(25 MiB + 41 B encrypted + 25 MiB decrypted) x 1 = about 50 MiB; MAX_DOCUMENT_BYTES, document.rs:7",
+            "limit": "Desktop memory, several GiB",
+            "ok": true
+          },
+          {
+            "what": "Database copy held in memory during import",
+            "math": "Estimate: 10,000 ledger entries x about 200 B = about 2 MB, plus about 131 KB base",
+            "limit": "Desktop memory; capped by the real file size",
+            "ok": true
+          },
+          {
+            "what": "Document addresses in the manifest",
+            "math": "Estimate: 32 B x 10,000 = 320 KB",
+            "limit": "u32 count field and desktop memory",
+            "ok": true
+          }
+        ],
+        "lessonsApplied": [
+          "L1"
+        ],
+        "simplerPath": "",
+        "evidence": [
+          "crates/rentbook-vault/src/import.rs",
+          "crates/rentbook-vault/src/snapshot.rs",
+          "crates/rentbook-store/tests/export_v1_fixture.rs",
+          "crates/rentbook-core/src/documents/domain/document.rs:7",
+          "scratch copy of baseRef opens the fixture",
+          "5 scratch mutations all caught by tests"
+        ]
+      },
+      "completedAt": "2026-12-12T14:32:55Z"
+    },
+    {
+      "phaseId": "export-writes-v2",
+      "status": "done",
+      "attempts": 1,
+      "baseDirty": true,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-12T14:34:00Z",
+      "baseRef": "36d342ea2811f15b70d98ac0391c5f2a1ca418f8",
+      "notes": "Dirty at start (phase 1 is not committed): crates/rentbook-vault/src/blob_store.rs, crates/rentbook-vault/src/keyfile.rs, crates/rentbook-vault/src/lib.rs, crates/rentbook-vault/src/snapshot.rs, crates/rentbook-vault/src/vault.rs, docs/roadmaps/rentbook/blockers.md, docs/roadmaps/rentbook/decisions.md, docs/roadmaps/rentbook/discoveries.md, docs/roadmaps/rentbook/next-horizon-brief.md, docs/roadmaps/rentbook/state.md, crates/rentbook-store/tests/export_v1_fixture.rs, crates/rentbook-store/tests/fixtures/export_v1/invented-schema-9.rentbook, crates/rentbook-vault/src/import.rs, docs/roadmaps/LESSONS.md, docs/roadmaps/rentbook/horizons/horizon-24-backup-screen-with-documents-roadmap.json, docs/roadmaps/rentbook/horizons/horizon-24-backup-screen-with-documents-roadmap.md, docs/roadmaps/rentbook/horizons/horizon-24-backup-screen-with-documents-roadmap.status.json, docs/roadmaps/rentbook/horizons/horizon-24-backup-screen-with-documents-roadmap.status.last_good.json || Files changed: crates/rentbook-vault/src/{snapshot,vault,blob_store,keyfile,lib,import}.rs; crates/rentbook-vault/tests/{export,import}.rs; crates/rentbook-store/tests/{export_import_round_trip,address_migration,document_merge_migration,documents_migration,held_lease_migration}.rs; docs/Rentbook — Personal Lease & Rent Manager.md (section 10). export_to now takes the blob addresses and returns a must-use ExportOutcome { left_out }. It always writes version 2 through snapshot::write, which takes the documents as an iterator, one at a time. Every document is checked first; a document that then fails in the copy pass fails the whole export. replace_file_with_writer in keyfile.rs is the writer-closure variant; the slice version wraps it. Unplanned file: import.rs, created by phase 1 after this contract was written; only its tests changed, because they used the removed test-only version 2 function and now call snapshot::write. || Compensation (not needed): write version 1 again from export_to and keep the version 2 reader. || Phase 1 is uncommitted too, so git diff against baseRef shows both phases.",
+      "unplannedFiles": [
+        "crates/rentbook-vault/src/import.rs"
+      ],
+      "completedAt": "2026-12-12T14:45:31Z",
+      "gradeResult": {
+        "phaseId": "export-writes-v2",
+        "dimensionScores": [
+          {
+            "dimensionId": "export-complete-and-honest",
+            "score": 8,
+            "pass": true,
+            "evidence": "Separate inv_s22_ tests for missing, damaged, oversized, unreadable, stray and repeated files; carried files compared byte for byte; late failure tested with and without an older file. Not higher: with the size cap removed from read_capped (blob_store.rs:170) all rentbook-vault tests still pass, so the cap is not proven by a test."
+          },
+          {
+            "dimensionId": "exports-open-again",
+            "score": 9,
+            "pass": true,
+            "evidence": "Round trip compares property, unit, tenant, lease, ledger, documents, links, and PDF and PNG bytes by password and by recovery words. Left-out document keeps entry and links and reads as BlobMissing. Version 1 fixture and test unchanged; seal_with_blobs is gone."
+          },
+          {
+            "dimensionId": "export-one-document-in-memory",
+            "score": 9,
+            "pass": true,
+            "evidence": "inv_s23_ measures the check and copy passes separately in the real export path, 4 documents; collecting copies in a list makes it fail. Not 10: the short-lived decrypted copy is not counted."
+          },
+          {
+            "dimensionId": "spec-note-is-accurate",
+            "score": 8,
+            "pass": true,
+            "evidence": "Layout matches snapshot.rs; visibility, left-out files and Drive are covered. Not higher: it does not say the sealed body length, so the approximate database size, is also visible."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "If the app is killed during an export, a hidden .<name>.tmp-<hex> file of up to the full export size stays in the user's folder. Nothing removes it (keyfile.rs:233) or tells the user. The roadmap already lists this as open.",
+        "answers": {
+          "rightProblem": "Yes. export_to now writes the stored files after the sealed body and returns left_out (vault.rs:196-246). Round-trip tests restore them with either secret.",
+          "simplest": "Yes. One writer taking an iterator (snapshot.rs:171) and one writer-closure helper. Two passes are needed because the manifest comes first.",
+          "reliable": "Copy-pass errors fail the export and keep the old file (tested). Folder sync failure is ignored on purpose. The BlobTampered error does not name the document, but a retry would leave it out.",
+          "fitsRepo": "Yes. replace_file_atomically wraps the writer variant, inspect reuses read_sealed, and export_observed follows import_observed."
+        },
+        "sizeChecks": [
+          {
+            "what": "Document bytes held in memory during export",
+            "math": "(25 MiB + 41 B sealed + about 25 MiB decrypted) x 1 = about 50 MiB",
+            "limit": "Desktop memory, estimated at 8 GiB",
+            "ok": true
+          },
+          {
+            "what": "Database copies held in memory while sealing the body",
+            "math": "131,072 B x about 4 copies = about 0.5 MiB; an estimated 100 MiB database would need about 400 MiB",
+            "limit": "Desktop memory, estimated at 8 GiB",
+            "ok": true
+          },
+          {
+            "what": "Export file on the user's disk, one per export, replaced on rerun",
+            "math": "Estimate: 2 MB x 2,000 documents = about 4 GB; about 8 GB while replacing an older export",
+            "limit": "Free disk space, estimated at tens of GB; FAT32 caps a file at 4 GiB, where the write should fail and keep the older file (not tested)",
+            "ok": true
+          },
+          {
+            "what": "Per-document length field",
+            "math": "25 MiB + 41 B = 26,214,441 B",
+            "limit": "u32, 4,294,967,295 B",
+            "ok": true
+          }
+        ],
+        "lessonsApplied": [
+          "L1"
+        ],
+        "simplerPath": "",
+        "evidence": [
+          "crates/rentbook-vault/src/vault.rs:188-246",
+          "crates/rentbook-vault/src/snapshot.rs:169-229",
+          "crates/rentbook-vault/src/blob_store.rs:118-174",
+          "crates/rentbook-vault/src/keyfile.rs:195-240",
+          "crates/rentbook-vault/tests/export.rs",
+          "3 mutations in a scratch copy: no size cap (all tests passed); no re-check in the copy pass and collected copies (both caught)"
+        ]
+      },
+      "gateRun": "build: pass; test: pass; clippy: pass; fmt: pass; ui-typecheck: pass; ui-test: pass; ui-build: pass"
+    },
+    {
+      "phaseId": "export-command",
+      "status": "done",
+      "attempts": 1,
+      "baseDirty": true,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-12T15:26:43Z",
+      "baseRef": "36d342ea2811f15b70d98ac0391c5f2a1ca418f8",
+      "notes": "Dirty at start (phases 1 and 2 are not committed; nothing under src-tauri/ or ui/ was dirty): crates/rentbook-store/tests/address_migration.rs, crates/rentbook-store/tests/document_merge_migration.rs, crates/rentbook-store/tests/documents_migration.rs, crates/rentbook-store/tests/export_import_round_trip.rs, crates/rentbook-store/tests/held_lease_migration.rs, crates/rentbook-vault/src/blob_store.rs, crates/rentbook-vault/src/keyfile.rs, crates/rentbook-vault/src/lib.rs, crates/rentbook-vault/src/snapshot.rs, crates/rentbook-vault/src/vault.rs, crates/rentbook-vault/tests/export.rs, crates/rentbook-vault/tests/import.rs, docs/Rentbook — Personal Lease & Rent Manager.md, docs/roadmaps/rentbook/blockers.md, docs/roadmaps/rentbook/decisions.md, docs/roadmaps/rentbook/discoveries.md, docs/roadmaps/rentbook/next-horizon-brief.md, docs/roadmaps/rentbook/state.md, crates/rentbook-store/tests/export_v1_fixture.rs, crates/rentbook-store/tests/fixtures/export_v1/invented-schema-9.rentbook, crates/rentbook-vault/src/import.rs, docs/roadmaps/LESSONS.md, docs/roadmaps/rentbook/horizons/horizon-24-backup-screen-with-documents-roadmap.json, docs/roadmaps/rentbook/horizons/horizon-24-backup-screen-with-documents-roadmap.md, docs/roadmaps/rentbook/horizons/horizon-24-backup-screen-with-documents-roadmap.status.json, docs/roadmaps/rentbook/horizons/horizon-24-backup-screen-with-documents-roadmap.status.last_good.json || Files changed: Cargo.lock; src-tauri/Cargo.toml, build.rs, capabilities/default.json, permissions/autogenerated/export_vault.toml (new, generated); src-tauri/src/{lib,session,error}.rs; src-tauri/src/commands/{mod,lock,profile}.rs, backup.rs (new); src-tauri/tests/commands.rs, backup_commands.rs (new); ui/src/ipc/{contract,contract.test}.ts. Session::export holds the session for the whole export, records activity before and after it (also on failure), refuses any place inside the vault folder by real path, and returns the Left-out documents. export_vault opens the save window from a blocking worker without holding the session, attached to the main window. The three synchronous commands now use spawn_blocking. Removing either activity record was tried and makes both long-export tests fail. The save window itself was not opened by any test: that is a user hand check. A document that fails during the copy is tested only at the error-text level, because the failure cannot be triggered through the session. || Phases 1 and 2 are uncommitted: git diff against baseRef also shows crates/ and docs/ changes that belong to them.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-12T15:35:47Z",
+      "gateRun": "build: pass; test: pass; clippy: pass; fmt: pass; ui-typecheck: pass; ui-test: pass; ui-build: pass",
+      "gradeResult": {
+        "phaseId": "export-command",
+        "dimensionScores": [
+          {
+            "dimensionId": "window-never-waits",
+            "score": 9,
+            "pass": true,
+            "evidence": "lock, record_activity and session_state are pub async fn and call the still-synchronous Session methods inside spawn_blocking. The source test asserts exactly 40 commands and requires both 'pub async fn' and 'spawn_blocking(move ||' in each. The save window opens inside spawn_blocking without the session held. Not 10: the check is textual, so a session call placed before spawn_blocking in the same command would pass."
+          },
+          {
+            "dimensionId": "session-held-and-kept-open",
+            "score": 9,
+            "pass": true,
+            "evidence": "Session::export takes one guard, lists documents and calls export_to under it, and records activity before and after without an early `?`. Success and failure are both tested with LongWorkClock. Locked and Recovered give Locked and WrongState and no file. Not 10: no test proves that another command is kept out during an export."
+          },
+          {
+            "dimensionId": "destination-safe",
+            "score": 9,
+            "pass": true,
+            "evidence": "ensure_outside_vault canonicalizes both folders and uses component-wise starts_with before any temporary file. inv_s26_ tests cover the vault folder, blobs/, two `..` routes, a folder symlink, a file symlink, and both vault files keeping their bytes; vault-backup is accepted. Not 10: a differently-cased path relies on canonicalize and has no test."
+          },
+          {
+            "dimensionId": "plain-results",
+            "score": 8,
+            "pass": true,
+            "evidence": "Cancelled and Exported are distinct tagged results with a JSON-shape test matching contract.ts. Two scan.pdf documents are told apart by id. The storage text names free space, write access and 4 GiB, with no path; no ErrorKind added. Not higher: a mid-copy document failure is tested only at the error-text level, and an I/O error on the vault's own disk also points at the chosen disk."
+          },
+          {
+            "dimensionId": "dialog-stays-in-rust",
+            "score": 9,
+            "pass": true,
+            "evidence": "Plugin pinned to =2.9.0, only it is registered, and default.json gains only allow-export-vault. A test names dialog:, fs:, shell: and http: directly. Count is 40 and the list comparison is unchanged. The contract filter skips only a bare AppHandle. Not 10: the add-on's init script replaces window.alert and window.confirm with calls that have no permission, unrecorded at grading time."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "The real save window was never opened by a test or by the verifier, so cancel, parent window and file extension are unproven until the user's hand check (backup.rs choose_export_file).",
+        "answers": {
+          "rightProblem": "Yes. It adds the missing way to ask for an export and fixes the real freeze cause: three sync commands that took the session lock on the window's thread (commands/lock.rs, commands/profile.rs).",
+          "simplest": "Yes. One 101-line command file, one Session method and three small helpers; no new port, trait or picker abstraction. unlocked() replaces a match that would have been duplicated.",
+          "reliable": "A failure leaves the old file as it was (keyfile.rs:209) and a rerun replaces it. Errors surface. Weak spot: vault-side I/O errors (vault.rs:214, 259) are worded as chosen-disk problems.",
+          "fitsRepo": "Yes. Thin command plus testable *_in function pattern (documents.rs:218, 531), reuses join_failed and iso_date, and lists through DocumentRepository::list_matching."
+        },
+        "sizeChecks": [
+          {
+            "what": "The export file written to the chosen disk",
+            "math": "26 stored files, 5.8 MB (du of the app data folder) + about 0.1 MB = about 5.9 MB. Estimated heavy case: 1,000 documents x 0.22 MB = about 220 MB",
+            "limit": "4 GiB per file on FAT32, otherwise free disk space",
+            "ok": true
+          },
+          {
+            "what": "Memory during an export",
+            "math": "Database copy (at most about 0.1 MB today, du) + one sealed document at a time (25 MiB cap, document.rs:7) = about 25 MiB",
+            "limit": "Desktop memory, several GB",
+            "ok": true
+          }
+        ],
+        "lessonsApplied": [
+          "L1"
+        ],
+        "simplerPath": "",
+        "evidence": [
+          "git diff 36d342e -- src-tauri ui",
+          "src-tauri/src/commands/backup.rs",
+          "src-tauri/src/session.rs:205-260",
+          "src-tauri/src/error.rs:143-194",
+          "src-tauri/tests/backup_commands.rs",
+          "crates/rentbook-vault/src/vault.rs:188-261",
+          "tauri-plugin-dialog 2.9.0 source"
+        ]
+      }
+    },
+    {
+      "phaseId": "import-commands",
+      "status": "done",
+      "attempts": 1,
+      "baseDirty": true,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-12T15:37:42Z",
+      "baseRef": "36d342ea2811f15b70d98ac0391c5f2a1ca418f8",
+      "notes": "Dirty at start (phases 1-3 are not committed): Cargo.lock, crates/rentbook-store/tests/address_migration.rs, crates/rentbook-store/tests/document_merge_migration.rs, crates/rentbook-store/tests/documents_migration.rs, crates/rentbook-store/tests/export_import_round_trip.rs, crates/rentbook-store/tests/export_v1_fixture.rs, crates/rentbook-store/tests/fixtures/export_v1/invented-schema-9.rentbook, crates/rentbook-store/tests/held_lease_migration.rs, crates/rentbook-vault/src/blob_store.rs, crates/rentbook-vault/src/import.rs, crates/rentbook-vault/src/keyfile.rs, crates/rentbook-vault/src/lib.rs, crates/rentbook-vault/src/snapshot.rs, crates/rentbook-vault/src/vault.rs, crates/rentbook-vault/tests/export.rs, crates/rentbook-vault/tests/import.rs, docs/Rentbook — Personal Lease & Rent Manager.md, docs/roadmaps/LESSONS.md, docs/roadmaps/rentbook/blockers.md, docs/roadmaps/rentbook/decisions.md, docs/roadmaps/rentbook/discoveries.md, docs/roadmaps/rentbook/horizons/horizon-24-backup-screen-with-documents-roadmap.json, docs/roadmaps/rentbook/horizons/horizon-24-backup-screen-with-documents-roadmap.md, docs/roadmaps/rentbook/horizons/horizon-24-backup-screen-with-documents-roadmap.status.json, docs/roadmaps/rentbook/horizons/horizon-24-backup-screen-with-documents-roadmap.status.last_good.json, docs/roadmaps/rentbook/next-horizon-brief.md, docs/roadmaps/rentbook/state.md, src-tauri/Cargo.toml, src-tauri/build.rs, src-tauri/capabilities/default.json, src-tauri/permissions/autogenerated/export_vault.toml, src-tauri/src/commands/backup.rs, src-tauri/src/commands/lock.rs, src-tauri/src/commands/mod.rs, src-tauri/src/commands/profile.rs, src-tauri/src/error.rs, src-tauri/src/lib.rs, src-tauri/src/session.rs, src-tauri/tests/backup_commands.rs, src-tauri/tests/commands.rs, ui/src/ipc/contract.test.ts, ui/src/ipc/contract.ts || Files changed: src-tauri/build.rs, src-tauri/capabilities/default.json, src-tauri/permissions/autogenerated/choose_import_file.toml, src-tauri/permissions/autogenerated/import_vault_with_password.toml, src-tauri/permissions/autogenerated/import_vault_with_words.toml, src-tauri/src/commands/backup.rs, src-tauri/src/error.rs, src-tauri/src/lib.rs, src-tauri/src/session.rs, src-tauri/tests/backup_commands.rs, src-tauri/tests/commands.rs, ui/src/ipc/contract.ts. Session::import_with_password and import_with_words hold the session during the import, refuse a pending setup with their own text, and otherwise use ensure_closed plus the vault's Empty-profile check; no state is set afterwards because session_state reads the disk. ImportChoice (managed state) holds the chosen path: a cancel keeps it, its lock is released before the import, and only a success clears it. export and import share one window builder and one path conversion. The open window itself was not opened by any test: that is a user hand check. || Phases 1-3 are uncommitted, so git diff against baseRef also shows their changes; backup.rs and backup_commands.rs are untracked and were started by phase 3.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-12T15:43:58Z",
+      "gradeResult": {
+        "phaseId": "import-commands",
+        "dimensionScores": [
+          {
+            "dimensionId": "only-empty-profile",
+            "score": 10,
+            "pass": true,
+            "evidence": "Pending setup, locked, recovered, unlocked and leftover database are each refused with both secrets, asserting exact kind and message and byte-for-byte files. Goes further: after a refused import the pending setup can still be confirmed, and unlock keeps 'setup is not finished'. Success gives Locked, then the normal unlock works."
+          },
+          {
+            "dimensionId": "path-stays-in-rust",
+            "score": 9,
+            "pass": true,
+            "evidence": "inv_s27_ pins the full parameter list and return type of all four commands; only the name comes back from a nested folder; 12 errors are checked for folder, file name and '/'. Zeroizing wraps before spawn_blocking. Not 10: the unwritable-profile error is checked only for 'free space', not for a path."
+          },
+          {
+            "dimensionId": "retry-keeps-choice",
+            "score": 9,
+            "pass": true,
+            "evidence": "Wrong then right for both secrets; cancel keeps and another file replaces; cleared after success with a Validation error for both commands; a unit test proves the lock is free during an import. Not 10: a success also clears a different file chosen while that import ran; neither handled nor tested (harmless, the profile is no longer Empty)."
+          },
+          {
+            "dimensionId": "round-trip-through-app",
+            "score": 9,
+            "pass": true,
+            "evidence": "Both secrets restore a PNG and a PDF with identical bytes via view_document_in and an equal document list; the left-out document keeps entry and link; damaged and newer-schema files assert exact kind, message and NeedsSetup; both storage texts asserted; count is 43. Not 10: the write-failure case matches only part of the message."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "The native open window (pick_import_file in backup.rs) has never been run: no test reaches it, and gates only prove it compiles. The planned hand check in the running app is the only proof that choosing a file works.",
+        "answers": {
+          "rightProblem": "Yes. backup.rs gives choose, then import by password or words, with the path held in Rust, which is what the first-run screen needs; the round-trip test proves the result opens.",
+          "simplest": "Yes. One small state type (ImportChoice) and one shared Session::import; export and import share export_file_window and path_on_disk. The *_in functions are the test seam the repo already uses.",
+          "reliable": "Nothing accumulates: ImportChoice holds one path. Import checks the whole file before writing, removes what it added on failure and writes the keyfile last. Failures surface as typed errors and keep the choice.",
+          "fitsRepo": "Yes. Same Arc<Session> + spawn_blocking + Zeroizing shape as unlock.rs and recovery.rs, reuses ensure_closed, and import_failed mirrors export_failed."
+        },
+        "sizeChecks": [],
+        "lessonsApplied": [
+          "L1"
+        ],
+        "simplerPath": "",
+        "evidence": [
+          "src-tauri/src/commands/backup.rs",
+          "src-tauri/src/session.rs:235-274 and :523",
+          "src-tauri/src/error.rs",
+          "src-tauri/src/lib.rs:21-35",
+          "crates/rentbook-vault/src/import.rs",
+          "src-tauri/tests/backup_commands.rs",
+          "src-tauri/permissions/autogenerated",
+          "docs/roadmaps/LESSONS.md"
+        ]
+      },
+      "gateRun": "build: pass; fmt: pass; clippy: pass; test: pass; ui-typecheck: pass; ui-test: pass; ui-build: pass"
+    },
+    {
+      "phaseId": "backup-page",
+      "status": "done",
+      "attempts": 1,
+      "baseDirty": true,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-12T16:07:19Z",
+      "baseRef": "36d342ea2811f15b70d98ac0391c5f2a1ca418f8",
+      "notes": "Dirty at start (horizon 24 phases 1-4, uncommitted): Cargo.lock, crates/rentbook-store/tests/address_migration.rs, crates/rentbook-store/tests/document_merge_migration.rs, crates/rentbook-store/tests/documents_migration.rs, crates/rentbook-store/tests/export_import_round_trip.rs, crates/rentbook-store/tests/held_lease_migration.rs, crates/rentbook-vault/src/blob_store.rs, crates/rentbook-vault/src/keyfile.rs, crates/rentbook-vault/src/lib.rs, crates/rentbook-vault/src/snapshot.rs, crates/rentbook-vault/src/vault.rs, crates/rentbook-vault/tests/export.rs, crates/rentbook-vault/tests/import.rs, \"docs/Rentbook \\342\\200\\224 Personal Lease & Rent Manager.md\", docs/roadmaps/rentbook/blockers.md, docs/roadmaps/rentbook/decisions.md, docs/roadmaps/rentbook/discoveries.md, docs/roadmaps/rentbook/next-horizon-brief.md, docs/roadmaps/rentbook/state.md, src-tauri/Cargo.toml, src-tauri/build.rs, src-tauri/capabilities/default.json, src-tauri/src/commands/lock.rs, src-tauri/src/commands/mod.rs, src-tauri/src/commands/profile.rs, src-tauri/src/error.rs, src-tauri/src/lib.rs, src-tauri/src/session.rs, src-tauri/tests/commands.rs, ui/src/ipc/contract.test.ts, ui/src/ipc/contract.ts, crates/rentbook-store/tests/export_v1_fixture.rs, crates/rentbook-store/tests/fixtures/, crates/rentbook-vault/src/import.rs, docs/roadmaps/LESSONS.md, docs/roadmaps/rentbook/horizons/horizon-24-backup-screen-with-documents-roadmap.json, docs/roadmaps/rentbook/horizons/horizon-24-backup-screen-with-documents-roadmap.md, docs/roadmaps/rentbook/horizons/horizon-24-backup-screen-with-documents-roadmap.status.json, docs/roadmaps/rentbook/horizons/horizon-24-backup-screen-with-documents-roadmap.status.last_good.json, src-tauri/permissions/autogenerated/choose_import_file.toml, src-tauri/permissions/autogenerated/export_vault.toml, src-tauri/permissions/autogenerated/import_vault_with_password.toml, src-tauri/permissions/autogenerated/import_vault_with_words.toml, src-tauri/src/commands/backup.rs, src-tauri/tests/backup_commands.rs || CHANGED IN THIS PHASE: ui/src/screens/BackupScreen.tsx (new), BackupScreen.test.tsx (new), Sidebar.tsx, ShellScreen.tsx, ShellScreen.test.tsx, ui/src/styles/screens/backup.css (new), ui/src/styles/index.css, GLOSSARY.md. Adds a Backup page with one export button; ShellScreen owns the export status (running, exported, failed) and a ref guard against double starts; BackupScreen only renders it. The busy note also says that locking meanwhile hides the result.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-12T16:10:37Z",
+      "gateRun": "cargo-build: pass, cargo-test: pass, cargo-clippy: pass, cargo-fmt: pass, ui-typecheck: pass, ui-test: pass, ui-build: pass",
+      "gradeResult": {
+        "phaseId": "backup-page",
+        "dimensionScores": [
+          {
+            "dimensionId": "left-out-is-a-warning",
+            "score": 9,
+            "pass": true,
+            "evidence": "BackupScreen.tsx switches on a single status, so success, warning and error cannot show together. Left-out branch is role=alert in warn colours; rows keyed by document.id; same-name rows, cancel, error and new-export cases are tested. Not 10: a finished success stays on the page with no time on it, so it still claims everything is in the file after a document is added later."
+          },
+          {
+            "dimensionId": "survives-page-switch",
+            "score": 10,
+            "pass": true,
+            "evidence": "Over a 9: one ShellScreen test covers switching during the export, finishing while another page is open, and leaving again after the finish, with export_vault called once. A separate test fires two native clicks inside one act(), which exercises the ref and not only the disabled button. BackupScreen has no useState."
+          },
+          {
+            "dimensionId": "busy-and-guidance",
+            "score": 9,
+            "pass": true,
+            "evidence": "Idle text covers contents, current password even if changed later, and the 24 words. Busy text covers quitting, waiting and locking. No percentage, cancel, path or password field. Not 10: the note also shows while the save window is still open, and its lock sentence makes it longer than needed."
+          },
+          {
+            "dimensionId": "fits-the-shell",
+            "score": 9,
+            "pass": true,
+            "evidence": "Backup follows Documents with its own icon; page list test updated and a test opens it; backup.css imported; card, btn-primary, form-lead and form-note reused; glossary entries added and Vault extended. Not 10: .backup-warning repeats the box geometry of .form-note."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "A success message goes stale: exportStatus lives in ShellScreen until the next export or lock, with no time shown, so a document added afterwards is not in the file while Backup still says 'All your records and documents are in the file.'",
+        "answers": {
+          "rightProblem": "Yes. The page calls export_vault and names each left-out document. State sits in ShellScreen.tsx:31-32 because pages unmount on navigation.",
+          "simplest": "Yes. One status union, one ref and one presentational component; at most .backup-warning could share the .form-note box rules.",
+          "reliable": "Failures show errorMessage; finally clears the ref, so retry works (tested). Double start is blocked. Session::export records activity at the end. Nothing accumulates: one result, replaced each run.",
+          "fitsRepo": "Yes. The ref guard matches PostRentButton.tsx:10-27; 'Added {addedAt}' matches DocumentPicker.tsx:112; per-screen css follows the other screens."
+        },
+        "sizeChecks": [],
+        "lessonsApplied": [
+          "L1 - checked, not applicable"
+        ],
+        "simplerPath": "",
+        "evidence": [
+          "ui/src/screens/BackupScreen.tsx",
+          "ui/src/screens/ShellScreen.tsx",
+          "ui/src/screens/ShellScreen.test.tsx",
+          "ui/src/styles/screens/backup.css",
+          "GLOSSARY.md",
+          "src-tauri/src/session.rs:222-233",
+          "ui/src/screens/PostRentButton.tsx:10-27"
+        ]
+      }
+    },
+    {
+      "phaseId": "first-run-import",
+      "status": "awaiting-verification",
+      "attempts": 1,
+      "baseDirty": true,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-12T16:12:07Z",
+      "baseRef": "36d342ea2811f15b70d98ac0391c5f2a1ca418f8",
+      "notes": "Dirty at start (earlier uncommitted phases of this horizon): Cargo.lock, GLOSSARY.md, crates/rentbook-store/tests/address_migration.rs, crates/rentbook-store/tests/document_merge_migration.rs, crates/rentbook-store/tests/documents_migration.rs, crates/rentbook-store/tests/export_import_round_trip.rs, crates/rentbook-store/tests/held_lease_migration.rs, crates/rentbook-vault/src/blob_store.rs, crates/rentbook-vault/src/keyfile.rs, crates/rentbook-vault/src/lib.rs, crates/rentbook-vault/src/snapshot.rs, crates/rentbook-vault/src/vault.rs, crates/rentbook-vault/tests/export.rs, crates/rentbook-vault/tests/import.rs, \"docs/Rentbook \\342\\200\\224 Personal Lease & Rent Manager.md\", docs/roadmaps/rentbook/blockers.md, docs/roadmaps/rentbook/decisions.md, docs/roadmaps/rentbook/discoveries.md, docs/roadmaps/rentbook/next-horizon-brief.md, docs/roadmaps/rentbook/state.md, src-tauri/Cargo.toml, src-tauri/build.rs, src-tauri/capabilities/default.json, src-tauri/src/commands/lock.rs, src-tauri/src/commands/mod.rs, src-tauri/src/commands/profile.rs, src-tauri/src/error.rs, src-tauri/src/lib.rs, src-tauri/src/session.rs, src-tauri/tests/commands.rs, ui/src/ipc/contract.test.ts, ui/src/ipc/contract.ts, ui/src/screens/ShellScreen.test.tsx, ui/src/screens/ShellScreen.tsx, ui/src/screens/Sidebar.tsx, ui/src/styles/index.css, crates/rentbook-store/tests/export_v1_fixture.rs, crates/rentbook-store/tests/fixtures/, crates/rentbook-vault/src/import.rs, docs/roadmaps/LESSONS.md, docs/roadmaps/rentbook/horizons/horizon-24-backup-screen-with-documents-roadmap.json, docs/roadmaps/rentbook/horizons/horizon-24-backup-screen-with-documents-roadmap.md, docs/roadmaps/rentbook/horizons/horizon-24-backup-screen-with-documents-roadmap.status.json, docs/roadmaps/rentbook/horizons/horizon-24-backup-screen-with-documents-roadmap.status.last_good.json, src-tauri/permissions/autogenerated/choose_import_file.toml, src-tauri/permissions/autogenerated/export_vault.toml, src-tauri/permissions/autogenerated/import_vault_with_password.toml, src-tauri/permissions/autogenerated/import_vault_with_words.toml, src-tauri/src/commands/backup.rs, src-tauri/tests/backup_commands.rs, ui/src/screens/BackupScreen.test.tsx, ui/src/screens/BackupScreen.tsx, ui/src/styles/screens/backup.css || Files changed by this phase: ui/src/App.tsx, ui/src/App.test.tsx, ui/src/screens/SetupScreen.tsx, ui/src/screens/SetupScreen.test.tsx, ui/src/screens/ImportForm.tsx (new), ui/src/screens/ImportForm.test.tsx (new), ui/src/screens/RecoveryScreen.tsx, ui/src/screens/recoveryWordsMessage.ts (new), ui/src/styles/screens/setup.css, GLOSSARY.md (Import entry only; earlier edits are from other phases), docs/backup-hand-check.md (new). The first setup step offers import; ImportForm picks a file, takes the password or recovery words, imports, and App then shows Unlock. The recovery-word wording moved unchanged to a shared file. The hand check was written but not run; it is a user step.",
+      "unplannedFiles": []
+    }
+  ]
+}

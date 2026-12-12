@@ -146,6 +146,10 @@ _Avoid_: Attachment, tag, assignment
 A document that has no links yet, waiting to be linked to a record.
 _Avoid_: Orphan, loose file
 
+**Left-out document**:
+A document that an export file does not hold because its stored file was missing or damaged when the export ran. The export still finishes, and names every left-out document.
+_Avoid_: Skipped file, failed document, lost document
+
 ### Security and storage
 
 **Master key**:
@@ -169,8 +173,16 @@ The small file beside the database that holds the master key wrapped twice (once
 _Avoid_: Key store, wallet, password file
 
 **Vault (Locked / Unlocked)**:
-The encrypted database plus its keyfile in one profile folder. It exists once setup is confirmed; it is Unlocked while the master key is in memory and the database is open, and Locked otherwise.
+The encrypted database, its keyfile and the encrypted document files in one profile folder. It exists once setup is confirmed; it is Unlocked while the master key is in memory and the database is open, and Locked otherwise.
 _Avoid_: Account, login, session
+
+**Export file**:
+One encrypted file holding a copy of the vault's records and documents, except any left-out documents, as they were when it was made. It opens with the password the vault had at that moment or with the 24 recovery words, and later changes to the vault, including a new password, do not affect it.
+_Avoid_: Backup (as the name of the file), snapshot, archive
+
+**Import**:
+Bringing the records and documents in an export file into an Empty profile, opened with the password or recovery words that fit the file. It ends with a Locked vault, and never merges into or replaces a vault that already exists.
+_Avoid_: Restore, sync, upload
 
 **Profile state (Empty / Set up)**:
 What the profile folder says the app should offer at launch: Empty (no keyfile and no database, so Setup) or Set up (a keyfile exists, so Unlock). A database with no keyfile is neither; it is a leftover from an interrupted setup or import and is reported as an error.

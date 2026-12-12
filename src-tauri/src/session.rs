@@ -1,10 +1,14 @@
+use std::collections::HashSet;
+use std::fs;
 use std::mem;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use rentbook_core::application::{AppError, UnitOfWorkTransaction};
 use rentbook_core::billing::application::post_due_rent;
+use rentbook_core::documents::application::DocumentFilter;
+use rentbook_core::documents::domain::{BlobAddress, Document};
 use rentbook_core::leasing::application::{
     activate_due_leases, LeaseRepository, RepositoryLeaseTerms,
 };
@@ -13,7 +17,7 @@ use rentbook_core::shared::{Clock, Currency, LeaseId};
 use rentbook_store::SqliteUnitOfWork;
 use rentbook_vault::{
     ActivityClock, Argon2Params, Blobs, LockOutcome, PendingSetup, ProfileState,
-    RecoveredLockOutcome, RecoveredVault, SystemActivityClock, UnlockedVault,
+    RecoveredLockOutcome, RecoveredVault, SystemActivityClock, UnlockedVault, VaultError,
 };
 use serde::Serialize;
 use time::Date;
@@ -206,18 +210,67 @@ impl Session {
         &self,
         work: impl FnOnce(&mut SqliteUnitOfWork<'_>, Blobs<'_>, Date) -> Result<T, CommandError>,
     ) -> Result<T, CommandError> {
-        match &mut *self.state() {
-            SessionState::Unlocked(vault) => {
-                let currency = vault.installation_currency();
-                let (conn, blobs) = vault.store_parts();
-                let mut store = SqliteUnitOfWork::new(conn, currency);
-                work(&mut store, blobs, self.date_clock.today())
-            }
-            SessionState::Recovered(_) => Err(CommandError::wrong_state(
-                "set a new password before opening your records",
-            )),
-            _ => Err(CommandError::locked()),
+        let mut state = self.state();
+        let vault = unlocked(&mut state)?;
+        let currency = vault.installation_currency();
+        let (conn, blobs) = vault.store_parts();
+        let mut store = SqliteUnitOfWork::new(conn, currency);
+        work(&mut store, blobs, self.date_clock.today())
+    }
+
+    /// Writes the open vault with all its documents to `file` and returns the Left-out documents.
+    /// The session stays locked against every other command until the export ends, so no document
+    /// can be deleted while it is copied.
+    pub fn export(&self, file: &Path, created_at: i64) -> Result<Vec<Document>, CommandError> {
+        let mut state = self.state();
+        let vault = unlocked(&mut state)?;
+        vault.record_activity();
+        let left_out = export_vault(vault, &self.dir, file, created_at);
+        // A long export counts as activity, failed or not; otherwise the vault would lock the
+        // moment it ends and hide the result.
+        vault.record_activity();
+        left_out
+    }
+
+    /// Restores an export into an Empty profile, opening it with the password it was exported
+    /// under. The vault is then Locked and opens like any other.
+    pub fn import_with_password(&self, file: &Path, password: &str) -> Result<(), CommandError> {
+        self.import(|dir| {
+            rentbook_vault::import_with_password_with(
+                dir,
+                file,
+                password,
+                rentbook_store::migrations(),
+            )
+        })
+    }
+
+    /// [`Session::import_with_password`], opening the export with the 24 recovery words instead.
+    pub fn import_with_words(&self, file: &Path, words: &str) -> Result<(), CommandError> {
+        self.import(|dir| {
+            rentbook_vault::import_with_recovery_words_with(
+                dir,
+                file,
+                words,
+                rentbook_store::migrations(),
+            )
+        })
+    }
+
+    /// The session stays locked against every other command until `restore` ends, so setup cannot
+    /// start in the same folder meanwhile.
+    fn import(
+        &self,
+        restore: impl FnOnce(&Path) -> Result<(), VaultError>,
+    ) -> Result<(), CommandError> {
+        let state = self.state();
+        if matches!(*state, SessionState::PendingSetup(_)) {
+            return Err(CommandError::wrong_state(
+                "setup was started but not finished; close Rentbook and open it again to import",
+            ));
         }
+        ensure_closed(&state)?;
+        restore(&self.dir).map_err(CommandError::import_failed)
     }
 
     pub fn lock(&self) -> Result<(), CommandError> {
@@ -321,6 +374,60 @@ impl Session {
     }
 }
 
+fn export_vault(
+    vault: &mut UnlockedVault,
+    vault_dir: &Path,
+    file: &Path,
+    created_at: i64,
+) -> Result<Vec<Document>, CommandError> {
+    ensure_outside_vault(vault_dir, file)?;
+    let mut documents = all_documents(vault)?;
+    let addresses: Vec<BlobAddress> = documents
+        .iter()
+        .map(|document| document.blob_address().clone())
+        .collect();
+    let outcome = vault
+        .export_to(file, created_at, &addresses)
+        .map_err(CommandError::export_failed)?;
+    let left_out: HashSet<BlobAddress> = outcome.left_out.into_iter().collect();
+    documents.retain(|document| left_out.contains(document.blob_address()));
+    Ok(documents)
+}
+
+/// Compares real folders, so a link or `..` cannot lead an export over the vault's own files.
+fn ensure_outside_vault(vault_dir: &Path, file: &Path) -> Result<(), CommandError> {
+    if file.file_name().is_none() {
+        return Err(CommandError::validation(
+            "choose a file name for the export",
+        ));
+    }
+    let folder = match file.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    };
+    let real = |dir: &Path| {
+        fs::canonicalize(dir).map_err(|error| CommandError::export_failed(error.into()))
+    };
+    if real(folder)?.starts_with(real(vault_dir)?) {
+        return Err(CommandError::validation(
+            "an export cannot be saved inside Rentbook's own data folder; choose another folder",
+        ));
+    }
+    Ok(())
+}
+
+fn all_documents(vault: &mut UnlockedVault) -> Result<Vec<Document>, CommandError> {
+    let currency = vault.installation_currency();
+    let mut store = SqliteUnitOfWork::new(vault.connection_mut(), currency);
+    Ok(store.run(
+        |tx| {
+            let documents = tx.documents().0.list_matching(&DocumentFilter::default())?;
+            Ok((documents, Vec::<()>::new()))
+        },
+        &[],
+    )?)
+}
+
 /// A due lease activation left Signed, as the landlord knows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct SkippedLease {
@@ -400,6 +507,16 @@ fn describe_lease(lease: &SkippedLease) -> String {
         unit
     } else {
         format!("{unit} ({})", lease.tenant_names.join(", "))
+    }
+}
+
+fn unlocked(state: &mut SessionState) -> Result<&mut UnlockedVault, CommandError> {
+    match state {
+        SessionState::Unlocked(vault) => Ok(vault),
+        SessionState::Recovered(_) => Err(CommandError::wrong_state(
+            "set a new password before opening your records",
+        )),
+        _ => Err(CommandError::locked()),
     }
 }
 

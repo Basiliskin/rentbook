@@ -413,6 +413,38 @@ The header is authenticated as AAD, so it cannot be altered without detection.
 No compression: SQLCipher pages and blobs are already encrypted and do not compress,
 and scans/photos are already compressed formats.
 
+### Manual export file (format version 2)
+
+A manual export is one file that holds the database **and** the document files. Parts follow
+each other in this order; every integer is little-endian.
+
+| Length (bytes) | Part |
+|---|---|
+| 202 | Header: magic `RBSN` (4), `formatVersion` = 2 (2), salt (16), Argon2 memory in KiB, passes and lanes (4 each), password wrap (72), recovery wrap (72), nonce (24) |
+| 8 | Length of the sealed body, including its 16-byte tag |
+| that length | Sealed body: the AEAD ciphertext described above |
+| 4, then that many | For each address in `blobAddresses`, in the same order: the length of the stored blob file, then that file unchanged |
+
+Nothing follows the last document. Inside the sealed body, the manifest comes first:
+`schemaVersion` (8), `appVersion` and `installationId` (each a 4-byte length, then UTF-8),
+`createdAt` in unix seconds (8), `dbSha256` (32), `dbSize` (8), the number of blob addresses (4),
+then 32 bytes per address. The database copy takes up the rest. A stored blob file is a version
+byte (1), a nonce (24), then XChaCha20-Poly1305 ciphertext with its tag; the associated data is
+the version byte and the address as 64 lowercase hex digits.
+
+Version 1 is the same header with `formatVersion` = 1, then the sealed body up to the end of the
+file, with no body length and no documents. It can still be imported but is no longer written.
+
+- **What is visible:** someone who has the file but not the password or recovery words can see
+  how many documents it holds and how big each one is, but not their names or contents.
+- **Left-out files:** a document whose stored file is missing, damaged or unreadable does not stop
+  a manual export. It is not listed in `blobAddresses`, and the export reports it. Its Document
+  record and links are still in the database copy, so a manual import accepts the file and that
+  document simply has no file to open. The restore pipeline's check that every Document's blob
+  is present (step 5) does not apply to a manual import.
+- **Drive backup:** Drive keeps the database plus the address list, with blobs uploaded separately
+  (D12). It can reuse the same sealed body without any document bytes after it.
+
 ### Backup pipeline
 1. Take a consistent DB copy with the **SQLite online backup API** (works with
    SQLCipher; output is a SQLCipher file under the same `db` key). Do not use

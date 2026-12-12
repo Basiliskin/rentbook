@@ -153,3 +153,8 @@
 - 2026-12-12 | horizon 23 | Record tabs offer Unlink only; Delete lives only on the Documents page (agreed design)
 - 2026-12-12 | horizon 23 | Linking acts on one Document at a time; a Document has at most one Link per record — user-confirmed
 - 2026-12-12 | horizon 23 | Horizon 23 keeps six phases although four exceed the 10-file guideline — user-approved at preview
+- 2026-12-12 | horizon 24 | Export format version 2 = v1 header, body length, the same sealed body, then each stored file unchanged; v1 stays importable; document count and sizes are visible — user-confirmed
+- 2026-12-12 | horizon 24 | Only tauri-plugin-dialog is allowed as a Tauri plugin, opened from Rust only; no dialog or fs permission, fs plugin never registered (narrows horizon 9) — user-confirmed
+- 2026-12-12 | horizon 24 | A missing or damaged stored file never stops an export: it is left out and the Backup page names the document — user-confirmed
+- 2026-12-12 | horizon 24 | A manual export is one file with database and documents; Drive backup may still keep documents separate and reuse the sealed body — user-confirmed
+- 2026-12-12 | horizon 24 | Import is offered only on the first-run screen; the Backup page only exports; changing the password is a later horizon — user-confirmed

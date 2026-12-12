@@ -156,7 +156,8 @@ fn inv_s17_an_imported_older_export_is_migrated_on_unlock() {
     seed_old_shape(source.connection());
     let out = TempDir::new().unwrap();
     let file = out.path().join("rentbook.export");
-    source.export_to(&file, CREATED_AT).unwrap();
+    let outcome = source.export_to(&file, CREATED_AT, &[]).unwrap();
+    assert!(outcome.left_out.is_empty());
 
     let target = TempDir::new().unwrap();
     import_with_password_with(target.path(), &file, PASSWORD, migrations()).unwrap();
