@@ -16,8 +16,9 @@ import {
   type DocumentDto,
 } from "../ipc/contract";
 import type { Call, RawCall } from "../ipc/invoke";
-import { BatchUploadReport, refusalOf, type BatchReport, type FileRefusal } from "./BatchUploadReport";
+import { BatchUploadReport, refusalOf, type BatchReport } from "./BatchUploadReport";
 import { DocumentFilterColumn, type DocumentFilter } from "./DocumentFilterColumn";
+import { DocumentLinksEditor, type RecordRef } from "./DocumentLinksEditor";
 import { DocumentViewer } from "./DocumentViewer";
 import { SlideOver } from "./SlideOver";
 import { createLoadLimiter, useDocumentBlobUrl, type LoadLimiter } from "./useDocumentBlobUrl";
@@ -56,25 +57,27 @@ async function uploadEach(
   filter: DocumentFilter,
   onProgress: (done: number) => void,
 ): Promise<BatchReport> {
-  const refused: FileRefusal[] = [];
-  let saved = 0;
+  const report: BatchReport = { saved: 0, linked: [], alreadyHere: [], refused: [] };
   for (const [index, file] of files.entries()) {
     onProgress(index);
     let bytes: Uint8Array;
     try {
       bytes = new Uint8Array(await file.arrayBuffer());
     } catch {
-      refused.push({ fileName: file.name, kind: "unreadable" });
+      report.refused.push({ fileName: file.name, kind: "unreadable" });
       continue;
     }
     try {
-      await callRaw("attach_document", bytes, uploadHeaders(file, bytes, filter));
-      saved += 1;
+      const attached = await callRaw("attach_document", bytes, uploadHeaders(file, bytes, filter));
+      const stored = { fileName: file.name, storedName: attached.originalName };
+      if (attached.outcome === "linked") report.linked.push(stored);
+      else if (attached.outcome === "alreadyOnRecord") report.alreadyHere.push(stored);
+      else report.saved += 1;
     } catch (failure) {
-      refused.push(refusalOf(file.name, failure));
+      report.refused.push(refusalOf(file.name, failure));
     }
   }
-  return { saved, refused };
+  return report;
 }
 
 function isViewable(document: DocumentDto): document is ViewableDocument {
@@ -128,6 +131,7 @@ interface TileProps {
   highlighted: boolean;
   confirming: boolean;
   onOpen: (document: ViewableDocument) => void;
+  onEditLinks: () => void;
   onAskDelete: () => void;
   onCancelDelete: () => void;
   onDelete: () => void;
@@ -140,6 +144,7 @@ function DocumentTile({
   highlighted,
   confirming,
   onOpen,
+  onEditLinks,
   onAskDelete,
   onCancelDelete,
   onDelete,
@@ -180,9 +185,14 @@ function DocumentTile({
           </button>
         </span>
       ) : (
-        <button type="button" className="btn-ghost doc-tile-delete" onClick={onAskDelete}>
-          Delete
-        </button>
+        <span className="doc-tile-actions">
+          <button type="button" className="btn-ghost" onClick={onEditLinks}>
+            Link to…
+          </button>
+          <button type="button" className="btn-ghost" onClick={onAskDelete}>
+            Delete
+          </button>
+        </span>
       )}
     </li>
   );
@@ -205,6 +215,7 @@ export function DocumentsScreen({ call, callRaw }: DocumentsScreenProps) {
   const [browsed, setBrowsed] = useState<BrowseDocumentsDto | null>(null);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [viewing, setViewing] = useState<ViewableDocument | null>(null);
+  const [editingLinks, setEditingLinks] = useState<DocumentDto | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState<number | null>(null);
   const [uploading, setUploading] = useState<UploadProgress | null>(null);
   const [report, setReport] = useState<BatchReport | null>(null);
@@ -242,6 +253,9 @@ export function DocumentsScreen({ call, callRaw }: DocumentsScreenProps) {
     void browse(args);
   }, [browse, args]);
 
+  const currentArgs = useRef(args);
+  currentArgs.current = args;
+
   const showRefusal = useCallback((message: string | null) => setRefusal(message), []);
 
   const remove = async (documentId: number) => {
@@ -255,6 +269,39 @@ export function DocumentsScreen({ call, callRaw }: DocumentsScreenProps) {
       return;
     }
     await browse(args);
+  };
+
+  const openViewer = (document: ViewableDocument) => {
+    setEditingLinks(null);
+    setViewing(document);
+  };
+
+  const openLinks = (document: DocumentDto) => {
+    setRefusal(null);
+    setViewing(null);
+    setEditingLinks(document);
+  };
+
+  const closeLinks = () => {
+    setRefusal(null);
+    setEditingLinks(null);
+  };
+
+  const changeLink = async (
+    command: "link_document" | "unlink_document",
+    documentId: number,
+    { kind, id }: RecordRef,
+  ) => {
+    setRefusal(null);
+    try {
+      const updated = await call(command, { documentId, kind, entityId: id });
+      setEditingLinks((open) => (open?.id === documentId ? updated : open));
+    } catch (failure) {
+      setRefusal(errorMessage(failure));
+      return;
+    }
+    // The search typed before the change may have been applied while it ran.
+    await browse(currentArgs.current);
   };
 
   const upload = async (files: File[]) => {
@@ -308,7 +355,7 @@ export function DocumentsScreen({ call, callRaw }: DocumentsScreenProps) {
       {report && (
         <BatchUploadReport report={report} onSeeExisting={seeExisting} onDismiss={() => setReport(null)} />
       )}
-      {refusal && !viewing && (
+      {refusal && !viewing && !editingLinks && (
         <p className="doc-gallery-error" role="alert">
           {refusal}
         </p>
@@ -335,7 +382,8 @@ export function DocumentsScreen({ call, callRaw }: DocumentsScreenProps) {
                 limiter={limiter}
                 highlighted={highlighted === document.id}
                 confirming={confirmingDelete === document.id}
-                onOpen={setViewing}
+                onOpen={openViewer}
+                onEditLinks={() => openLinks(document)}
                 onAskDelete={() => setConfirmingDelete(document.id)}
                 onCancelDelete={() => setConfirmingDelete(null)}
                 onDelete={() => void remove(document.id)}
@@ -352,6 +400,17 @@ export function DocumentsScreen({ call, callRaw }: DocumentsScreenProps) {
             document={viewing}
             onClose={() => setViewing(null)}
             onRefusal={showRefusal}
+          />
+        </SlideOver>
+      )}
+      {editingLinks && browsed && (
+        <SlideOver title={`Link ${editingLinks.originalName} to…`} refusal={refusal} onClose={closeLinks}>
+          <DocumentLinksEditor
+            key={editingLinks.id}
+            links={editingLinks.links}
+            records={browsed.records}
+            onLink={(record) => changeLink("link_document", editingLinks.id, record)}
+            onUnlink={(record) => changeLink("unlink_document", editingLinks.id, record)}
           />
         </SlideOver>
       )}

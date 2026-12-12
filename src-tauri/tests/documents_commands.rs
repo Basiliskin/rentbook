@@ -3,10 +3,13 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rentbook_app_lib::commands::documents::{
-    attach_document_in, browse_documents_in, delete_document_in, list_documents_in, read_upload,
-    view_document_in, BrowseDocumentsDto, Upload,
+    attach_document_in, browse_documents_in, delete_document_in, link_document_in,
+    list_documents_in, read_upload, unlink_document_in, view_document_in, AttachedDocumentDto,
+    BrowseDocumentsDto, DocumentDto, Upload,
 };
-use rentbook_app_lib::commands::leases::{discard_lease_in, draft_lease_in, LeaseTerms};
+use rentbook_app_lib::commands::leases::{
+    discard_lease_in, draft_lease_in, sign_lease_in, LeaseTerms,
+};
 use rentbook_app_lib::commands::properties::{
     add_property_in, add_unit_in, AddressInput, UnitSpecsInput,
 };
@@ -15,7 +18,7 @@ use rentbook_app_lib::error::{CommandError, ErrorKind};
 use rentbook_app_lib::session::Session;
 use rentbook_core::documents::domain::{DocumentLink, EntityKind, MAX_DOCUMENT_BYTES};
 use rentbook_core::leasing::domain::TenantDetails;
-use rentbook_core::shared::FixedClock;
+use rentbook_core::shared::{DocumentId, FixedClock};
 use rentbook_vault::Argon2Params;
 use serde_json::json;
 use tauri::http::{HeaderMap, HeaderName, HeaderValue};
@@ -56,13 +59,17 @@ fn open_profile() -> Profile {
 }
 
 fn session_on(dir: &Path) -> Session {
+    session_dated(dir, Month::May, 10)
+}
+
+fn session_dated(dir: &Path, month: Month, day: u8) -> Session {
     Session::new(
         dir.to_path_buf(),
         Argon2Params::insecure_for_tests(),
         Duration::from_secs(60),
     )
     .with_date_clock(FixedClock::new(
-        Date::from_calendar_date(2026, Month::May, 10).unwrap(),
+        Date::from_calendar_date(2026, month, day).unwrap(),
     ))
 }
 
@@ -150,7 +157,27 @@ fn upload(kind: EntityKind, entity_id: u64, name: &str, bytes: &[u8]) -> Upload 
 }
 
 fn attach(profile: &Profile, kind: EntityKind, id: u64, bytes: &[u8]) -> u64 {
-    attach_document_in(&profile.session, upload(kind, id, "scan", bytes)).unwrap()
+    attach_document_in(&profile.session, upload(kind, id, "scan", bytes))
+        .unwrap()
+        .document_id
+}
+
+fn attach_named(
+    session: &Session,
+    kind: EntityKind,
+    id: u64,
+    name: &str,
+    bytes: &[u8],
+) -> AttachedDocumentDto {
+    attach_document_in(session, upload(kind, id, name, bytes)).unwrap()
+}
+
+fn attached(document_id: u64, original_name: &str, outcome: &'static str) -> AttachedDocumentDto {
+    AttachedDocumentDto {
+        document_id,
+        original_name: original_name.into(),
+        outcome,
+    }
 }
 
 fn unlinked(name: &str, bytes: &[u8]) -> Upload {
@@ -174,6 +201,26 @@ fn next_document_id(profile: &Profile) -> u64 {
                 .map_err(CommandError::from)
         })
         .unwrap()
+}
+
+fn also_file_under(profile: &Profile, document: u64, kind: EntityKind, entity_id: u64) {
+    profile
+        .session
+        .with_store(|store, _| {
+            store
+                .run(
+                    |tx| {
+                        let documents = tx.documents().0;
+                        let mut document = documents.get(DocumentId::from_raw(document))?.unwrap();
+                        document.link_to(DocumentLink { kind, entity_id });
+                        documents.save(&document)?;
+                        Ok(((), Vec::<()>::new()))
+                    },
+                    &[],
+                )
+                .map_err(CommandError::from)
+        })
+        .unwrap();
 }
 
 fn listed(profile: &Profile, kind: &str, id: u64) -> Vec<u64> {
@@ -302,7 +349,8 @@ fn attach_list_and_view_round_trip() {
         &profile.session,
         upload(EntityKind::Tenant, tenant, "id card.png", PNG),
     )
-    .unwrap();
+    .unwrap()
+    .document_id;
 
     let listed = list_documents_in(&profile.session, "tenant", tenant).unwrap();
     assert_eq!(listed.len(), 1);
@@ -332,7 +380,18 @@ fn the_list_has_the_keys_the_ui_reads() {
     keys.sort_unstable();
     assert_eq!(
         keys,
-        ["addedAt", "id", "originalName", "size", "viewableMime"]
+        [
+            "addedAt",
+            "id",
+            "links",
+            "originalName",
+            "size",
+            "viewableMime"
+        ]
+    );
+    assert_eq!(
+        rows[0]["links"],
+        json!([{ "kind": "tenant", "id": tenant, "label": "Invented Tenant" }])
     );
     assert_eq!(rows[0]["viewableMime"], json!(null));
     assert_eq!(rows[1]["viewableMime"], json!("application/pdf"));
@@ -345,15 +404,131 @@ fn inv_s19_the_same_file_attached_twice_is_stored_once() {
     let property = property(&profile.session);
     let first = attach(&profile, EntityKind::Tenant, tenant, PNG);
     let second = attach(&profile, EntityKind::Property, property, PNG);
-    assert_ne!(first, second);
+    assert_eq!(first, second);
+    assert_eq!(listed(&profile, "tenant", tenant), vec![first]);
+    assert_eq!(listed(&profile, "property", property), vec![first]);
+    assert_eq!(
+        ids_of(&browse(&profile, None, false, None).unwrap()),
+        vec![first]
+    );
     assert_eq!(profile.blob_files().len(), 1);
+}
+
+#[test]
+fn inv_d13_a_linked_upload_keeps_the_stored_id_name_and_date() {
+    let profile = open_profile();
+    let tenant = tenant(&profile.session);
+    let property = property(&profile.session);
+    let saved = attach_named(
+        &profile.session,
+        EntityKind::Tenant,
+        tenant,
+        "scan.pdf",
+        PDF,
+    );
+    assert_eq!(saved, attached(saved.document_id, "scan.pdf", "saved"));
+    let before = list_documents_in(&profile.session, "tenant", tenant).unwrap();
+    let next_id = next_document_id(&profile);
+    profile.session.lock().unwrap();
+
+    let weeks_later = session_dated(profile.dir.path(), Month::June, 20);
+    weeks_later.unlock_with_password(PASSWORD).unwrap();
+    let linked = attach_named(
+        &weeks_later,
+        EntityKind::Property,
+        property,
+        "deed copy.pdf",
+        PDF,
+    );
+    assert_eq!(linked, attached(saved.document_id, "scan.pdf", "linked"));
+    let after = list_documents_in(&weeks_later, "property", property).unwrap();
+    assert_eq!(
+        link_labels(&after[0]),
+        [
+            ("property", property, "Invented St, Haifa"),
+            ("tenant", tenant, "Invented Tenant"),
+        ]
+    );
+    assert_eq!(
+        after,
+        [DocumentDto {
+            links: after[0].links.clone(),
+            ..before[0].clone()
+        }]
+    );
+    assert_eq!(
+        list_documents_in(&weeks_later, "tenant", tenant).unwrap(),
+        after
+    );
+    assert_eq!(profile.blob_files().len(), 1);
+
+    weeks_later.lock().unwrap();
+    profile.session.unlock_with_password(PASSWORD).unwrap();
+    assert_eq!(next_document_id(&profile), next_id);
+}
+
+#[test]
+fn inv_d12_uploading_to_the_same_record_again_leaves_one_link() {
+    let profile = open_profile();
+    let tenant = tenant(&profile.session);
+    let upload_as = |name| attach_named(&profile.session, EntityKind::Tenant, tenant, name, PDF);
+    let saved = upload_as("scan.pdf");
+
+    let again = upload_as("scan (1).pdf");
+
+    assert_eq!(
+        again,
+        attached(saved.document_id, "scan.pdf", "alreadyOnRecord")
+    );
+    assert_eq!(listed(&profile, "tenant", tenant), vec![saved.document_id]);
+    unlink_document_in(&profile.session, saved.document_id, "tenant", tenant).unwrap();
+    assert!(listed(&profile, "tenant", tenant).is_empty());
+    assert_eq!(link_count(&profile), 0);
+}
+
+fn link_count(profile: &Profile) -> usize {
+    profile
+        .session
+        .with_store(|store, _| {
+            store
+                .run(
+                    |tx| Ok((tx.documents().0.all_links()?.len(), Vec::<()>::new())),
+                    &[],
+                )
+                .map_err(CommandError::from)
+        })
+        .unwrap()
+}
+
+#[test]
+fn an_attach_result_has_the_keys_and_outcomes_the_ui_reads() {
+    let profile = open_profile();
+    let tenant = tenant(&profile.session);
+    let property = property(&profile.session);
+    let results = [
+        (EntityKind::Tenant, tenant, "scan.pdf"),
+        (EntityKind::Property, property, "deed.pdf"),
+        (EntityKind::Property, property, "deed again.pdf"),
+    ]
+    .map(|(kind, id, name)| {
+        serde_json::to_value(attach_named(&profile.session, kind, id, name, PDF)).unwrap()
+    });
+
+    for (result, outcome) in results.iter().zip(["saved", "linked", "alreadyOnRecord"]) {
+        assert_eq!(
+            result,
+            &json!({ "documentId": 1, "originalName": "scan.pdf", "outcome": outcome })
+        );
+    }
 }
 
 #[test]
 fn an_unlinked_upload_is_saved_under_no_record() {
     let profile = open_profile();
     let tenant = tenant(&profile.session);
-    let id = attach_document_in(&profile.session, unlinked("receipt.png", PNG)).unwrap();
+    let id = attach_document_in(&profile.session, unlinked("receipt.png", PNG))
+        .unwrap()
+        .document_id;
     assert_eq!(view_document_in(&profile.session, id).unwrap(), PNG);
     assert!(listed(&profile, "tenant", tenant).is_empty());
     assert_eq!(profile.blob_files().len(), 1);
@@ -362,7 +537,9 @@ fn an_unlinked_upload_is_saved_under_no_record() {
 #[test]
 fn inv_d7_an_unlinked_re_upload_is_refused_and_keeps_the_stored_file() {
     let profile = open_profile();
-    let first = attach_document_in(&profile.session, unlinked("receipt.png", PNG)).unwrap();
+    let first = attach_document_in(&profile.session, unlinked("receipt.png", PNG))
+        .unwrap()
+        .document_id;
 
     let refused =
         attach_document_in(&profile.session, unlinked("copy of receipt.png", PNG)).unwrap_err();
@@ -377,7 +554,9 @@ fn inv_d7_an_unlinked_re_upload_is_refused_and_keeps_the_stored_file() {
 #[test]
 fn only_the_already_stored_refusal_carries_the_existing_document() {
     let profile = open_profile();
-    let first = attach_document_in(&profile.session, unlinked("receipt.png", PNG)).unwrap();
+    let first = attach_document_in(&profile.session, unlinked("receipt.png", PNG))
+        .unwrap()
+        .document_id;
     let already_stored =
         attach_document_in(&profile.session, unlinked("receipt.png", PNG)).unwrap_err();
     assert_eq!(
@@ -396,10 +575,22 @@ fn only_the_already_stored_refusal_carries_the_existing_document() {
 fn a_record_upload_of_already_stored_bytes_still_succeeds() {
     let profile = open_profile();
     let tenant = tenant(&profile.session);
-    let first = attach_document_in(&profile.session, unlinked("lease.pdf", PDF)).unwrap();
-    let filed = attach(&profile, EntityKind::Tenant, tenant, PDF);
-    assert_ne!(filed, first);
-    assert_eq!(listed(&profile, "tenant", tenant), vec![filed]);
+    let first = attach_document_in(&profile.session, unlinked("lease.pdf", PDF))
+        .unwrap()
+        .document_id;
+    assert_eq!(
+        ids_of(&browse(&profile, None, true, None).unwrap()),
+        vec![first]
+    );
+
+    let filed = attach_named(&profile.session, EntityKind::Tenant, tenant, "scan", PDF);
+
+    assert_eq!(filed, attached(first, "lease.pdf", "linked"));
+    assert_eq!(listed(&profile, "tenant", tenant), vec![first]);
+    assert!(browse(&profile, None, true, None)
+        .unwrap()
+        .documents
+        .is_empty());
     assert_eq!(profile.blob_files().len(), 1);
 }
 
@@ -427,6 +618,20 @@ fn inv_d2_a_record_that_is_not_on_file_is_refused_and_leaves_no_file() {
 }
 
 #[test]
+fn inv_d2_stored_bytes_are_not_linked_to_a_record_that_is_not_on_file() {
+    let profile = open_profile();
+    let tenant = tenant(&profile.session);
+    let id = attach(&profile, EntityKind::Tenant, tenant, PDF);
+
+    let refused = attach_document_in(&profile.session, upload(EntityKind::Lease, 7, "x", PDF));
+
+    assert_eq!(kind(refused), ErrorKind::UnknownLinkedEntity);
+    assert_eq!(listed(&profile, "tenant", tenant), vec![id]);
+    assert_eq!(link_count(&profile), 1);
+    assert_eq!(profile.blob_files().len(), 1);
+}
+
+#[test]
 fn a_file_the_app_cannot_show_attaches_and_deletes_but_is_not_viewed() {
     let profile = open_profile();
     let tenant = tenant(&profile.session);
@@ -445,31 +650,228 @@ fn a_file_the_app_cannot_show_attaches_and_deletes_but_is_not_viewed() {
 }
 
 #[test]
+fn inv_d12_one_stored_document_is_linked_to_every_kind_of_record_without_a_copy() {
+    let profile = open_profile();
+    let r = filed_records(&profile);
+    let files = profile.blob_files().len();
+    let document = attach_document_in(&profile.session, unlinked("insurance.pdf", PDF))
+        .unwrap()
+        .document_id;
+    let before = browse(&profile, None, false, None).unwrap();
+    let records = [
+        ("property", r.empty_property),
+        ("unit", r.flat_one),
+        ("lease", r.renewal),
+        ("tenant", r.ana),
+    ];
+
+    for (position, (kind, id)) in records.into_iter().enumerate() {
+        let linked = link_document_in(&profile.session, document, kind, id).unwrap();
+        assert_eq!(linked.id, document);
+        assert_eq!(linked.original_name, "insurance.pdf");
+        for (kind, id) in &records[..=position] {
+            assert!(listed(&profile, kind, *id).contains(&document), "{kind}");
+        }
+    }
+
+    let after = browse(&profile, None, false, None).unwrap();
+    assert_eq!(after.total_count, before.total_count);
+    assert_eq!(after.unlinked_count, before.unlinked_count - 1);
+    assert_eq!(profile.blob_files().len(), files + 1);
+}
+
+#[test]
+fn inv_d12_linking_the_same_record_twice_leaves_one_link() {
+    let profile = open_profile();
+    let tenant = tenant(&profile.session);
+    let property = property(&profile.session);
+    let id = attach(&profile, EntityKind::Tenant, tenant, PDF);
+
+    let first = link_document_in(&profile.session, id, "property", property).unwrap();
+    let again = link_document_in(&profile.session, id, "property", property).unwrap();
+
+    assert_eq!(again, first);
+    assert_eq!(listed(&profile, "property", property), vec![id]);
+    assert_eq!(listed(&profile, "tenant", tenant), vec![id]);
+    assert_eq!(link_count(&profile), 2);
+    assert_eq!(profile.blob_files().len(), 1);
+}
+
+#[test]
+fn inv_d2_a_refused_link_changes_nothing() {
+    let profile = open_profile();
+    let tenant = tenant(&profile.session);
+    let property = property(&profile.session);
+    let id = attach(&profile, EntityKind::Tenant, tenant, PDF);
+    let link = |document, kind, id| link_document_in(&profile.session, document, kind, id);
+
+    for (record, missing) in [
+        ("property", 404),
+        ("unit", property),
+        ("lease", 404),
+        ("tenant", 404),
+    ] {
+        assert_eq!(
+            kind(link(id, record, missing)),
+            ErrorKind::UnknownLinkedEntity,
+            "{record}"
+        );
+    }
+    assert_eq!(
+        kind(link(id + 1, "property", property)),
+        ErrorKind::DocumentNotFound
+    );
+    assert_eq!(kind(link(id, "vendor", property)), ErrorKind::Validation);
+
+    assert_eq!(listed(&profile, "tenant", tenant), vec![id]);
+    assert_eq!(link_count(&profile), 1);
+}
+
+#[test]
+fn inv_d11_unlinking_leaves_the_document_its_other_link_and_its_file() {
+    let profile = open_profile();
+    let tenant = tenant(&profile.session);
+    let property = property(&profile.session);
+    assert_eq!(tenant, property);
+    let id = attach(&profile, EntityKind::Tenant, tenant, PDF);
+    also_file_under(&profile, id, EntityKind::Property, property);
+
+    let unlinked = unlink_document_in(&profile.session, id, "tenant", tenant).unwrap();
+
+    assert_eq!(unlinked.id, id);
+    assert!(listed(&profile, "tenant", tenant).is_empty());
+    assert_eq!(listed(&profile, "property", property), vec![id]);
+    assert_eq!(profile.blob_files().len(), 1);
+    assert_eq!(view_document_in(&profile.session, id).unwrap(), PDF);
+}
+
+#[test]
+fn inv_d11_unlinking_the_last_record_leaves_an_unlinked_document() {
+    let profile = open_profile();
+    let tenant = tenant(&profile.session);
+    let id = attach(&profile, EntityKind::Tenant, tenant, PDF);
+
+    unlink_document_in(&profile.session, id, "tenant", tenant).unwrap();
+
+    let unlinked = browse(&profile, None, true, None).unwrap();
+    assert_eq!(ids_of(&unlinked), vec![id]);
+    assert_eq!(profile.blob_files().len(), 1);
+    assert_eq!(view_document_in(&profile.session, id).unwrap(), PDF);
+}
+
+#[test]
+fn unlinking_again_or_from_a_record_not_on_file_changes_nothing() {
+    let profile = open_profile();
+    let tenant = tenant(&profile.session);
+    let property = property(&profile.session);
+    let id = attach(&profile, EntityKind::Tenant, tenant, PDF);
+    also_file_under(&profile, id, EntityKind::Property, property);
+
+    let first = unlink_document_in(&profile.session, id, "tenant", tenant).unwrap();
+    let again = unlink_document_in(&profile.session, id, "tenant", tenant).unwrap();
+    assert_eq!(again, first);
+    unlink_document_in(&profile.session, id, "lease", 404).unwrap();
+
+    assert!(listed(&profile, "tenant", tenant).is_empty());
+    assert_eq!(listed(&profile, "property", property), vec![id]);
+}
+
+#[test]
+fn a_link_to_a_record_no_longer_on_file_can_still_be_removed() {
+    let profile = open_profile();
+    let tenant = tenant(&profile.session);
+    let id = attach(&profile, EntityKind::Tenant, tenant, PDF);
+    also_file_under(&profile, id, EntityKind::Lease, 404);
+
+    unlink_document_in(&profile.session, id, "lease", 404).unwrap();
+
+    assert!(listed(&profile, "lease", 404).is_empty());
+    assert_eq!(listed(&profile, "tenant", tenant), vec![id]);
+}
+
+#[test]
+fn unlinking_an_unknown_document_or_kind_of_record_is_refused() {
+    let profile = open_profile();
+    let tenant = tenant(&profile.session);
+    let id = attach(&profile, EntityKind::Tenant, tenant, PDF);
+    assert_eq!(
+        kind(unlink_document_in(
+            &profile.session,
+            id + 1,
+            "tenant",
+            tenant
+        )),
+        ErrorKind::DocumentNotFound
+    );
+    assert_eq!(
+        kind(unlink_document_in(&profile.session, id, "vendor", tenant)),
+        ErrorKind::Validation
+    );
+    assert_eq!(listed(&profile, "tenant", tenant), vec![id]);
+}
+
+#[test]
 fn inv_d4_a_shared_file_stays_until_its_last_document_is_deleted() {
     let profile = open_profile();
     let tenant = tenant(&profile.session);
     let property = property(&profile.session);
     let first = attach(&profile, EntityKind::Tenant, tenant, PDF);
     let second = attach(&profile, EntityKind::Property, property, PDF);
+    assert_eq!(second, first);
+
+    unlink_document_in(&profile.session, first, "tenant", tenant).unwrap();
+    assert_eq!(profile.blob_files().len(), 1);
+    assert_eq!(view_document_in(&profile.session, first).unwrap(), PDF);
 
     delete_document_in(&profile.session, first).unwrap();
-    assert_eq!(profile.blob_files().len(), 1);
-    assert_eq!(view_document_in(&profile.session, second).unwrap(), PDF);
-
-    delete_document_in(&profile.session, second).unwrap();
+    assert!(listed(&profile, "property", property).is_empty());
     assert!(profile.blob_files().is_empty());
 }
 
 #[test]
-fn inv_d5_discarding_a_draft_lease_removes_its_documents_and_their_file() {
+fn inv_d5_discarding_a_draft_lease_keeps_its_documents_unlinked_and_readable() {
     let profile = open_profile();
     let lease = draft_lease(&profile.session);
-    attach(&profile, EntityKind::Lease, lease, PDF);
-    assert_eq!(profile.blob_files().len(), 1);
+    let contract = attach(&profile, EntityKind::Lease, lease, PDF);
 
     discard_lease_in(&profile.session, lease).unwrap();
+
     assert!(listed(&profile, "lease", lease).is_empty());
-    assert!(profile.blob_files().is_empty());
+    let unlinked = browse(&profile, None, true, None).unwrap();
+    assert_eq!(ids_of(&unlinked), vec![contract]);
+    assert_eq!(profile.blob_files().len(), 1);
+    assert_eq!(view_document_in(&profile.session, contract).unwrap(), PDF);
+}
+
+#[test]
+fn inv_d5_a_later_lease_reusing_the_id_starts_without_documents() {
+    let profile = open_profile();
+    let lease = draft_lease(&profile.session);
+    let contract = attach(&profile, EntityKind::Lease, lease, PDF);
+    let photo = attach(&profile, EntityKind::Lease, lease, PNG);
+
+    discard_lease_in(&profile.session, lease).unwrap();
+    let next = draft_lease(&profile.session);
+
+    assert_eq!(next, lease);
+    assert!(listed(&profile, "lease", next).is_empty());
+    let unlinked = browse(&profile, None, true, None).unwrap();
+    assert_eq!(ids_of(&unlinked), sorted(vec![contract, photo]));
+    assert_eq!(view_document_in(&profile.session, contract).unwrap(), PDF);
+    assert_eq!(view_document_in(&profile.session, photo).unwrap(), PNG);
+}
+
+#[test]
+fn inv_d5_a_refused_discard_leaves_the_documents_on_the_lease() {
+    let profile = open_profile();
+    let lease = draft_lease(&profile.session);
+    let contract = attach(&profile, EntityKind::Lease, lease, PDF);
+    sign_lease_in(&profile.session, lease).unwrap();
+
+    let refused = discard_lease_in(&profile.session, lease);
+
+    assert_eq!(kind(refused), ErrorKind::InvalidTransition);
+    assert_eq!(listed(&profile, "lease", lease), vec![contract]);
 }
 
 #[test]
@@ -501,6 +903,11 @@ fn document_refusal_texts_name_no_ids_or_paths() {
         view_document_in(&profile.session, text_id).unwrap_err(),
         attach_document_in(&profile.session, upload(EntityKind::Unit, 40, "x", PDF)).unwrap_err(),
         delete_document_in(&profile.session, 90).unwrap_err(),
+        link_document_in(&profile.session, 90, "tenant", tenant).unwrap_err(),
+        link_document_in(&profile.session, text_id, "unit", 40).unwrap_err(),
+        link_document_in(&profile.session, text_id, "vendor", tenant).unwrap_err(),
+        unlink_document_in(&profile.session, 90, "tenant", tenant).unwrap_err(),
+        unlink_document_in(&profile.session, text_id, "vendor", tenant).unwrap_err(),
     ];
     for refusal in refusals {
         let message = &refusal.message;
@@ -525,6 +932,15 @@ fn documents_need_an_open_vault() {
     );
     assert_eq!(
         kind(view_document_in(&profile.session, 1)),
+        ErrorKind::Locked
+    );
+
+    assert_eq!(
+        kind(link_document_in(&profile.session, 1, "tenant", tenant)),
+        ErrorKind::Locked
+    );
+    assert_eq!(
+        kind(unlink_document_in(&profile.session, 1, "tenant", tenant)),
         ErrorKind::Locked
     );
 
@@ -611,7 +1027,9 @@ fn lease_on(session: &Session, unit_id: u64, tenant: u64, start: &str, end: &str
 
 fn file_on(profile: &Profile, kind: EntityKind, id: u64, name: &str) -> u64 {
     let bytes = format!("invented body of {name}");
-    attach_document_in(&profile.session, upload(kind, id, name, bytes.as_bytes())).unwrap()
+    attach_document_in(&profile.session, upload(kind, id, name, bytes.as_bytes()))
+        .unwrap()
+        .document_id
 }
 
 /// Two properties with units and leases, a third with no units, two tenants, and one document
@@ -642,7 +1060,9 @@ fn filed_records(profile: &Profile) -> Records {
         signed_lease: file_on(profile, EntityKind::Lease, first_lease, "lease-signed.pdf"),
         other_lease: file_on(profile, EntityKind::Lease, ben_lease, "LEASE-ben.pdf"),
         id_scan: file_on(profile, EntityKind::Tenant, ana, "id scan.png"),
-        receipt: attach_document_in(session, unlinked("receipt.png", b"invented receipt")).unwrap(),
+        receipt: attach_document_in(session, unlinked("receipt.png", b"invented receipt"))
+            .unwrap()
+            .document_id,
     }
 }
 
@@ -883,7 +1303,18 @@ fn the_browse_result_has_the_keys_the_ui_reads() {
     );
     assert_eq!(
         keys(&found["documents"][0]),
-        ["addedAt", "id", "originalName", "size", "viewableMime"]
+        [
+            "addedAt",
+            "id",
+            "links",
+            "originalName",
+            "size",
+            "viewableMime"
+        ]
+    );
+    assert_eq!(
+        keys(&found["documents"][0]["links"][0]),
+        ["id", "kind", "label"]
     );
     assert_eq!(found["documents"][0]["id"], json!(r.signed_lease));
     let kinds: Vec<&str> = found["records"]
@@ -896,4 +1327,113 @@ fn the_browse_result_has_the_keys_the_ui_reads() {
         .iter()
         .all(|kind| ["property", "unit", "lease", "tenant"].contains(kind)));
     assert!(kinds.contains(&"lease") && kinds.contains(&"tenant"));
+}
+
+fn link_labels(document: &DocumentDto) -> Vec<(&str, u64, &str)> {
+    document
+        .links
+        .iter()
+        .map(|link| (link.kind, link.id, link.label.as_str()))
+        .collect()
+}
+
+#[test]
+fn unit_and_lease_links_are_named_with_their_property_address() {
+    let profile = open_profile();
+    let session = &profile.session;
+    let ana = named_tenant(session, "Ana Invented");
+    let alder = unit_in(session, property_on(session, "Alder Invented Rd"), "Flat 1");
+    let birch_property = property_on(session, "Birch Invented Rd");
+    let birch = unit_in(session, birch_property, "Flat 1");
+    let lease = lease_on(session, birch, ana, "2026-06-01", "2027-05-31");
+    let id = file_on(&profile, EntityKind::Unit, alder, "keys.pdf");
+
+    for (kind, record) in [
+        ("unit", birch),
+        ("tenant", ana),
+        ("lease", lease),
+        ("property", birch_property),
+    ] {
+        link_document_in(session, id, kind, record).unwrap();
+    }
+
+    let found = browse(&profile, None, false, None).unwrap();
+    assert_eq!(
+        link_labels(&found.documents[0]),
+        [
+            ("property", birch_property, "Birch Invented Rd 4, Haifa"),
+            ("unit", alder, "Alder Invented Rd 4, Haifa — Flat 1"),
+            ("unit", birch, "Birch Invented Rd 4, Haifa — Flat 1"),
+            (
+                "lease",
+                lease,
+                "Birch Invented Rd 4, Haifa — Flat 1 — Ana Invented — from 2026-06-01"
+            ),
+            ("tenant", ana, "Ana Invented"),
+        ]
+    );
+}
+
+#[test]
+fn every_command_returns_the_same_links_for_a_document() {
+    let profile = open_profile();
+    let r = filed_records(&profile);
+    let session = &profile.session;
+    let with_id = |documents: Vec<DocumentDto>| {
+        documents
+            .into_iter()
+            .find(|document| document.id == r.id_scan)
+            .unwrap()
+    };
+
+    link_document_in(session, r.id_scan, "lease", r.renewal).unwrap();
+    link_document_in(session, r.id_scan, "property", r.empty_property).unwrap();
+    let linked = link_document_in(session, r.id_scan, "unit", r.flat_one).unwrap();
+    assert_eq!(linked.links.len(), 4);
+    assert_eq!(
+        with_id(list_documents_in(session, "tenant", r.ana).unwrap()),
+        linked
+    );
+    let filtered = browse(&profile, None, false, on("property", r.empty_property)).unwrap();
+    assert_eq!(with_id(filtered.documents), linked);
+
+    let unlinked = unlink_document_in(session, r.id_scan, "tenant", r.ana).unwrap();
+    assert_eq!(unlinked.links, linked.links[..3]);
+    assert_eq!(
+        with_id(list_documents_in(session, "unit", r.flat_one).unwrap()),
+        unlinked
+    );
+    let all = browse(&profile, None, false, None).unwrap();
+    assert_eq!(with_id(all.documents), unlinked);
+}
+
+#[test]
+fn a_link_to_a_missing_record_is_named_plainly_and_the_list_still_loads() {
+    let profile = open_profile();
+    let tenant = tenant(&profile.session);
+    let id = attach(&profile, EntityKind::Tenant, tenant, PDF);
+    let other = attach(&profile, EntityKind::Tenant, tenant, TEXT);
+    also_file_under(&profile, id, EntityKind::Property, 404);
+    also_file_under(&profile, id, EntityKind::Unit, 404);
+    also_file_under(&profile, id, EntityKind::Lease, 404);
+    also_file_under(&profile, id, EntityKind::Tenant, 404);
+
+    let listed = list_documents_in(&profile.session, "tenant", tenant).unwrap();
+    let found = browse(&profile, None, false, None).unwrap();
+
+    for documents in [&listed, &found.documents] {
+        assert_eq!(documents.len(), 2);
+        let broken = documents.iter().find(|document| document.id == id).unwrap();
+        assert_eq!(
+            link_labels(broken),
+            [
+                ("property", 404, "A property no longer on file"),
+                ("unit", 404, "A unit no longer on file"),
+                ("lease", 404, "A lease no longer on file"),
+                ("tenant", tenant, "Invented Tenant"),
+                ("tenant", 404, "A tenant no longer on file"),
+            ]
+        );
+        assert!(documents.iter().any(|document| document.id == other));
+    }
 }

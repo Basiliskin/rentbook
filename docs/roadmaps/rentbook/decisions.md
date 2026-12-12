@@ -146,3 +146,10 @@
 - 2026-12-11 | horizon 22 | Documents grid releases each thumbnail's blob: URL when its tile leaves the view, max 4 concurrent loads; a per-tile Delete uses delete_document — user-confirmed
 - 2026-12-11 | horizon 22 | Document filter roll-up, search and counts are computed in Rust (browse_documents); record labels built in the command; the UI only renders — g1
 - 2026-12-11 | horizon 22 | Drag and drop uses dragDropEnabled:false in tauri.conf.json, no plugin; only the user's tauri:dev hand check proves it
+- 2026-12-12 | horizon 23 | A record upload of already-stored bytes links the existing Document and says so; no copy is made. Supersedes the h22 'Until Link existing ships' line — user-confirmed
+- 2026-12-12 | horizon 23 | Existing duplicate Documents are merged in horizon 23 (migration 0010); the oldest copy's name and date are kept, other names are lost — user-confirmed
+- 2026-12-12 | horizon 23 | Discarding a draft lease keeps its documents as Unlinked, built in horizon 23 before linking ships — user-confirmed
+- 2026-12-12 | horizon 23 | Before any build with migration 0010 unlocks the real vault, dev runs included, the user closes the app and copies the whole vault folder — no undo, no backup command
+- 2026-12-12 | horizon 23 | Record tabs offer Unlink only; Delete lives only on the Documents page (agreed design)
+- 2026-12-12 | horizon 23 | Linking acts on one Document at a time; a Document has at most one Link per record — user-confirmed
+- 2026-12-12 | horizon 23 | Horizon 23 keeps six phases although four exceed the 10-file guideline — user-approved at preview

@@ -40,6 +40,8 @@
     "allow-list-documents",
     "allow-browse-documents",
     "allow-view-document",
+    "allow-link-document",
+    "allow-unlink-document",
     "allow-delete-document"
   ]
 }

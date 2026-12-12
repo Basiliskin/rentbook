@@ -68,6 +68,8 @@ pub fn run() {
             commands::documents::list_documents,
             commands::documents::browse_documents,
             commands::documents::view_document,
+            commands::documents::link_document,
+            commands::documents::unlink_document,
             commands::documents::delete_document,
         ])
         .run(tauri::generate_context!())

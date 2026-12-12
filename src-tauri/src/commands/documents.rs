@@ -4,15 +4,18 @@ use std::collections::BTreeMap;
 
 use rentbook_core::application::{address_label, AppError, UnitOfWorkTransaction};
 use rentbook_core::documents::application::{
-    self as use_cases, DocumentBrowse, DocumentQuery, LinkedEntityLookup, RepositoryLinkedEntities,
+    self as use_cases, AttachOutcome, AttachedDocument, DocumentBrowse, DocumentQuery,
+    LinkedEntityLookup, RepositoryLinkedEntities,
 };
 use rentbook_core::documents::domain::{
     Document, DocumentFile, DocumentLink, DocumentsError, EntityKind, ViewableKind,
     MAX_DOCUMENT_BYTES,
 };
+use rentbook_core::leasing::application::{LeaseRepository, TenantRepository};
 use rentbook_core::leasing::domain::{Lease, Tenant};
+use rentbook_core::properties::application::PropertyRepository;
 use rentbook_core::properties::domain::Property;
-use rentbook_core::shared::{DocumentId, TenantId};
+use rentbook_core::shared::{DocumentId, TenantId, UnitId};
 use rentbook_store::SqliteUnitOfWork;
 use serde::Serialize;
 use tauri::async_runtime::spawn_blocking;
@@ -33,6 +36,26 @@ pub struct DocumentDto {
     pub size: u64,
     pub added_at: String,
     pub viewable_mime: Option<&'static str>,
+    pub links: Vec<DocumentLinkDto>,
+}
+
+/// One record a document is linked to. `label` names the record on its own, so a unit or lease
+/// starts with its property's address.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocumentLinkDto {
+    pub kind: &'static str,
+    pub id: u64,
+    pub label: String,
+}
+
+/// `original_name` is the stored document's name, not necessarily the uploaded file's.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AttachedDocumentDto {
+    pub document_id: u64,
+    pub original_name: String,
+    pub outcome: &'static str,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -70,7 +93,7 @@ pub struct Upload {
 pub async fn attach_document(
     session: State<'_, Arc<Session>>,
     request: Request<'_>,
-) -> Result<u64, CommandError> {
+) -> Result<AttachedDocumentDto, CommandError> {
     let upload = read_upload(request.headers(), request.body())?;
     let session = Arc::clone(&session);
     spawn_blocking(move || attach_document_in(&session, upload))
@@ -119,6 +142,32 @@ pub async fn view_document(
 }
 
 #[tauri::command]
+pub async fn link_document(
+    session: State<'_, Arc<Session>>,
+    document_id: u64,
+    kind: String,
+    entity_id: u64,
+) -> Result<DocumentDto, CommandError> {
+    let session = Arc::clone(&session);
+    spawn_blocking(move || link_document_in(&session, document_id, &kind, entity_id))
+        .await
+        .map_err(join_failed)?
+}
+
+#[tauri::command]
+pub async fn unlink_document(
+    session: State<'_, Arc<Session>>,
+    document_id: u64,
+    kind: String,
+    entity_id: u64,
+) -> Result<DocumentDto, CommandError> {
+    let session = Arc::clone(&session);
+    spawn_blocking(move || unlink_document_in(&session, document_id, &kind, entity_id))
+        .await
+        .map_err(join_failed)?
+}
+
+#[tauri::command]
 pub async fn delete_document(
     session: State<'_, Arc<Session>>,
     document_id: u64,
@@ -164,9 +213,12 @@ pub fn read_upload(headers: &HeaderMap, body: &InvokeBody) -> Result<Upload, Com
 }
 
 /// Refusals come before the file is encrypted, so a refused upload leaves nothing in the vault.
-/// An already-stored refusal comes after: putting bytes that are already stored writes nothing,
-/// and the stored file still belongs to the existing document, so it is never removed here.
-pub fn attach_document_in(session: &Session, upload: Upload) -> Result<u64, CommandError> {
+/// Bytes that are already stored are only recognised after: putting them again writes nothing, and
+/// the stored file still belongs to the existing document, so it is never removed here.
+pub fn attach_document_in(
+    session: &Session,
+    upload: Upload,
+) -> Result<AttachedDocumentDto, CommandError> {
     if upload.bytes.len() as u64 > MAX_DOCUMENT_BYTES {
         return Err(AppError::Documents(DocumentsError::TooLarge).into());
     }
@@ -202,8 +254,20 @@ pub fn attach_document_in(session: &Session, upload: Upload) -> Result<u64, Comm
             };
             use_cases::attach_document(documents, &linked, file, upload.link, today)
         })
-        .map(|id| id.raw())
+        .map(attached_row)
     })
+}
+
+fn attached_row(attached: AttachedDocument) -> AttachedDocumentDto {
+    AttachedDocumentDto {
+        document_id: attached.id.raw(),
+        original_name: attached.original_name,
+        outcome: match attached.outcome {
+            AttachOutcome::Saved => "saved",
+            AttachOutcome::Linked => "linked",
+            AttachOutcome::AlreadyOnRecord => "alreadyOnRecord",
+        },
+    }
 }
 
 pub fn list_documents_in(
@@ -213,10 +277,15 @@ pub fn list_documents_in(
 ) -> Result<Vec<DocumentDto>, CommandError> {
     let kind = EntityKind::parse(kind).map_err(AppError::from)?;
     session.with_store(|store, _| {
-        let documents = on_documents(store, |tx| {
-            use_cases::list_documents(tx.documents().0, kind, entity_id)
-        })?;
-        Ok(documents.iter().map(document_row).collect())
+        on_documents(store, |tx| {
+            let (documents, properties, leases, tenants) = tx.documents();
+            let listed = use_cases::list_documents(documents, kind, entity_id)?;
+            let labels = Records::load(properties, leases, tenants)?.link_labels();
+            Ok(listed
+                .iter()
+                .map(|document| document_row(document, &labels))
+                .collect())
+        })
     })
 }
 
@@ -236,12 +305,15 @@ pub fn browse_documents_in(
         on_documents(store, |tx| {
             let (documents, properties, leases, tenants) = tx.documents();
             let browse = use_cases::browse_documents(documents, properties, leases, query)?;
-            let mut properties = properties.all()?;
-            properties.sort_by_key(|property| property.id().raw());
-            let records = record_rows(&browse, &properties, leases.all()?, tenants.all()?);
+            let records = Records::load(properties, leases, tenants)?;
+            let labels = records.link_labels();
             Ok(BrowseDocumentsDto {
-                documents: browse.documents.iter().map(document_row).collect(),
-                records,
+                documents: browse
+                    .documents
+                    .iter()
+                    .map(|document| document_row(document, &labels))
+                    .collect(),
+                records: record_rows(&browse, &records),
                 unlinked_count: browse.counts.unlinked,
                 total_count: browse.counts.total,
             })
@@ -266,20 +338,81 @@ fn record_filter(
     }
 }
 
-/// Each property, then its units, each followed by every lease ever drafted on it, oldest
-/// first; then every tenant by name.
-fn record_rows(
-    browse: &DocumentBrowse,
-    properties: &[Property],
-    mut leases: Vec<Lease>,
-    mut tenants: Vec<Tenant>,
-) -> Vec<RecordRowDto> {
-    leases.sort_by_key(|lease| (lease.term().start(), lease.id().raw()));
-    tenants.sort_by(|a, b| (a.display_name(), a.id().raw()).cmp(&(b.display_name(), b.id().raw())));
-    let names: BTreeMap<TenantId, &str> = tenants
-        .iter()
-        .map(|tenant| (tenant.id(), tenant.display_name()))
-        .collect();
+/// Every record a document can be filed against, in display order: properties by id, leases
+/// oldest first, tenants by name.
+struct Records {
+    properties: Vec<Property>,
+    leases: Vec<Lease>,
+    tenants: Vec<Tenant>,
+}
+
+impl Records {
+    fn load(
+        properties: &dyn PropertyRepository,
+        leases: &dyn LeaseRepository,
+        tenants: &dyn TenantRepository,
+    ) -> Result<Self, AppError> {
+        let mut records = Self {
+            properties: properties.all()?,
+            leases: leases.all()?,
+            tenants: tenants.all()?,
+        };
+        records
+            .properties
+            .sort_by_key(|property| property.id().raw());
+        records
+            .leases
+            .sort_by_key(|lease| (lease.term().start(), lease.id().raw()));
+        records.tenants.sort_by(|a, b| {
+            (a.display_name(), a.id().raw()).cmp(&(b.display_name(), b.id().raw()))
+        });
+        Ok(records)
+    }
+
+    fn leases_on(&self, unit: UnitId) -> impl Iterator<Item = &Lease> {
+        self.leases
+            .iter()
+            .filter(move |lease| lease.unit_id() == unit)
+    }
+
+    fn tenant_names(&self) -> BTreeMap<TenantId, &str> {
+        self.tenants
+            .iter()
+            .map(|tenant| (tenant.id(), tenant.display_name()))
+            .collect()
+    }
+
+    /// Names that identify each record outside the record tree.
+    fn link_labels(&self) -> BTreeMap<DocumentLink, String> {
+        let names = self.tenant_names();
+        let mut labels = BTreeMap::new();
+        let mut name = |kind: EntityKind, entity_id: u64, label: String| {
+            labels.insert(DocumentLink { kind, entity_id }, label);
+        };
+        for property in &self.properties {
+            let address = address_label(property.address());
+            for unit in property.units() {
+                for lease in self.leases_on(unit.id()) {
+                    let label = format!("{address} — {}", lease_label(unit.label(), lease, &names));
+                    name(EntityKind::Lease, lease.id().raw(), label);
+                }
+                let label = format!("{address} — {}", unit.label());
+                name(EntityKind::Unit, unit.id().raw(), label);
+            }
+            name(EntityKind::Property, property.id().raw(), address);
+        }
+        for tenant in &self.tenants {
+            let label = tenant.display_name().to_owned();
+            name(EntityKind::Tenant, tenant.id().raw(), label);
+        }
+        labels
+    }
+}
+
+/// Each property, then its units, each followed by every lease ever drafted on it; then every
+/// tenant.
+fn record_rows(browse: &DocumentBrowse, records: &Records) -> Vec<RecordRowDto> {
+    let names = records.tenant_names();
     let row = |kind: EntityKind, id: u64, label: String, depth: u8| RecordRowDto {
         kind: kind.as_text(),
         id,
@@ -292,7 +425,7 @@ fn record_rows(
     };
 
     let mut rows = Vec::new();
-    for property in properties {
+    for property in &records.properties {
         let address = address_label(property.address());
         rows.push(row(EntityKind::Property, property.id().raw(), address, 0));
         for unit in property.units() {
@@ -302,13 +435,13 @@ fn record_rows(
                 unit.label().to_owned(),
                 1,
             ));
-            for lease in leases.iter().filter(|lease| lease.unit_id() == unit.id()) {
+            for lease in records.leases_on(unit.id()) {
                 let label = lease_label(unit.label(), lease, &names);
                 rows.push(row(EntityKind::Lease, lease.id().raw(), label, 2));
             }
         }
     }
-    for tenant in &tenants {
+    for tenant in &records.tenants {
         let label = tenant.display_name().to_owned();
         rows.push(row(EntityKind::Tenant, tenant.id().raw(), label, 0));
     }
@@ -346,6 +479,53 @@ pub fn view_document_in(session: &Session, document_id: u64) -> Result<Vec<u8>, 
     })
 }
 
+pub fn link_document_in(
+    session: &Session,
+    document_id: u64,
+    kind: &str,
+    entity_id: u64,
+) -> Result<DocumentDto, CommandError> {
+    let id = DocumentId::from_raw(document_id);
+    let link = DocumentLink {
+        kind: EntityKind::parse(kind).map_err(AppError::from)?,
+        entity_id,
+    };
+    session.with_store(|store, _| {
+        on_documents(store, |tx| {
+            let (documents, properties, leases, tenants) = tx.documents();
+            let linked = RepositoryLinkedEntities {
+                properties,
+                leases,
+                tenants,
+            };
+            let document = use_cases::link_document(documents, &linked, id, link)?;
+            let labels = Records::load(properties, leases, tenants)?.link_labels();
+            Ok(document_row(&document, &labels))
+        })
+    })
+}
+
+pub fn unlink_document_in(
+    session: &Session,
+    document_id: u64,
+    kind: &str,
+    entity_id: u64,
+) -> Result<DocumentDto, CommandError> {
+    let id = DocumentId::from_raw(document_id);
+    let link = DocumentLink {
+        kind: EntityKind::parse(kind).map_err(AppError::from)?,
+        entity_id,
+    };
+    session.with_store(|store, _| {
+        on_documents(store, |tx| {
+            let (documents, properties, leases, tenants) = tx.documents();
+            let document = use_cases::unlink_document(documents, id, link)?;
+            let labels = Records::load(properties, leases, tenants)?.link_labels();
+            Ok(document_row(&document, &labels))
+        })
+    })
+}
+
 /// The file is removed only after the record is gone, and a failed removal is ignored: an
 /// unreferenced encrypted file is harmless, a record without its file is not.
 pub fn delete_document_in(session: &Session, document_id: u64) -> Result<(), CommandError> {
@@ -368,13 +548,35 @@ fn on_documents<T>(
         .map_err(CommandError::from)
 }
 
-fn document_row(document: &Document) -> DocumentDto {
+fn document_row(document: &Document, labels: &BTreeMap<DocumentLink, String>) -> DocumentDto {
+    let mut links = document.links().to_vec();
+    links.sort_unstable();
     DocumentDto {
         id: document.id().raw(),
         original_name: document.original_name().to_owned(),
         size: document.size(),
         added_at: iso_date(document.added_at()),
         viewable_mime: document.viewable_kind().map(ViewableKind::mime),
+        links: links
+            .into_iter()
+            .map(|link| DocumentLinkDto {
+                kind: link.kind.as_text(),
+                id: link.entity_id,
+                label: labels
+                    .get(&link)
+                    .cloned()
+                    .unwrap_or_else(|| missing_record_label(link.kind).to_owned()),
+            })
+            .collect(),
+    }
+}
+
+fn missing_record_label(kind: EntityKind) -> &'static str {
+    match kind {
+        EntityKind::Property => "A property no longer on file",
+        EntityKind::Unit => "A unit no longer on file",
+        EntityKind::Lease => "A lease no longer on file",
+        EntityKind::Tenant => "A tenant no longer on file",
     }
 }
 

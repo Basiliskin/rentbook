@@ -1,11 +1,11 @@
 import { act, cleanup, createEvent, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { AttachDocumentHeaders, BrowseDocumentsDto, CommandError, CommandName, DocumentDto } from "../ipc/contract";
+import type { AttachDocumentHeaders, AttachedDocumentDto, BrowseDocumentsDto, CommandError, CommandName, DocumentDto } from "../ipc/contract";
 import type { Call, RawCall } from "../ipc/invoke";
 import { DocumentsScreen } from "./DocumentsScreen";
 
-const SCAN: DocumentDto = { id: 11, originalName: "boiler-scan.png", size: 2048, addedAt: "2026-11-02", viewableMime: "image/png" };
-const CONTRACT: DocumentDto = { id: 12, originalName: "contract.pdf", size: 4096, addedAt: "2026-11-03", viewableMime: "application/pdf" };
+const SCAN: DocumentDto = { id: 11, originalName: "boiler-scan.png", size: 2048, addedAt: "2026-11-02", viewableMime: "image/png", links: [] };
+const CONTRACT: DocumentDto = { id: 12, originalName: "contract.pdf", size: 4096, addedAt: "2026-11-03", viewableMime: "application/pdf", links: [] };
 
 const BROWSED: BrowseDocumentsDto = {
   documents: [SCAN, CONTRACT],
@@ -32,9 +32,11 @@ function fakeCall() {
 }
 
 type FakeCall = ReturnType<typeof fakeCall>;
-type RawAnswer = (bytes: Uint8Array, headers: AttachDocumentHeaders) => Promise<unknown>;
+type RawAnswer = (bytes: Uint8Array, headers: AttachDocumentHeaders) => Promise<AttachedDocumentDto>;
 
-function fakeCallRaw(answer: RawAnswer = () => Promise.resolve(SCAN)) {
+const SAVED: AttachedDocumentDto = { documentId: 11, originalName: "boiler-scan.png", outcome: "saved" };
+
+function fakeCallRaw(answer: RawAnswer = () => Promise.resolve(SAVED)) {
   return vi.fn((_command: "attach_document", bytes: Uint8Array, headers: AttachDocumentHeaders) =>
     answer(bytes, headers),
   );
@@ -152,9 +154,9 @@ test("files are sent one after another, never together", async () => {
   const callRaw = fakeCallRaw(() =>
     callRaw.mock.calls.length === 1
       ? new Promise((resolve) => {
-          finishFirst = () => resolve(SCAN);
+          finishFirst = () => resolve(SAVED);
         })
-      : Promise.resolve(SCAN),
+      : Promise.resolve(SAVED),
   );
   const page = await renderScreen(call, callRaw);
 
@@ -171,7 +173,7 @@ test("files are sent one after another, never together", async () => {
 test("one refused file does not stop the next, and the grid refreshes once after the batch", async () => {
   const call = fakeCall();
   const callRaw = fakeCallRaw((_bytes, headers) =>
-    headers.fileName === "bad.png" ? Promise.reject(refusal("Validation", "the file name is not valid")) : Promise.resolve(SCAN),
+    headers.fileName === "bad.png" ? Promise.reject(refusal("Validation", "the file name is not valid")) : Promise.resolve(SAVED),
   );
   const page = await renderScreen(call, callRaw);
 
@@ -184,6 +186,35 @@ test("one refused file does not stop the next, and the grid refreshes once after
   expect(within(shown).getByText("bad.png")).toBeTruthy();
   expect(within(shown).getByText("the file name is not valid")).toBeTruthy();
   expect(callsOf(call, "browse_documents")).toHaveLength(2);
+});
+
+test("saved, linked, already-here and refused files are counted apart, naming the stored file", async () => {
+  const answers: Record<string, () => Promise<AttachedDocumentDto>> = {
+    "new.png": () => Promise.resolve({ documentId: 20, originalName: "new.png", outcome: "saved" }),
+    "deed-copy.pdf": () => Promise.resolve({ documentId: 12, originalName: "contract.pdf", outcome: "linked" }),
+    "photo-again.png": () =>
+      Promise.resolve({ documentId: 11, originalName: "boiler-scan.png", outcome: "alreadyOnRecord" }),
+    "huge.mov": () => Promise.reject(refusal("DocumentTooLarge", "the file is larger than 25 MB")),
+  };
+  const callRaw = fakeCallRaw((_bytes, headers) => answers[headers.fileName]());
+  const page = await renderScreen(fakeCall(), callRaw);
+  fireEvent.click(filterRow(/^Elm Row/));
+
+  await drop(page, Object.keys(answers).map((name) => fakeFile(name)));
+  const shown = await report();
+
+  expect(
+    within(shown).getByText("1 file saved, 1 already stored and now linked, 1 already on this record, 1 refused"),
+  ).toBeTruthy();
+  const linked = within(shown).getByRole("list", { name: "Linked files" });
+  expect(within(linked).getByText("deed-copy.pdf")).toBeTruthy();
+  expect(within(linked).getByText("Already stored as contract.pdf, now linked")).toBeTruthy();
+  const alreadyHere = within(shown).getByRole("list", { name: "Files already on this record" });
+  expect(within(alreadyHere).getByText("photo-again.png")).toBeTruthy();
+  expect(within(alreadyHere).getByText("Already on this record as boiler-scan.png")).toBeTruthy();
+  const refused = within(shown).getByRole("list", { name: "Refused files" });
+  expect(within(refused).getAllByRole("listitem")).toHaveLength(1);
+  expect(within(shown).queryByText("new.png")).toBeNull();
 });
 
 test("an unreadable file is reported and never sent", async () => {

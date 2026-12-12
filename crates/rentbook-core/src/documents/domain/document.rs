@@ -221,6 +221,15 @@ impl Document {
             .any(|link| link.kind == kind && link.entity_id == entity_id)
     }
 
+    /// Files the document under a record unless it is already there, and returns whether it changed.
+    pub fn link_to(&mut self, link: DocumentLink) -> bool {
+        if self.is_linked_to(link.kind, link.entity_id) {
+            return false;
+        }
+        self.links.push(link);
+        true
+    }
+
     pub fn remove_links_to(&mut self, kind: EntityKind, entity_id: u64) {
         self.links
             .retain(|link| !(link.kind == kind && link.entity_id == entity_id));
@@ -318,9 +327,8 @@ mod tests {
             kind: EntityKind::Tenant,
             entity_id: 3,
         };
-        let mut parts = document.clone().into_parts();
-        parts.links.push(tenant);
-        let mut shared = Document::restore(parts);
+        let mut shared = document.clone();
+        shared.link_to(tenant);
 
         shared.remove_links_to(EntityKind::Lease, 3);
         assert!(shared.has_links());
@@ -329,6 +337,23 @@ mod tests {
 
         document.remove_links_to(EntityKind::Lease, 3);
         assert!(!document.has_links());
+    }
+
+    #[test]
+    fn inv_d12_a_document_has_at_most_one_link_per_record() {
+        let mut document = attach(10, "lease.pdf").unwrap();
+        document.remove_links_to(EntityKind::Lease, 3);
+
+        assert!(document.link_to(lease_link()));
+        assert!(!document.link_to(lease_link()));
+        assert_eq!(document.links(), &[lease_link()]);
+
+        let unit_with_the_same_number = DocumentLink {
+            kind: EntityKind::Unit,
+            entity_id: 3,
+        };
+        assert!(document.link_to(unit_with_the_same_number));
+        assert_eq!(document.links(), &[lease_link(), unit_with_the_same_number]);
     }
 
     #[test]

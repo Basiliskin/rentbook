@@ -38,7 +38,7 @@ const ARREARS: ArrearsViewDto = {
 };
 
 const BROWSED: BrowseDocumentsDto = {
-  documents: [{ id: 5, originalName: "gas-safety.pdf", size: 900, addedAt: "2026-10-01", viewableMime: "application/pdf" }],
+  documents: [{ id: 5, originalName: "gas-safety.pdf", size: 900, addedAt: "2026-10-01", viewableMime: "application/pdf", links: [] }],
   records: [],
   unlinkedCount: 1,
   totalCount: 1,

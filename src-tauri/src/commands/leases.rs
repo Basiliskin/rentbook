@@ -288,22 +288,18 @@ pub fn cancel_lease_in(session: &Session, lease_id: u64) -> Result<(), CommandEr
     })
 }
 
-/// Only a Draft lease can be discarded; it is removed with its tenants, rent schedule, tracking
-/// start and documents, so a later lease reusing its id inherits none of them. Document files
-/// nothing else uses are removed after the commit, and a failed removal is ignored.
+/// Only a Draft lease can be discarded; it is removed with its tenants, rent schedule and tracking
+/// start. Its documents are kept and unlinked from it in the same transaction, so a later lease
+/// reusing its id inherits none of them.
 pub fn discard_lease_in(session: &Session, lease_id: u64) -> Result<(), CommandError> {
     let lease_id = LeaseId::from_raw(lease_id);
-    session.with_store_and_blobs(|store, blobs, _today| {
-        let released = on_leases(store, |tx| {
+    session.with_store(|store, _| {
+        on_leases(store, |tx| {
             let events = use_cases::discard_lease(tx.parts().0, lease_id)?;
             tx.rent_posting().2.remove(lease_id)?;
-            let released = remove_lease_documents(tx.documents().0, lease_id)?;
-            Ok((released, events))
-        })?;
-        for address in &released {
-            let _ = blobs.remove(address);
-        }
-        Ok(())
+            remove_lease_documents(tx.documents().0, lease_id)?;
+            Ok(((), events))
+        })
     })
 }
 

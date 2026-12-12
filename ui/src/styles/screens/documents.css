@@ -172,8 +172,13 @@
   font-size: 0.85rem;
 }
 
-.doc-tile-delete {
-  align-self: flex-start;
+.doc-tile-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+}
+
+.doc-tile-actions button {
   padding: 0.25rem 0.5rem;
   font-size: 0.8rem;
 }

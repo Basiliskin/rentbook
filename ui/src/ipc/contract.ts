@@ -243,12 +243,20 @@ export interface ArrearsViewDto {
 export type DocumentEntityKind = "property" | "unit" | "lease" | "tenant";
 
 // addedAt is YYYY-MM-DD; viewableMime is null when the app cannot show the file.
+// label names the record on its own: a unit or lease starts with its property's address.
+export interface DocumentLinkDto {
+  kind: DocumentEntityKind;
+  id: number;
+  label: string;
+}
+
 export interface DocumentDto {
   id: number;
   originalName: string;
   size: number;
   addedAt: string;
   viewableMime: string | null;
+  links: DocumentLinkDto[];
 }
 
 // records come in display order: each property (depth 0), its units (1), each unit's leases (2),
@@ -266,6 +274,15 @@ export interface BrowseDocumentsDto {
   records: RecordRowDto[];
   unlinkedCount: number;
   totalCount: number;
+}
+
+export type AttachOutcome = "saved" | "linked" | "alreadyOnRecord";
+
+// originalName is the stored document's name, not necessarily the uploaded file's.
+export interface AttachedDocumentDto {
+  documentId: number;
+  originalName: string;
+  outcome: AttachOutcome;
 }
 
 // attach_document takes the file bytes as the raw request body and these as headers;
@@ -360,7 +377,7 @@ export interface Commands {
     args: { leaseId: number; amount: number; reason: string };
     result: void;
   };
-  attach_document: { args: NoArgs; result: number };
+  attach_document: { args: NoArgs; result: AttachedDocumentDto };
   list_documents: {
     args: { kind: DocumentEntityKind; entityId: number };
     result: DocumentDto[];
@@ -375,6 +392,14 @@ export interface Commands {
     result: BrowseDocumentsDto;
   };
   view_document: { args: { documentId: number }; result: ArrayBuffer };
+  link_document: {
+    args: { documentId: number; kind: DocumentEntityKind; entityId: number };
+    result: DocumentDto;
+  };
+  unlink_document: {
+    args: { documentId: number; kind: DocumentEntityKind; entityId: number };
+    result: DocumentDto;
+  };
   delete_document: { args: { documentId: number }; result: void };
 }
 
@@ -421,6 +446,8 @@ export const COMMAND_ARG_KEYS: {
   list_documents: ["kind", "entityId"],
   browse_documents: ["search", "unlinkedOnly", "recordKind", "recordId"],
   view_document: ["documentId"],
+  link_document: ["documentId", "kind", "entityId"],
+  unlink_document: ["documentId", "kind", "entityId"],
   delete_document: ["documentId"],
 };
 

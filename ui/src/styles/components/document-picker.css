@@ -1,0 +1,79 @@
+.document-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding: 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.document-picker-head {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.document-picker-head input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.9rem;
+}
+
+.document-picker-note,
+.document-picker-error {
+  margin: 0;
+  color: var(--ink-3);
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+.document-picker-error {
+  color: var(--bad);
+}
+
+.document-picker-results {
+  max-height: 18rem;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.document-picker-results button {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  width: 100%;
+  padding: 0.45rem 0.5rem;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.88rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.document-picker-results button:hover:enabled {
+  background: var(--bg);
+}
+
+.document-picker-results button:disabled {
+  color: var(--ink-3);
+  cursor: default;
+}
+
+.document-picker-results small {
+  flex: none;
+  color: var(--ink-3);
+}
+
+.document-picker-name {
+  overflow-wrap: anywhere;
+}

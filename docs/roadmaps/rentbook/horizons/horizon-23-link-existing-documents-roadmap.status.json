@@ -1,0 +1,480 @@
+{
+  "roadmapFile": "docs/roadmaps/rentbook/horizons/horizon-23-link-existing-documents-roadmap.json",
+  "roadmapTask": "Horizon 23 — Link existing documents: on the Documents page and on record tabs, link an already-stored Document to a property, unit, lease or tenant (\"Link to…\" / \"Link existing…\") and unlink it without deleting; record uploads of already-stored bytes link the existing Document instead of creating a copy; merge existing duplicate Documents (migration 0010, unique blob_address); discarding a draft lease keeps its documents as Unlinked.",
+  "createdAt": "2026-12-12T06:25:13Z",
+  "updatedAt": "2026-12-12T11:17:57Z",
+  "roadmapRevision": 0,
+  "phases": [
+    {
+      "phaseId": "keep-documents-on-draft-discard",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-12T06:25:13Z",
+      "baseRef": "f85df119ec5a60eb2944842f2c4a01f5272ee9d6",
+      "baseDirty": true,
+      "notes": "Dirty at start: docs/roadmaps/rentbook/blockers.md, docs/roadmaps/rentbook/decisions.md, docs/roadmaps/rentbook/discoveries.md, docs/roadmaps/rentbook/horizons/horizon-22-documents-gallery-screen-roadmap.status.json, docs/roadmaps/rentbook/horizons/horizon-22-documents-gallery-screen-roadmap.status.last_good.json, docs/roadmaps/rentbook/next-horizon-brief.md, docs/roadmaps/rentbook/state.md, docs/roadmaps/rentbook/horizons/horizon-23-link-existing-documents-roadmap.json, docs/roadmaps/rentbook/horizons/horizon-23-link-existing-documents-roadmap.md | Changed: crates/rentbook-core/src/documents/application/use_cases.rs, src-tauri/src/commands/leases.rs, src-tauri/tests/documents_commands.rs. Discarding a draft lease now only removes the Links to it, in the same transaction; Documents and blobs are kept. The old inv_d5 'release it once' core test became inv_d5_discarded_lease_removes_no_other_link. | Compensation known: revert the change; no schema change. Not needed.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-12T06:31:12Z",
+      "gateRun": "build: pass, clippy: pass, fmt: pass, test: pass, ui-typecheck: pass, ui-vitest: pass, ui-build: pass",
+      "gradeResult": {
+        "phaseId": "keep-documents-on-draft-discard",
+        "overallPass": true,
+        "dimensionScores": [
+          {
+            "dimensionId": "documents-survive-discard",
+            "score": 9,
+            "pass": true,
+            "evidence": "inv_d5_discarding_a_draft_lease_keeps_its_documents_unlinked_and_readable asserts same id under unlinked_only, one blob file and original PDF bytes. The id-reuse test covers a PDF and a PNG on one draft; both are Unlinked and read back."
+          },
+          {
+            "dimensionId": "only-that-lease-link-goes",
+            "score": 9,
+            "pass": true,
+            "evidence": "Core tests assert the shared document's links equal exactly [tenant 1]; property 1, unit 1, lease 2 and tenant 1 Links survive lease 1 going, with file and added_at unchanged. inv_d5 prefix kept, no released address asserted, distinct blobs."
+          },
+          {
+            "dimensionId": "same-transaction-and-id-reuse",
+            "score": 8,
+            "pass": true,
+            "evidence": "discard_lease and remove_lease_documents run inside one on_leases closure. Tests cover id reuse and a refused discard of a signed lease. Not higher: no test makes the unlink step fail after the lease removal to show the rollback."
+          },
+          {
+            "dimensionId": "layer-and-dead-code",
+            "score": 8,
+            "pass": true,
+            "evidence": "remove_lease_documents returns Result<(), AppError> and only calls list_for, remove_links_to and save. discard_lease_in uses with_store, no blobs or has_links. Doc comments updated; delete tests unchanged and passing. Not higher: the name remove_lease_documents now contradicts what it does."
+          }
+        ]
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "The name remove_lease_documents (use_cases.rs:216) now misleads: it removes Links and never a Document. At the call site in leases.rs:300 it reads as a delete. The plan kept the name; a rename would fix it.",
+        "answers": {
+          "rightProblem": "Yes. The data loss came from documents.delete in remove_lease_documents and the blob loop in discard_lease_in. Both are gone, matching decisions.md:151.",
+          "simplest": "Yes. Production code shrinks: the orphan and released bookkeeping and the blob loop are removed, and no layer, file or abstraction is added.",
+          "reliable": "Lease removal and unlinking share one store.run, and errors propagate with ?. The swallowed blob-removal error is gone. Kept files now use disk: see sizeChecks.",
+          "fitsRepo": "Yes. It reuses Document::remove_links_to, DocumentRepository::save, Session::with_store and the existing on_leases helper."
+        },
+        "sizeChecks": [
+          {
+            "what": "Encrypted blob files kept on disk after draft discards, which were deleted before",
+            "math": "25 MiB (MAX_DOCUMENT_BYTES, document.rs:7) x 60 kept files (estimate: 20 discarded drafts x 3 files) = about 1.5 GiB worst case. Real data today: 5.8 MB (du).",
+            "limit": "Local disk: 65 GiB free on this Mac (df); kept files can be deleted on the Documents page.",
+            "ok": true
+          }
+        ],
+        "lessonsApplied": [],
+        "simplerPath": "",
+        "evidence": [
+          "git diff f85df11 -- crates src-tauri ui: 3 files, 98 insertions, 50 deletions",
+          "crates/rentbook-core/src/documents/application/use_cases.rs:200-226",
+          "src-tauri/src/commands/leases.rs:291-304, :383-388",
+          "src-tauri/src/session.rs:197-221",
+          "src-tauri/tests/documents_commands.rs:432-510"
+        ]
+      }
+    },
+    {
+      "phaseId": "unlink-on-record-tabs",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-12T06:32:19Z",
+      "baseRef": "f85df119ec5a60eb2944842f2c4a01f5272ee9d6",
+      "baseDirty": true,
+      "notes": "Already dirty at start (phase keep-documents-on-draft-discard, uncommitted, plus roadmap files): crates/rentbook-core/src/documents/application/use_cases.rs, docs/roadmaps/rentbook/blockers.md, docs/roadmaps/rentbook/decisions.md, docs/roadmaps/rentbook/discoveries.md, docs/roadmaps/rentbook/horizons/horizon-22-documents-gallery-screen-roadmap.status.json, docs/roadmaps/rentbook/horizons/horizon-22-documents-gallery-screen-roadmap.status.last_good.json, docs/roadmaps/rentbook/next-horizon-brief.md, docs/roadmaps/rentbook/state.md, src-tauri/src/commands/leases.rs, src-tauri/tests/documents_commands.rs, docs/roadmaps/rentbook/horizons/horizon-23-link-existing-documents-roadmap.json, docs/roadmaps/rentbook/horizons/horizon-23-link-existing-documents-roadmap.md, docs/roadmaps/rentbook/horizons/horizon-23-link-existing-documents-roadmap.status.json, docs/roadmaps/rentbook/horizons/horizon-23-link-existing-documents-roadmap.status.last_good.json. Phase 2 change: unlink_document use case in core, thin unlink_document command registered in build.rs, lib.rs, capabilities and the generated permission file, contract.ts entry, Delete replaced by Unlink in DocumentsPanel, .documents-confirm removed, inv_d11 shared contract case plus command and panel tests. Files: exactly the 14 in filesAffected (use_cases.rs and documents_commands.rs also carry phase 1 edits), plus one discoveries.md line. preImplRef 8d8c1654d5b2af7e5f0949552f0cb9a5858d9bd3 is the tree before this phase. Nothing is committed: no commit was asked for, so unlink_document.toml is new and untracked, to go in with the phase commit. During implementation one full test run failed 6 tests in property_refusals.rs with the SQLCipher PRAGMA key error already logged in horizon 22; 6 reruns and 2 full runs then passed. Compensation (not needed): revert the phase commit; no schema change, removed links must be re-added by hand.",
+      "completedAt": "2026-12-12T06:40:22Z",
+      "gateRun": "build: pass; test: pass; clippy: pass; fmt: pass; ui-typecheck: pass; ui-test: pass; ui-build: pass",
+      "gradeResult": {
+        "phaseId": "unlink-on-record-tabs",
+        "dimensionScores": [
+          {
+            "dimensionId": "unlink-removes-one-link-only",
+            "score": 9,
+            "pass": true,
+            "evidence": "All criteria met. documents_commands.rs:473 links one Document to a tenant and a property with the same numeric id (asserted equal), unlinks the tenant, then checks the tenant list is empty, the property still lists the id, there is one blob file and view returns the bytes. :491 finds the last-unlinked id through browse with unlinked_only=true. unlink_document_in (documents.rs:362-379) uses with_store and makes no blobs call."
+          },
+          {
+            "dimensionId": "unlink-edge-answers",
+            "score": 9,
+            "pass": true,
+            "evidence": "All criteria met. documents_commands.rs:505 unlinks twice with equal results and unlinks from lease 404 successfully; :535 gets DocumentNotFound for an unknown id and Validation for 'vendor'. Both refusals are in document_refusal_texts_name_no_ids_or_paths, and documents_need_an_open_vault expects Locked. :522 also shows a real Link to a missing record can be removed."
+          },
+          {
+            "dimensionId": "both-repositories",
+            "score": 9,
+            "pass": true,
+            "evidence": "inv_d11_unlinking_removes_only_the_chosen_link (contract.rs:1104) is in the macro list at :108. `cargo test --workspace inv_d11` ran it in rentbook_core's in_memory_contract and in the store's unit_of_work_contract, both ok. Each unlink commits in its own run and is read back in a new one, for one of two Links and for the last Link; a bystander Document is also checked."
+          },
+          {
+            "dimensionId": "record-tab-actions",
+            "score": 8,
+            "pass": true,
+            "evidence": "DocumentsPanel.test.tsx:165 checks the exact args, the list/unlink/list order, the row gone, no Delete button and no delete_document call; :182 covers a refusal keeping the row and reaching onRefusal; :194 covers the viewer closing. The grep for documents-confirm is empty, and Delete remains at DocumentsScreen.tsx:183. Not higher: Unlink is not disabled while a call is in flight, unlike the attach input."
+          },
+          {
+            "dimensionId": "layer-boundary-and-contract",
+            "score": 8,
+            "pass": true,
+            "evidence": "use_cases.rs:204 loads, calls remove_links_to and saves; the command only parses the kind and maps to a DTO. Core Cargo.toml is unchanged. The registered/declared/permitted test passes at 38. contract.ts returns DocumentDto, as Rust does. unlink_document.toml exists and is not ignored, but is untracked because the whole phase is uncommitted at the user's choice; it must be in the commit, so the 'is committed' criterion is still open."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "Unlink acts on one click with no confirm or undo (DocumentsPanel.tsx:117), and the app has no way to link a stored Document again until phases 4-5. Until then a misclick can only be fixed by re-uploading, which makes a duplicate until phase 2.",
+        "answers": {
+          "rightProblem": "Yes. Record tabs could only delete a Document everywhere; now DocumentsPanel.tsx:75 removes just this record's Link, and the only UI caller of delete_document is DocumentsScreen.tsx:252.",
+          "simplest": "Yes. One four-line use case reuses remove_links_to, plus one thin command. No new port, type or wrapper, and the panel lost its confirm state and markup. Nothing found that could go.",
+          "reliable": "Nothing accumulates; an unlink only removes a row. It runs in one transaction, touches no blob, is safe to repeat (documents_commands.rs:505), and refusals reach onRefusal with the row kept.",
+          "fitsRepo": "Yes. It follows delete_document's load-or-DocumentNotFound (use_cases.rs:217), remove_lease_documents' remove-then-save (:229), and the same *_in/spawn_blocking command shape in documents.rs."
+        },
+        "sizeChecks": [],
+        "lessonsApplied": [],
+        "simplerPath": "",
+        "evidence": [
+          "git diff 8d8c165 -- . ':!docs/roadmaps' (13 tracked files) plus the untracked src-tauri/permissions/autogenerated/unlink_document.toml",
+          "crates/rentbook-core/src/documents/application/use_cases.rs:204-240",
+          "crates/rentbook-core/src/documents/domain/document.rs:224",
+          "crates/rentbook-core/src/application/contract.rs:108,1104",
+          "src-tauri/src/commands/documents.rs:362-379",
+          "src-tauri/tests/documents_commands.rs:473-553",
+          "ui/src/screens/DocumentsPanel.tsx:72-81,117",
+          "ui/src/screens/DocumentsScreen.tsx:183,252",
+          "cargo test --workspace inv_d11: ran in both the core and store test binaries",
+          "horizon-23 roadmap phase goals 0-5",
+          "docs/roadmaps/LESSONS.md does not exist"
+        ]
+      }
+    },
+    {
+      "phaseId": "link-stored-file-on-record-upload",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-12T06:41:38Z",
+      "baseRef": "f85df119ec5a60eb2944842f2c4a01f5272ee9d6",
+      "baseDirty": true,
+      "notes": "Dirty at start: crates/rentbook-core/src/application/contract.rs, crates/rentbook-core/src/documents/application/mod.rs, crates/rentbook-core/src/documents/application/use_cases.rs, docs/roadmaps/rentbook/blockers.md, docs/roadmaps/rentbook/decisions.md, docs/roadmaps/rentbook/discoveries.md, docs/roadmaps/rentbook/horizons/horizon-22-documents-gallery-screen-roadmap.status.json, docs/roadmaps/rentbook/horizons/horizon-22-documents-gallery-screen-roadmap.status.last_good.json, docs/roadmaps/rentbook/next-horizon-brief.md, docs/roadmaps/rentbook/state.md, src-tauri/build.rs, src-tauri/capabilities/default.json, src-tauri/src/commands/documents.rs, src-tauri/src/commands/leases.rs, src-tauri/src/lib.rs, src-tauri/tests/commands.rs, src-tauri/tests/documents_commands.rs, ui/src/ipc/contract.ts, ui/src/screens/DocumentsPanel.test.tsx, ui/src/screens/DocumentsPanel.tsx, ui/src/styles/components/documents.css, docs/roadmaps/rentbook/horizons/horizon-23-link-existing-documents-roadmap.json, docs/roadmaps/rentbook/horizons/horizon-23-link-existing-documents-roadmap.md, docs/roadmaps/rentbook/horizons/horizon-23-link-existing-documents-roadmap.status.json, docs/roadmaps/rentbook/horizons/horizon-23-link-existing-documents-roadmap.status.last_good.json, src-tauri/permissions/autogenerated/unlink_document.toml. preImplRef eb69359e9c48046916502bb2d7ad98866080607b is the tree (tracked files) before this phase. Phase 3 change: core attach_document returns AttachedDocument (id, stored name, outcome Saved/Linked/AlreadyOnRecord) and links the document found by address instead of copying; Document::link_to; AttachedDocumentDto from the command; batch report and DocumentsPanel word the outcome. See only this phase with git diff preImplRef. Files: the 13 in filesAffected plus documents.css (style for the panel message). Compensation known (not needed): revert this change while migration 0010 is not applied; after it, record uploads must keep linking. Links already added stay valid.",
+      "unplannedFiles": [
+        "ui/src/styles/components/documents.css"
+      ],
+      "completedAt": "2026-12-12T06:50:46Z",
+      "gateRun": "cargo-build: pass; cargo-fmt: pass; cargo-clippy: pass; cargo-test: pass; ui-typecheck: pass; ui-test: pass; ui-build: pass",
+      "gradeResult": {
+        "phaseId": "link-stored-file-on-record-upload",
+        "overallPass": true,
+        "dimensionScores": [
+          {
+            "dimensionId": "one-document-per-upload",
+            "score": 9,
+            "pass": true,
+            "evidence": "Core and command inv_d13 tests: one Document, same id, name and added date kept, next_id unchanged, one blob. A stored Unlinked file leaves the Unlinked filter. inv_s19, both inv_d4 tests and inv_d7 keep their names and assert one Document."
+          },
+          {
+            "dimensionId": "outcome-is-truthful",
+            "score": 9,
+            "pass": true,
+            "evidence": "AttachOutcome is chosen in core from link_to's return value. Command tests cover all three outcomes with uploaded names that differ from the stored one; exact JSON compared; a repeat upload leaves one link."
+          },
+          {
+            "dimensionId": "link-once-on-both-repositories",
+            "score": 9,
+            "pass": true,
+            "evidence": "link_to compares kind and entity_id. inv_d12 unit test plus an inv_d12 contract case that ran in both rentbook-core and rentbook-store."
+          },
+          {
+            "dimensionId": "refusals-unchanged",
+            "score": 9,
+            "pass": true,
+            "evidence": "Order is still size check, record check, blobs.put, save. Unlinked branch still returns AlreadyStored. inv_d2 test on stored bytes checks UnknownLinkedEntity, unchanged links and one blob."
+          },
+          {
+            "dimensionId": "landlord-sees-linked-files",
+            "score": 8,
+            "pass": true,
+            "evidence": "Batch test checks four counts and the stored name. Panel tests cover the linked message, none after a plain save, clearing on next upload and on record switch. The four counts sit in one summary sentence."
+          },
+          {
+            "dimensionId": "layer-boundary-for-outcome",
+            "score": 9,
+            "pass": true,
+            "evidence": "find_by_address and link_to are used only in the core use case; no serde in core; UI branches only on outcome; the stored name comes from the Document loaded in the linking transaction."
+          }
+        ]
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "Until migration 0010, vaults with old duplicates can mislead: find_by_address picks only the oldest copy (document_repository.rs:311), so re-uploading to a record holding a newer copy says 'linked' and lists the file twice. By reading, not run.",
+        "answers": {
+          "rightProblem": "Yes. It stops new copies at their source, core attach_document's record branch (use_cases.rs). Existing duplicates are left to the next phase, merge-duplicate-documents.",
+          "simplest": "Mostly: one small helper, one enum, one result struct. RecordNotice's record check in DocumentsPanel.tsx could go: the panel unmounts rather than switching record in every current host.",
+          "reliable": "Link and save share one transaction; a repeat upload returns AlreadyOnRecord without writing. A failed save after blobs.put can leave a stray blob, as before (cleanup is deferred in the roadmap).",
+          "fitsRepo": "Yes. It reuses find_by_address, is_linked_to, the unit_of_work_contract! suite and the DTO mapping style of commands/documents.rs. Panel wording is shared from BatchUploadReport.tsx."
+        },
+        "sizeChecks": [
+          {
+            "what": "Link rows per Document in SQLite table documents_link; save rewrites all links of one Document",
+            "math": "about 50 bytes per row (estimate from 0008_documents.sql) x 1,000 records linked to one file (estimate; no real vault read) = about 50 KB",
+            "limit": "no practical SQLite row limit at this size; links are capped at one per record",
+            "ok": true
+          }
+        ],
+        "lessonsApplied": [],
+        "simplerPath": "",
+        "evidence": [
+          "git diff eb69359e: 14 files",
+          "use_cases.rs (attach_document, link_stored_document)",
+          "document_repository.rs:283-321",
+          "0008_documents.sql:11-19",
+          "src-tauri/src/commands/documents.rs",
+          "DocumentsPanel.tsx, BatchUploadReport.tsx, DocumentsScreen.tsx:53-80, SlideOver.tsx, LeasesScreen.tsx:252"
+        ]
+      }
+    },
+    {
+      "phaseId": "merge-duplicate-documents",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-12T06:51:52Z",
+      "baseRef": "f85df119ec5a60eb2944842f2c4a01f5272ee9d6",
+      "baseDirty": true,
+      "notes": "Dirty at start: crates/rentbook-core/src/application/contract.rs, crates/rentbook-core/src/documents/application/mod.rs, crates/rentbook-core/src/documents/application/use_cases.rs, crates/rentbook-core/src/documents/domain/document.rs, crates/rentbook-store/tests/document_repository.rs, docs/roadmaps/rentbook/blockers.md, docs/roadmaps/rentbook/decisions.md, docs/roadmaps/rentbook/discoveries.md, docs/roadmaps/rentbook/horizons/horizon-22-documents-gallery-screen-roadmap.status.json, docs/roadmaps/rentbook/horizons/horizon-22-documents-gallery-screen-roadmap.status.last_good.json, docs/roadmaps/rentbook/next-horizon-brief.md, docs/roadmaps/rentbook/state.md, src-tauri/build.rs, src-tauri/capabilities/default.json, src-tauri/src/commands/documents.rs, src-tauri/src/commands/leases.rs, src-tauri/src/lib.rs, src-tauri/tests/commands.rs, src-tauri/tests/documents_commands.rs, ui/src/ipc/contract.ts, ui/src/screens/BatchUploadReport.tsx, ui/src/screens/DocumentsPanel.test.tsx, ui/src/screens/DocumentsPanel.tsx, ui/src/screens/DocumentsScreen.tsx, ui/src/screens/DocumentsScreen.upload.test.tsx, ui/src/styles/components/documents.css, docs/roadmaps/rentbook/horizons/horizon-23-link-existing-documents-roadmap.json, docs/roadmaps/rentbook/horizons/horizon-23-link-existing-documents-roadmap.md, docs/roadmaps/rentbook/horizons/horizon-23-link-existing-documents-roadmap.status.json, docs/roadmaps/rentbook/horizons/horizon-23-link-existing-documents-roadmap.status.last_good.json, src-tauri/permissions/autogenerated/unlink_document.toml. preImplRef bf082bca6eb4ba0b287645f251ad85e981b88b97 is the tree (tracked files) before this phase. Phase 4 change: migration 0010 merges Documents sharing a blob address into the oldest (added_at, then id) with every Link once, then replaces the index by a unique one; the in-memory save refuses a second Document at an address; inv_d13 contract case on both repositories; old-vault, no-copies, empty, new-vault, second-unlock and old-export tests. See only this phase with git diff preImplRef plus the two new files (0010 SQL and document_merge_migration.rs, untracked). Files: crates/rentbook-core/src/application/contract.rs, crates/rentbook-core/src/application/unit_of_work.rs, crates/rentbook-core/src/documents/application/ports.rs, crates/rentbook-core/src/documents/application/use_cases.rs, crates/rentbook-store/src/document_repository.rs, crates/rentbook-store/src/migrations/mod.rs, crates/rentbook-store/tests/document_repository.rs, crates/rentbook-store/tests/lease_repository.rs, crates/rentbook-store/tests/ledger_repository.rs, crates/rentbook-store/src/migrations/0010_one_document_per_file.sql, crates/rentbook-store/tests/document_merge_migration.rs. document_repository.rs in store/src: the lookup by address dropped its now pointless oldest-first ordering. Vault copy: made 2026-12-12 at the user's request with no Rentbook process running, from ~/Library/Application Support/app.rentbook.desktop to /Users/dimitrykatz/Documents/rentbook-vault-copy-2026-12-12 (rentbook.db, rentbook.keyfile, blobs); diff -r printed nothing, exit 0. No app build with 0010 has been run on the real vault. Compensation (not needed): restore that copy and use the older build; a later migration can make the index non-unique.",
+      "unplannedFiles": [
+        "crates/rentbook-store/src/document_repository.rs"
+      ],
+      "gateRun": "cargo-test: pass, cargo-clippy: pass, cargo-fmt: pass, cargo-build: pass, ui-typecheck: pass, ui-test: pass, ui-build: pass",
+      "gradeResult": {
+        "phaseId": "merge-duplicate-documents",
+        "overallPass": true,
+        "dimensionScores": [
+          {
+            "dimensionId": "merge-loses-nothing",
+            "score": 9,
+            "pass": true,
+            "evidence": "document_merge_migration.rs builds with migrations()[..8]; 4 copies on one address, survivor 4 is neither lowest id nor the only oldest. Removed copies 1 and 5 share links that 4 lacks. Full Document equality checks id, name, date and ordered links. Unlinked oldest (8) receives the links of 3 and 9. No dangling links, the real blob is read back, documents with no copy are equal before and after."
+          },
+          {
+            "dimensionId": "upgrade-succeeds-on-every-vault",
+            "score": 9,
+            "pass": true,
+            "evidence": "Tests cover no Documents, Documents without copies, three groups of copies and a new vault. Second unlock compares all Documents again, version 10 recorded once. A version-9 export with copies is imported, unlocked and merged. 0010 has no BEGIN/COMMIT/ROLLBACK and creates the unique index last. Version lists are 1 to 10."
+          },
+          {
+            "dimensionId": "real-vault-copied-first",
+            "score": 9,
+            "pass": true,
+            "evidence": "Grader ran ls and diff -r: the copy is outside app.rentbook.desktop, holds rentbook.db, rentbook.keyfile and blobs, and matches (exit 0). Real rentbook.db mtime precedes this phase. app_data_dir is absent from crates and src-tauri/tests. That the app was closed when the copy was made comes from the ledger notes."
+          },
+          {
+            "dimensionId": "duplicates-refused-in-both",
+            "score": 9,
+            "pass": true,
+            "evidence": "inv_d13_a_second_document_at_one_address_is_refused passes in rentbook-core and rentbook-store: refusal in the same run and after commit, first Document unchanged, re-save with a changed link, reuse after delete. assert_merged_schema shows one index, unique on blob_address."
+          },
+          {
+            "dimensionId": "infrastructure-layer-only",
+            "score": 9,
+            "pass": true,
+            "evidence": "Plain SQL in 0010, registered as version 10 in an array of length 9; no Rust merge code. Nothing changed in rentbook-vault/src, documents/domain, src-tauri/src or ui/src. Other migration files unchanged. Both store tests rewritten, not deleted. The unplanned store/src/document_repository.rs edit only drops the pointless ordering."
+          }
+        ]
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "The vault copy is the only undo and matches only as of now. If the user keeps using an older build before the first unlock with 0010, the copy goes stale; re-run diff -r just before that unlock.",
+        "answers": {
+          "rightProblem": "Yes. 0010 removes existing duplicates and the unique index stops new ones at the database, behind the upload check at use_cases.rs:61-68. The merge rule is user-confirmed (decisions.md:144, 150).",
+          "simplest": "Yes. 31 lines of SQL, no new port, layer or Rust merge code. The helper table documents_merge is used by three statements and dropped.",
+          "reliable": "Migration and version row share one transaction (vault migrations/mod.rs:74-83), so a failure leaves version 9 intact; a second unlock is a no-op (tested). Nothing accumulates: the merge only removes rows.",
+          "fitsRepo": "Yes. Uses the static MIGRATIONS + include_str! pattern, a window function as in 0006_property_address.sql:29, and the shared unit_of_work_contract! suite."
+        },
+        "sizeChecks": [],
+        "lessonsApplied": [],
+        "simplerPath": "",
+        "evidence": [
+          "crates/rentbook-store/src/migrations/0010_one_document_per_file.sql",
+          "crates/rentbook-store/tests/document_merge_migration.rs",
+          "crates/rentbook-vault/src/migrations/mod.rs:65-85",
+          "crates/rentbook-core/src/application/unit_of_work.rs:578-587",
+          "crates/rentbook-store/src/document_repository.rs:243-310",
+          "diff -r of the real vault folder and its copy: exit 0"
+        ]
+      },
+      "completedAt": "2026-12-12T07:04:30Z"
+    },
+    {
+      "phaseId": "link-existing-from-record-tabs",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-12T07:09:51Z",
+      "baseRef": "f85df119ec5a60eb2944842f2c4a01f5272ee9d6",
+      "baseDirty": true,
+      "notes": "Dirty at start: crates/rentbook-core/src/application/contract.rs, crates/rentbook-core/src/application/unit_of_work.rs, crates/rentbook-core/src/documents/application/mod.rs, crates/rentbook-core/src/documents/application/ports.rs, crates/rentbook-core/src/documents/application/use_cases.rs, crates/rentbook-core/src/documents/domain/document.rs, crates/rentbook-store/src/document_repository.rs, crates/rentbook-store/src/migrations/mod.rs, crates/rentbook-store/tests/document_repository.rs, crates/rentbook-store/tests/lease_repository.rs, crates/rentbook-store/tests/ledger_repository.rs, docs/roadmaps/rentbook/blockers.md, docs/roadmaps/rentbook/decisions.md, docs/roadmaps/rentbook/discoveries.md, docs/roadmaps/rentbook/horizons/horizon-22-documents-gallery-screen-roadmap.status.json, docs/roadmaps/rentbook/horizons/horizon-22-documents-gallery-screen-roadmap.status.last_good.json, docs/roadmaps/rentbook/next-horizon-brief.md, docs/roadmaps/rentbook/state.md, src-tauri/build.rs, src-tauri/capabilities/default.json, src-tauri/src/commands/documents.rs, src-tauri/src/commands/leases.rs, src-tauri/src/lib.rs, src-tauri/tests/commands.rs, src-tauri/tests/documents_commands.rs, ui/src/ipc/contract.ts, ui/src/screens/BatchUploadReport.tsx, ui/src/screens/DocumentsPanel.test.tsx, ui/src/screens/DocumentsPanel.tsx, ui/src/screens/DocumentsScreen.tsx, ui/src/screens/DocumentsScreen.upload.test.tsx, ui/src/styles/components/documents.css, crates/rentbook-store/src/migrations/0010_one_document_per_file.sql, crates/rentbook-store/tests/document_merge_migration.rs, docs/roadmaps/rentbook/horizons/horizon-23-link-existing-documents-roadmap.json, docs/roadmaps/rentbook/horizons/horizon-23-link-existing-documents-roadmap.md, docs/roadmaps/rentbook/horizons/horizon-23-link-existing-documents-roadmap.status.json, docs/roadmaps/rentbook/horizons/horizon-23-link-existing-documents-roadmap.status.last_good.json, src-tauri/permissions/autogenerated/unlink_document.toml || Tree snapshot of the repo at phase start (git diff 89213bd19a537e3d2898b7e9f1aa958101de6994 shows only this phase): 89213bd19a537e3d2898b7e9f1aa958101de6994. Files changed: crates/rentbook-core/src/documents/application/mod.rs, crates/rentbook-core/src/documents/application/use_cases.rs, src-tauri/build.rs, src-tauri/capabilities/default.json, src-tauri/permissions/autogenerated/link_document.toml, src-tauri/src/commands/documents.rs, src-tauri/src/lib.rs, src-tauri/tests/commands.rs, src-tauri/tests/documents_commands.rs, ui/src/ipc/contract.ts, ui/src/screens/DocumentPicker.tsx, ui/src/screens/DocumentsPanel.test.tsx, ui/src/screens/DocumentsPanel.tsx, ui/src/styles/components/document-picker.css, ui/src/styles/components/documents.css, ui/src/styles/index.css. Adds the link_document use case and command (attach reuses the same add_link helper), DocumentPicker, and 'Link existing…' in DocumentsPanel; list answers for a record no longer shown are dropped. || preHealRef (tree): 4bcb6e802076c3af6c503fcb4e994ce16586f008 || Re-graded picker-finds-and-links only (7 to 8); the other four scores carried forward. Compensation not needed: revert this phase's change; no schema change, and links already added can be removed with Unlink.",
+      "unplannedFiles": [
+        "ui/src/styles/components/documents.css"
+      ],
+      "gateRun": "build: pass, clippy: pass, fmt: pass, test: pass, typecheck: pass, vitest: pass, ui-build: pass",
+      "gradeResult": {
+        "phaseId": "link-existing-from-record-tabs",
+        "dimensionScores": [
+          {
+            "dimensionId": "link-without-copy",
+            "score": 9,
+            "pass": true,
+            "evidence": "One Unlinked document is linked to property, unit, lease and tenant; total_count unchanged, unlinked_count down by one, one blob file added; linking twice leaves one link and one blob."
+          },
+          {
+            "dimensionId": "refused-link-changes-nothing",
+            "score": 9,
+            "pass": true,
+            "evidence": "All four kinds refused when unknown (unit case passes a real property id), unknown document, kind 'vendor' as Validation; links unchanged; included in refusal-text and locked-vault tests."
+          },
+          {
+            "dimensionId": "picker-finds-and-links",
+            "score": 8,
+            "pass": true,
+            "evidence": "All six passCriteria met by tests in DocumentsPanel.test.tsx; every row now shows its added date, with 'Already here' beside it. Not 9: no sign of searching after the first load and no in-progress feedback while linking."
+          },
+          {
+            "dimensionId": "picker-fits-the-tab",
+            "score": 9,
+            "pass": true,
+            "evidence": "No SlideOver import; rendered inside DocumentsPanel; already-here rows disabled; record change closes picker and clears search; Escape closes only the picker and returns focus; accessible names present; styles in document-picker.css."
+          },
+          {
+            "dimensionId": "layer-boundary-link",
+            "score": 9,
+            "pass": true,
+            "evidence": "link_document checks the record, add_link gets the Document and calls link_to, shared with attach; command uses with_store; searches go through browse_documents; command count 39; result is DocumentDto."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "The picker loads and renders every stored Document on open, with no limit (DocumentPicker.tsx calls browse_documents with search null). Fine at the estimated archive size, but cost grows with the archive.",
+        "answers": {
+          "rightProblem": "Yes. It adds a Link to the stored Document instead of re-uploading, and one change in the shared DocumentsPanel covers all four kinds.",
+          "simplest": "Yes. One use case, one command, one component; attach_document and link_document share add_link; no new query, port or dependency.",
+          "reliable": "Repeat links are no-ops and refusals change nothing. Link, search and reload errors are shown. Gap: a link refused after the panel moves to another record is dropped silently.",
+          "fitsRepo": "Yes. Follows DocumentsScreen.tsx for the delay and request numbering, and the unlink_document command shape. That code is now repeated in two screens, which is minor."
+        },
+        "sizeChecks": [
+          {
+            "what": "Links added to Documents, stored in the SQLite vault",
+            "math": "ESTIMATE: ~50 bytes per link × 5,000 documents × 4 links = ~1 MB",
+            "limit": "SQLite's database size limit, far above 1 GB",
+            "ok": true
+          },
+          {
+            "what": "Rows the picker receives and renders for an empty search, in UI memory",
+            "math": "ESTIMATE: ~200 bytes per DocumentDto × 5,000 documents = ~1 MB",
+            "limit": "Webview memory, hundreds of MB",
+            "ok": true
+          }
+        ],
+        "lessonsApplied": [],
+        "simplerPath": "",
+        "evidence": [
+          "crates/rentbook-core/src/documents/application/use_cases.rs",
+          "src-tauri/src/commands/documents.rs",
+          "ui/src/screens/DocumentPicker.tsx",
+          "ui/src/screens/DocumentsPanel.tsx",
+          "ui/src/screens/DocumentsScreen.tsx:214-240"
+        ]
+      },
+      "failures": [
+        {
+          "at": "2026-12-12T07:17:13Z",
+          "attempt": 1,
+          "by": "execute",
+          "kind": "grade",
+          "detail": "picker-finds-and-links 7 < 8: a row already on the tab shows 'Already here' instead of its added date",
+          "dimensionIds": [
+            "picker-finds-and-links"
+          ],
+          "resolvedBy": "healer-fix",
+          "resolution": "Every picker row shows its added date, with 'Already here' beside it; the already-here test asserts both"
+        }
+      ],
+      "completedAt": "2026-12-12T07:19:19Z"
+    },
+    {
+      "phaseId": "link-from-documents-page",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-12T11:11:01Z",
+      "baseRef": "f85df119ec5a60eb2944842f2c4a01f5272ee9d6",
+      "baseDirty": true,
+      "notes": "Dirty at start: crates/rentbook-core/src/application/contract.rs, crates/rentbook-core/src/application/unit_of_work.rs, crates/rentbook-core/src/documents/application/mod.rs, crates/rentbook-core/src/documents/application/ports.rs, crates/rentbook-core/src/documents/application/use_cases.rs, crates/rentbook-core/src/documents/domain/document.rs, crates/rentbook-store/src/document_repository.rs, crates/rentbook-store/src/migrations/0010_one_document_per_file.sql, crates/rentbook-store/src/migrations/mod.rs, crates/rentbook-store/tests/document_merge_migration.rs, crates/rentbook-store/tests/document_repository.rs, crates/rentbook-store/tests/lease_repository.rs, crates/rentbook-store/tests/ledger_repository.rs, docs/roadmaps/rentbook/blockers.md, docs/roadmaps/rentbook/decisions.md, docs/roadmaps/rentbook/discoveries.md, docs/roadmaps/rentbook/horizons/horizon-22-documents-gallery-screen-roadmap.status.json, docs/roadmaps/rentbook/horizons/horizon-22-documents-gallery-screen-roadmap.status.last_good.json, docs/roadmaps/rentbook/horizons/horizon-23-link-existing-documents-roadmap.json, docs/roadmaps/rentbook/horizons/horizon-23-link-existing-documents-roadmap.md, docs/roadmaps/rentbook/horizons/horizon-23-link-existing-documents-roadmap.status.json, docs/roadmaps/rentbook/horizons/horizon-23-link-existing-documents-roadmap.status.last_good.json, docs/roadmaps/rentbook/next-horizon-brief.md, docs/roadmaps/rentbook/state.md, src-tauri/build.rs, src-tauri/capabilities/default.json, src-tauri/permissions/autogenerated/link_document.toml, src-tauri/permissions/autogenerated/unlink_document.toml, src-tauri/src/commands/documents.rs, src-tauri/src/commands/leases.rs, src-tauri/src/lib.rs, src-tauri/tests/commands.rs, src-tauri/tests/documents_commands.rs, ui/src/ipc/contract.ts, ui/src/screens/BatchUploadReport.tsx, ui/src/screens/DocumentPicker.tsx, ui/src/screens/DocumentsPanel.test.tsx, ui/src/screens/DocumentsPanel.tsx, ui/src/screens/DocumentsScreen.tsx, ui/src/screens/DocumentsScreen.upload.test.tsx, ui/src/styles/components/document-picker.css, ui/src/styles/components/documents.css, ui/src/styles/index.css || Tree snapshot of the repo at phase start (git diff a3cd5f8c2a60336c6cb8df49cbe80d9112ea2b01 eb87ea3742b4b1269193bd9fcffcfb9b0f533ff1 shows only this phase): a3cd5f8c2a60336c6cb8df49cbe80d9112ea2b01. || Files changed: the 11 in filesAffected plus ui/src/styles/screens/documents.css (tile buttons side by side). Adds links {kind,id,label} to DocumentDto for list, browse, link and unlink, labelled in Rust with the property address in front; DocumentLinksEditor in a slide-over on the Documents page lists links with Unlink and a searchable record list; the edited document is held apart from the page list and replaced by what each command returns. || After the grade: .document-links-records got max-height 18rem and overflow-y auto, answering the review's biggest worry; ui build and vitest (410) re-run green, not re-graded. Not seen in a running app. Compensation not needed: revert this phase's change; no schema change.",
+      "unplannedFiles": [
+        "ui/src/styles/screens/documents.css"
+      ],
+      "completedAt": "2026-12-12T11:17:57Z",
+      "gateRun": "fmt: pass, build: pass, clippy: pass, test: pass, typecheck: pass, vitest: pass, ui-build: pass",
+      "gradeResult": {
+        "phaseId": "link-from-documents-page",
+        "dimensionScores": [
+          {
+            "dimensionId": "links-and-labels-from-rust",
+            "score": 9,
+            "pass": true,
+            "evidence": "One label map feeds list, browse, link and unlink. Tests pin the keys, two 'Flat 1' units and a lease with their address in front, equal links across all four commands, and an id-free fallback for all four missing record kinds."
+          },
+          {
+            "dimensionId": "editor-stays-correct",
+            "score": 9,
+            "pass": true,
+            "evidence": "editingLinks is its own state, replaced by the returned DocumentDto. Tests cover the filtered record unlinked, Unlinked only then link, one of three unlinked, and last link removed. The currentArgs ref for a search applied during a change has no test."
+          },
+          {
+            "dimensionId": "record-choice-is-clear",
+            "score": 9,
+            "pass": true,
+            "evidence": "Parametrised test links to all four kinds with exact kind and id. Linked rows disabled by kind-id key; a 'flat 1' search shows both addresses from Rust row labels; no match shows a status message."
+          },
+          {
+            "dimensionId": "refusals-and-single-panel",
+            "score": 7,
+            "pass": true,
+            "evidence": "Tests cover both refused commands, an old page refusal not carried in, one dialog, Escape, and a second click ignored. Weakness: the alert is at the top of the scrolling slide-over while the record list has no height limit, so a refusal can be scrolled out of view."
+          },
+          {
+            "dimensionId": "interface-layer-only",
+            "score": 9,
+            "pass": true,
+            "evidence": "Nothing under crates/ changed. Labels use address_label and the single lease_label. The UI joins no label text and changes no count. links is required in contract.ts, fixtures set it without a cast, editor styles are in their own file."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "The record list is unbounded inside a scrolling panel (document-links-editor.css has no max-height; DocumentPicker uses 18rem), so with many records a refusal or the new Link at the top can be off screen after a click.",
+        "answers": {
+          "rightProblem": "Yes. Unlinked files could only be filed from a record tab; each tile now opens its Links plus a record list, with no new command (count still 39, commands.rs:671).",
+          "simplest": "One new component and one Rust struct (Records) shared by tree rows and link labels. Small trim possible: Records::load(...).link_labels() is repeated in list, link and unlink.",
+          "reliable": "Nothing new is stored, so no size check. Link and label load share one transaction; refusals are shown. Closing mid-change and opening another document could show the first one's late refusal there.",
+          "fitsRepo": "Reuses SlideOver, lease_label, address_label, browse records and DocumentPicker's click guard. It departs from DocumentPicker's bounded result list (document-picker.css:39-42)."
+        },
+        "sizeChecks": [],
+        "lessonsApplied": [],
+        "simplerPath": "",
+        "evidence": [
+          "git diff a3cd5f8c..eb87ea37 -- src-tauri ui crates",
+          "src-tauri/src/commands/documents.rs",
+          "ui/src/screens/DocumentLinksEditor.tsx",
+          "ui/src/screens/DocumentsScreen.tsx:205-425",
+          "ui/src/styles/components/slide-over.css:11-60",
+          "ui/src/styles/components/document-picker.css:39-42"
+        ]
+      }
+    }
+  ]
+}

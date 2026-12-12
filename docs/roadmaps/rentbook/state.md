@@ -45,3 +45,6 @@
 - 2026-12-11 | horizon 21 | planned | Document archive: 6 phases, gate pass after one direct heal (g3 PDF fallback moved to Rust)
 - 2026-12-11 | horizon 21 | completed | Document archive: 6 phases done (core, vault blob store, store repo, commands, Documents panel, page buttons), 1 amendment, 0 overrides
 - 2026-12-11 | horizon 22 | planned | Documents page, Gallery layout: 5 phases, gate pass after direct heal of 3 major issues (no blockers)
+- 2026-12-11 | horizon 22 | completed | Documents page (Gallery): 5 phases done, batch upload + drop; user tauri:dev hand check passed (drops arrive, PDF preview works)
+- 2026-12-12 | horizon 23 | planned | Link existing documents: 6 phases, gate pass, no blockers; phase size accepted by the user
+- 2026-12-12 | horizon 23 | completed | Link existing documents: 6 phases done; not yet hand-checked in the running app (copy the vault folder before the first unlock with migration 0010)

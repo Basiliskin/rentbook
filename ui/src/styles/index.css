@@ -9,6 +9,8 @@
 @import "./components/pill.css";
 @import "./components/avatar.css";
 @import "./components/documents.css";
+@import "./components/document-picker.css";
+@import "./components/document-links-editor.css";
 @import "./components/batch-upload-report.css";
 @import "./screens/setup.css";
 @import "./screens/unlock.css";

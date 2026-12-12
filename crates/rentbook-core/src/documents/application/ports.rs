@@ -29,7 +29,8 @@ pub trait DocumentRepository {
     /// The highest document id committed or staged in this transaction, plus one.
     fn next_id(&self) -> Result<DocumentId, DocumentRepositoryError>;
     fn get(&self, id: DocumentId) -> Result<Option<Document>, DocumentRepositoryError>;
-    /// Inserts a new document or replaces the stored one, links included.
+    /// Inserts a new document or replaces the stored one, links included. Fails with `Storage`
+    /// when another document already holds the same blob address.
     fn save(&mut self, document: &Document) -> Result<(), DocumentRepositoryError>;
     fn delete(&mut self, id: DocumentId) -> Result<(), DocumentRepositoryError>;
     fn list_for(
@@ -43,7 +44,7 @@ pub trait DocumentRepository {
         filter: &DocumentFilter,
     ) -> Result<Vec<Document>, DocumentRepositoryError>;
     fn all_links(&self) -> Result<Vec<(DocumentId, DocumentLink)>, DocumentRepositoryError>;
-    /// The oldest document stored at `address` (earliest added, then lowest id), if any.
+    /// The one document stored at `address`, if any.
     fn find_by_address(
         &self,
         address: &BlobAddress,

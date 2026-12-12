@@ -576,6 +576,12 @@ impl DocumentRepository for Stage<'_, DocumentId, Document> {
     }
 
     fn save(&mut self, document: &Document) -> Result<(), DocumentRepositoryError> {
+        let holder = self.find_by_address(document.blob_address())?;
+        if holder.is_some_and(|id| id != document.id()) {
+            return Err(DocumentRepositoryError::Storage(
+                "another document already holds this blob address".into(),
+            ));
+        }
         self.put(document.id(), document.clone());
         Ok(())
     }
@@ -641,8 +647,7 @@ impl DocumentRepository for Stage<'_, DocumentId, Document> {
         Ok(self
             .merged()
             .values()
-            .filter(|document| document.blob_address() == address)
-            .min_by_key(|document| (document.added_at(), document.id()))
+            .find(|document| document.blob_address() == address)
             .map(|document| document.id()))
     }
 

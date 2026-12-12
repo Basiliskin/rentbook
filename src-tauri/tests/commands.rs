@@ -668,7 +668,7 @@ fn registered_declared_and_permitted_commands_are_the_same_list() {
     expected.sort_unstable();
     permitted.sort_unstable();
 
-    assert_eq!(declared.len(), 37);
+    assert_eq!(declared.len(), 39);
     assert_eq!(registered, declared);
     assert_eq!(permitted, expected);
 }

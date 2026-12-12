@@ -14,22 +14,60 @@ use crate::shared::{DocumentId, LeaseId, PropertyId, UnitId};
 use super::linked_entities::LinkedEntityLookup;
 use super::ports::{DocumentFilter, DocumentRepository};
 
-/// A file filed under a record is always saved, even when the same bytes are already stored. An
-/// Unlinked file whose bytes are already stored is refused, naming the oldest document holding them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AttachOutcome {
+    Saved,
+    /// The file was already stored, and its document is now filed under the record too.
+    Linked,
+    AlreadyOnRecord,
+}
+
+/// The document now holding an attached file. `original_name` is the stored document's own name,
+/// which differs from the attached file's when the same bytes were stored under another one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttachedDocument {
+    pub id: DocumentId,
+    pub original_name: String,
+    pub outcome: AttachOutcome,
+}
+
+impl AttachedDocument {
+    fn new(document: &Document, outcome: AttachOutcome) -> Self {
+        Self {
+            id: document.id(),
+            original_name: document.original_name().to_owned(),
+            outcome,
+        }
+    }
+}
+
+/// One stored file is one document. A file filed under a record links the document already holding
+/// its bytes, if there is one; an Unlinked file whose bytes are already stored is refused, naming
+/// that document.
 pub fn attach_document(
     documents: &mut dyn DocumentRepository,
     linked: &dyn LinkedEntityLookup,
     file: DocumentFile,
     link: Option<DocumentLink>,
     today: Date,
-) -> Result<DocumentId, AppError> {
+) -> Result<AttachedDocument, AppError> {
     let id = documents.next_id()?;
     let document = match link {
         Some(link) => {
             if !linked.exists(link)? {
                 return Err(AppError::UnknownLinkedEntity(link));
             }
-            Document::attach(id, file, today, link)?
+            let document = Document::attach(id, file, today, link)?;
+            if let Some(existing) = documents.find_by_address(document.blob_address())? {
+                let (document, added) = add_link(documents, existing, link)?;
+                let outcome = if added {
+                    AttachOutcome::Linked
+                } else {
+                    AttachOutcome::AlreadyOnRecord
+                };
+                return Ok(AttachedDocument::new(&document, outcome));
+            }
+            document
         }
         None => {
             if let Some(existing) = documents.find_by_address(&file.blob_address)? {
@@ -39,7 +77,35 @@ pub fn attach_document(
         }
     };
     documents.save(&document)?;
-    Ok(document.id())
+    Ok(AttachedDocument::new(&document, AttachOutcome::Saved))
+}
+
+/// Files a stored document under one more record. A document already on it is left as it is.
+pub fn link_document(
+    documents: &mut dyn DocumentRepository,
+    linked: &dyn LinkedEntityLookup,
+    id: DocumentId,
+    link: DocumentLink,
+) -> Result<Document, AppError> {
+    if !linked.exists(link)? {
+        return Err(AppError::UnknownLinkedEntity(link));
+    }
+    let (document, _) = add_link(documents, id, link)?;
+    Ok(document)
+}
+
+/// Also returns whether the link is new.
+fn add_link(
+    documents: &mut dyn DocumentRepository,
+    id: DocumentId,
+    link: DocumentLink,
+) -> Result<(Document, bool), AppError> {
+    let mut document = documents.get(id)?.ok_or(AppError::DocumentNotFound(id))?;
+    let added = document.link_to(link);
+    if added {
+        documents.save(&document)?;
+    }
+    Ok((document, added))
 }
 
 pub fn list_documents(
@@ -199,6 +265,19 @@ fn record(kind: EntityKind, entity_id: u64) -> DocumentLink {
     DocumentLink { kind, entity_id }
 }
 
+/// Takes a document off one record. The record need not still exist, and a document already off it
+/// is left as it is.
+pub fn unlink_document(
+    documents: &mut dyn DocumentRepository,
+    id: DocumentId,
+    link: DocumentLink,
+) -> Result<Document, AppError> {
+    let mut document = documents.get(id)?.ok_or(AppError::DocumentNotFound(id))?;
+    document.remove_links_to(link.kind, link.entity_id);
+    documents.save(&document)?;
+    Ok(document)
+}
+
 /// Returns the blob address once no remaining document uses it, so the caller can remove the
 /// file after the transaction commits.
 pub fn delete_document(
@@ -211,30 +290,18 @@ pub fn delete_document(
     Ok((!documents.address_in_use(&address)?).then_some(address))
 }
 
-/// Run beside discarding a draft lease: documents also filed elsewhere keep their other links,
-/// the rest are deleted, and the blob addresses nothing uses any more are returned.
+/// Run beside discarding a draft lease: every document filed under it is kept and only its links
+/// to the lease are removed, so one filed nowhere else becomes Unlinked.
 pub fn remove_lease_documents(
     documents: &mut dyn DocumentRepository,
     lease_id: LeaseId,
-) -> Result<Vec<BlobAddress>, AppError> {
+) -> Result<(), AppError> {
     let lease = lease_id.raw();
-    let mut orphaned = BTreeSet::new();
     for mut document in documents.list_for(EntityKind::Lease, lease)? {
         document.remove_links_to(EntityKind::Lease, lease);
-        if document.has_links() {
-            documents.save(&document)?;
-        } else {
-            documents.delete(document.id())?;
-            orphaned.insert(document.blob_address().clone());
-        }
+        documents.save(&document)?;
     }
-    let mut released = Vec::new();
-    for address in orphaned {
-        if !documents.address_in_use(&address)? {
-            released.push(address);
-        }
-    }
-    Ok(released)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -295,7 +362,7 @@ mod tests {
             leases,
             tenants,
         };
-        attach_document(documents, &linked, file, link, TODAY)
+        attach_document(documents, &linked, file, link, TODAY).map(|attached| attached.id)
     }
 
     fn listed(uow: &mut InMemoryUnitOfWork, kind: EntityKind, id: u64) -> Vec<Document> {
@@ -407,17 +474,35 @@ mod tests {
             ))
         })
         .unwrap();
+        assert_eq!(first, second);
+        let address = BlobAddress::parse(SHARED).unwrap();
+
+        in_run(&mut uow, |tx| {
+            unlink_document(tx.documents().0, first, link(EntityKind::Tenant, 1))
+        })
+        .unwrap();
+        assert_eq!(
+            in_run(&mut uow, |tx| Ok(tx
+                .documents()
+                .0
+                .address_in_use(&address)?)),
+            Ok(true)
+        );
 
         let released = in_run(&mut uow, |tx| delete_document(tx.documents().0, first));
-        assert_eq!(released, Ok(None));
-        let released = in_run(&mut uow, |tx| delete_document(tx.documents().0, second));
-        assert_eq!(released, Ok(Some(BlobAddress::parse(SHARED).unwrap())));
+        assert_eq!(released, Ok(Some(address)));
         assert!(listed(&mut uow, EntityKind::Property, 1).is_empty());
 
         assert_eq!(
-            in_run(&mut uow, |tx| delete_document(tx.documents().0, second)),
-            Err(AppError::DocumentNotFound(second))
+            in_run(&mut uow, |tx| delete_document(tx.documents().0, first)),
+            Err(AppError::DocumentNotFound(first))
         );
+    }
+
+    fn stored(uow: &mut InMemoryUnitOfWork, id: DocumentId) -> Document {
+        in_run(uow, |tx| Ok(tx.documents().0.get(id)?))
+            .unwrap()
+            .unwrap()
     }
 
     #[test]
@@ -427,43 +512,65 @@ mod tests {
         let (shared, lease_only) = in_run(&mut uow, |tx| {
             let shared = attach(tx, file(SHARED, 10), link(EntityKind::Lease, 1))?;
             let (documents, ..) = tx.documents();
-            let mut document = documents.get(shared)?.unwrap().into_parts();
-            document.links.push(link(EntityKind::Tenant, 1));
-            documents.save(&Document::restore(document))?;
+            let mut document = documents.get(shared)?.unwrap();
+            document.link_to(link(EntityKind::Tenant, 1));
+            documents.save(&document)?;
             let lease_only = attach(tx, file(OTHER, 10), link(EntityKind::Lease, 1))?;
             Ok((shared, lease_only))
         })
         .unwrap();
 
-        let released = in_run(&mut uow, |tx| {
+        in_run(&mut uow, |tx| {
             LeaseRepository::remove(tx, lease)?;
             remove_lease_documents(tx.documents().0, lease)
         })
         .unwrap();
 
-        assert_eq!(released, vec![BlobAddress::parse(OTHER).unwrap()]);
-        let kept = listed(&mut uow, EntityKind::Tenant, 1);
-        assert_eq!(kept.len(), 1);
-        assert_eq!(kept[0].id(), shared);
-        assert_eq!(kept[0].links(), &[link(EntityKind::Tenant, 1)]);
-        assert!(in_run(&mut uow, |tx| Ok(tx.documents().0.get(lease_only)?))
-            .unwrap()
-            .is_none());
         assert!(listed(&mut uow, EntityKind::Lease, 1).is_empty());
+        assert_eq!(
+            stored(&mut uow, shared).links(),
+            &[link(EntityKind::Tenant, 1)]
+        );
+        let kept = stored(&mut uow, lease_only);
+        assert!(kept.links().is_empty());
+        assert_eq!(kept.blob_address(), &BlobAddress::parse(OTHER).unwrap());
     }
 
     #[test]
-    fn inv_d5_lease_documents_sharing_one_blob_release_it_once() {
+    fn inv_d5_discarded_lease_removes_no_other_link() {
         let mut uow = on_record();
-        in_run(&mut uow, |tx| {
-            attach(tx, file(SHARED, 10), link(EntityKind::Lease, 1))?;
-            attach(tx, file(SHARED, 10), link(EntityKind::Lease, 1))
+        let others = [
+            link(EntityKind::Property, 1),
+            link(EntityKind::Unit, 1),
+            link(EntityKind::Lease, 2),
+            link(EntityKind::Tenant, 1),
+        ];
+        let (filed_everywhere, on_other_lease) = in_run(&mut uow, |tx| {
+            let everywhere = attach(tx, file(SHARED, 10), link(EntityKind::Lease, 1))?;
+            let elsewhere = attach(tx, file(OTHER, 10), link(EntityKind::Tenant, 1))?;
+            let (documents, ..) = tx.documents();
+            let mut parts = documents.get(everywhere)?.unwrap().into_parts();
+            parts.links.extend(others);
+            documents.save(&Document::restore(parts))?;
+            let mut parts = documents.get(elsewhere)?.unwrap().into_parts();
+            parts.links = vec![link(EntityKind::Lease, 2)];
+            documents.save(&Document::restore(parts))?;
+            Ok((everywhere, elsewhere))
         })
         .unwrap();
-        let released = in_run(&mut uow, |tx| {
+        let before = stored(&mut uow, filed_everywhere).into_parts();
+        let untouched = stored(&mut uow, on_other_lease);
+
+        in_run(&mut uow, |tx| {
             remove_lease_documents(tx.documents().0, LeaseId::from_raw(1))
-        });
-        assert_eq!(released, Ok(vec![BlobAddress::parse(SHARED).unwrap()]));
+        })
+        .unwrap();
+
+        let after = stored(&mut uow, filed_everywhere).into_parts();
+        assert_eq!(after.links, others);
+        assert_eq!(after.file, before.file);
+        assert_eq!(after.added_at, before.added_at);
+        assert_eq!(stored(&mut uow, on_other_lease), untouched);
     }
 
     #[test]
@@ -500,19 +607,21 @@ mod tests {
     }
 
     #[test]
-    fn inv_d7_refusal_names_the_oldest_document_sharing_the_file() {
+    fn inv_d7_refusal_names_the_stored_document() {
         let mut uow = on_record();
-        let (oldest, _) = in_run(&mut uow, |tx| {
+        let (stored, linked) = in_run(&mut uow, |tx| {
             Ok((
                 attach(tx, file(SHARED, 10), link(EntityKind::Tenant, 1))?,
                 attach(tx, file(SHARED, 10), link(EntityKind::Property, 1))?,
             ))
         })
         .unwrap();
+        assert_eq!(linked, stored);
         assert_eq!(
             in_run(&mut uow, |tx| attach_unlinked(tx, file(SHARED, 10))),
-            Err(AppError::Documents(DocumentsError::AlreadyStored(oldest)))
+            Err(AppError::Documents(DocumentsError::AlreadyStored(stored)))
         );
+        assert_eq!(all_documents(&mut uow).len(), 1);
     }
 
     #[test]
@@ -523,10 +632,158 @@ mod tests {
             attach(tx, file(SHARED, 10), link(EntityKind::Tenant, 1))
         })
         .unwrap();
-        assert_ne!(filed, unlinked);
-        let listed = listed(&mut uow, EntityKind::Tenant, 1);
-        assert_eq!(listed.len(), 1);
-        assert_eq!(listed[0].id(), filed);
+        assert_eq!(filed, unlinked);
+        assert_eq!(
+            listed(&mut uow, EntityKind::Tenant, 1),
+            all_documents(&mut uow)
+        );
+    }
+
+    fn all_documents(uow: &mut InMemoryUnitOfWork) -> Vec<Document> {
+        in_run(uow, |tx| {
+            Ok(tx.documents().0.list_matching(&DocumentFilter::default())?)
+        })
+        .unwrap()
+    }
+
+    fn attach_named(
+        uow: &mut InMemoryUnitOfWork,
+        name: &str,
+        link: DocumentLink,
+        today: Date,
+    ) -> Result<AttachedDocument, AppError> {
+        let file = DocumentFile {
+            original_name: name.into(),
+            ..file(SHARED, 10)
+        };
+        in_run(uow, |tx| {
+            let (documents, properties, leases, tenants) = tx.documents();
+            let linked = RepositoryLinkedEntities {
+                properties,
+                leases,
+                tenants,
+            };
+            attach_document(documents, &linked, file, Some(link), today)
+        })
+    }
+
+    #[test]
+    fn inv_d13_a_record_upload_of_stored_bytes_creates_no_second_document() {
+        let mut uow = on_record();
+        let tenant = link(EntityKind::Tenant, 1);
+        let property = link(EntityKind::Property, 1);
+        let later = date!(2026 - 06 - 20);
+
+        let saved = attach_named(&mut uow, "scan.pdf", tenant, TODAY).unwrap();
+        let reported = |outcome| AttachedDocument {
+            id: saved.id,
+            original_name: "scan.pdf".into(),
+            outcome,
+        };
+        assert_eq!(saved, reported(AttachOutcome::Saved));
+        assert_eq!(
+            attach_named(&mut uow, "deed copy.pdf", property, later),
+            Ok(reported(AttachOutcome::Linked))
+        );
+        assert_eq!(
+            attach_named(&mut uow, "deed again.pdf", property, later),
+            Ok(reported(AttachOutcome::AlreadyOnRecord))
+        );
+
+        let documents = all_documents(&mut uow);
+        assert_eq!(documents.len(), 1);
+        assert_eq!(documents[0].id(), saved.id);
+        assert_eq!(documents[0].original_name(), "scan.pdf");
+        assert_eq!(documents[0].added_at(), TODAY);
+        assert_eq!(documents[0].links(), &[tenant, property]);
+        assert_eq!(
+            in_run(&mut uow, |tx| Ok(tx.documents().0.next_id()?)),
+            Ok(DocumentId::from_raw(saved.id.raw() + 1))
+        );
+    }
+
+    #[test]
+    fn a_refused_record_upload_of_stored_bytes_links_nothing() {
+        let mut uow = on_record();
+        let tenant = link(EntityKind::Tenant, 1);
+        attach_named(&mut uow, "scan.pdf", tenant, TODAY).unwrap();
+        let before = all_documents(&mut uow);
+
+        let missing = link(EntityKind::Lease, 9);
+        assert_eq!(
+            attach_named(&mut uow, "scan.pdf", missing, TODAY),
+            Err(AppError::UnknownLinkedEntity(missing))
+        );
+        assert_eq!(
+            attach_named(&mut uow, "  ", link(EntityKind::Property, 1), TODAY),
+            Err(AppError::Documents(DocumentsError::EmptyName))
+        );
+        assert_eq!(all_documents(&mut uow), before);
+    }
+
+    fn link_stored(
+        uow: &mut InMemoryUnitOfWork,
+        id: DocumentId,
+        link: DocumentLink,
+    ) -> Result<Document, AppError> {
+        in_run(uow, |tx| {
+            let (documents, properties, leases, tenants) = tx.documents();
+            let linked = RepositoryLinkedEntities {
+                properties,
+                leases,
+                tenants,
+            };
+            link_document(documents, &linked, id, link)
+        })
+    }
+
+    #[test]
+    fn inv_d12_linking_adds_one_link_per_record_to_the_same_document() {
+        let mut uow = on_record();
+        let id = in_run(&mut uow, |tx| attach_unlinked(tx, file(SHARED, 10))).unwrap();
+        let records = [
+            link(EntityKind::Property, 1),
+            link(EntityKind::Unit, 1),
+            link(EntityKind::Lease, 1),
+            link(EntityKind::Tenant, 1),
+        ];
+
+        for record in records {
+            let first = link_stored(&mut uow, id, record).unwrap();
+            assert_eq!(link_stored(&mut uow, id, record), Ok(first));
+        }
+
+        let documents = all_documents(&mut uow);
+        assert_eq!(documents.len(), 1);
+        assert_eq!(documents[0].id(), id);
+        assert_eq!(documents[0].links(), &records);
+    }
+
+    #[test]
+    fn inv_d2_a_refused_link_leaves_every_document_as_it_was() {
+        let mut uow = on_record();
+        let tenant = link(EntityKind::Tenant, 1);
+        let id = in_run(&mut uow, |tx| attach(tx, file(SHARED, 10), tenant)).unwrap();
+        let before = all_documents(&mut uow);
+
+        // Property 2 is on file, unit 2 is not.
+        for missing in [
+            link(EntityKind::Property, 9),
+            link(EntityKind::Unit, 2),
+            link(EntityKind::Lease, 9),
+            link(EntityKind::Tenant, 9),
+        ] {
+            assert_eq!(
+                link_stored(&mut uow, id, missing),
+                Err(AppError::UnknownLinkedEntity(missing))
+            );
+        }
+        let unknown = DocumentId::from_raw(id.raw() + 1);
+        assert_eq!(
+            link_stored(&mut uow, unknown, tenant),
+            Err(AppError::DocumentNotFound(unknown))
+        );
+        assert_eq!(all_documents(&mut uow), before);
     }
 
     fn named(n: u64, name: &str) -> DocumentFile {

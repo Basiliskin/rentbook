@@ -1,0 +1,99 @@
+.document-links-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  padding: 1.25rem 1.5rem;
+}
+
+.document-links-editor section {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.document-links-editor h3 {
+  margin: 0;
+  color: var(--ink-2);
+  font-size: 0.82rem;
+  font-weight: 500;
+}
+
+.document-links-editor input {
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.9rem;
+}
+
+.document-links-note {
+  margin: 0;
+  color: var(--ink-3);
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+.document-links-current,
+.document-links-records {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.document-links-current li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.35rem 0;
+  border-bottom: 1px solid var(--line);
+  font-size: 0.9rem;
+}
+
+.document-links-label {
+  overflow-wrap: anywhere;
+}
+
+.document-links-records {
+  max-height: 18rem;
+  overflow-y: auto;
+}
+
+.document-links-records button {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  width: 100%;
+  padding: 0.45rem 0.5rem;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.88rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.document-links-records button:hover:enabled {
+  background: var(--bg);
+}
+
+.document-links-records button:disabled {
+  color: var(--ink-3);
+  cursor: default;
+}
+
+.document-links-records small {
+  flex: none;
+}
+
+.document-links-records .document-links-depth-1 {
+  padding-left: 1.5rem;
+}
+
+.document-links-records .document-links-depth-2 {
+  padding-left: 2.5rem;
+}

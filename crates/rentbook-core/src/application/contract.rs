@@ -8,6 +8,10 @@ use crate::billing::application::LeaseLedgerRepository;
 use crate::billing::domain::{LeaseLedger, LeaseTracking};
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::documents::application::{unlink_document, DocumentFilter, DocumentRepositoryError};
+use crate::documents::domain::{
+    BlobAddress, Document, DocumentFile, DocumentLink, DocumentParts, EntityKind,
+};
 use crate::leasing::application::{
     add_tenant, draft_lease, LeaseRepository, LeaseRepositoryError, TenantRepository,
     TenantRepositoryError,
@@ -21,7 +25,7 @@ use crate::properties::domain::{
     Property, PropertyAddress, PropertyAddressParts, PropertyParts, UnitParts, UnitSpecs,
 };
 use crate::shared::{
-    Currency, DateRange, LeaseId, Money, PropertyId, RentPeriod, TenantId, UnitId,
+    Currency, DateRange, DocumentId, LeaseId, Money, PropertyId, RentPeriod, TenantId, UnitId,
 };
 
 use super::{AppError, EventHandler, UnitOfWorkTransaction};
@@ -101,6 +105,9 @@ macro_rules! unit_of_work_contract {
             failing_run_leaves_committed_tracking_unchanged,
             removing_tracking_hides_a_committed_record,
             pending_opening_balances_list_only_pending_in_lease_id_order,
+            inv_d11_unlinking_removes_only_the_chosen_link,
+            inv_d12_linking_again_leaves_one_link_per_record,
+            inv_d13_a_second_document_at_one_address_is_refused,
         );
     };
     (@cases $harness:ty; $($case:ident),+ $(,)?) => {
@@ -1039,4 +1046,223 @@ impl TenantRepository for InMemoryTenants {
         let highest = self.0.keys().map(|id| id.raw()).max();
         Ok(TenantId::from_raw(highest.unwrap_or(0) + 1))
     }
+}
+
+fn document_on(raw: u64, links: Vec<DocumentLink>) -> Document {
+    Document::restore(DocumentParts {
+        id: DocumentId::from_raw(raw),
+        file: DocumentFile {
+            blob_address: BlobAddress::parse(&format!("{raw:064x}")).unwrap(),
+            size: 2_048,
+            mime: "application/pdf".into(),
+            original_name: "invented contract.pdf".into(),
+            viewable_kind: None,
+        },
+        added_at: day(2026, Month::March, 15),
+        links,
+    })
+}
+
+fn unlinked_in_a_run<H: UnitOfWorkHarness>(
+    harness: &mut H,
+    document: DocumentId,
+    link: DocumentLink,
+) {
+    harness
+        .run(
+            |tx| {
+                unlink_document(tx.documents().0, document, link)?;
+                Ok(((), no_events()))
+            },
+            no_handlers(),
+        )
+        .unwrap();
+}
+
+/// The document as committed, and the ids of every Unlinked document.
+fn committed_document<H: UnitOfWorkHarness>(
+    harness: &mut H,
+    document: DocumentId,
+) -> (Option<Document>, Vec<DocumentId>) {
+    harness
+        .run(
+            |tx| {
+                let documents = tx.documents().0;
+                let unlinked = documents
+                    .list_matching(&DocumentFilter {
+                        unlinked_only: true,
+                        ..DocumentFilter::default()
+                    })?
+                    .iter()
+                    .map(Document::id)
+                    .collect();
+                Ok(((documents.get(document)?, unlinked), no_events()))
+            },
+            no_handlers(),
+        )
+        .unwrap()
+}
+
+pub fn inv_d11_unlinking_removes_only_the_chosen_link<H: UnitOfWorkHarness>() {
+    let unit = DocumentLink {
+        kind: EntityKind::Unit,
+        entity_id: 7,
+    };
+    let tenant = DocumentLink {
+        kind: EntityKind::Tenant,
+        entity_id: 7,
+    };
+    let shared = DocumentId::from_raw(1);
+    let bystander = document_on(2, vec![unit]);
+    let mut harness = H::empty();
+    harness
+        .run(
+            |tx| {
+                let documents = tx.documents().0;
+                documents.save(&document_on(1, vec![unit, tenant]))?;
+                documents.save(&bystander)?;
+                Ok(((), no_events()))
+            },
+            no_handlers(),
+        )
+        .unwrap();
+
+    unlinked_in_a_run(&mut harness, shared, unit);
+    assert_eq!(
+        committed_document(&mut harness, shared),
+        (Some(document_on(1, vec![tenant])), vec![])
+    );
+
+    unlinked_in_a_run(&mut harness, shared, tenant);
+    assert_eq!(
+        committed_document(&mut harness, shared),
+        (Some(document_on(1, vec![])), vec![shared])
+    );
+    assert_eq!(
+        committed_document(&mut harness, bystander.id()).0,
+        Some(bystander)
+    );
+}
+
+fn linked_in_a_run<H: UnitOfWorkHarness>(
+    harness: &mut H,
+    id: DocumentId,
+    link: DocumentLink,
+) -> bool {
+    harness
+        .run(
+            |tx| {
+                let documents = tx.documents().0;
+                let mut document = documents.get(id)?.ok_or(AppError::DocumentNotFound(id))?;
+                let changed = document.link_to(link);
+                documents.save(&document)?;
+                Ok((changed, no_events()))
+            },
+            no_handlers(),
+        )
+        .unwrap()
+}
+
+pub fn inv_d12_linking_again_leaves_one_link_per_record<H: UnitOfWorkHarness>() {
+    let unit = DocumentLink {
+        kind: EntityKind::Unit,
+        entity_id: 7,
+    };
+    let tenant = DocumentLink {
+        kind: EntityKind::Tenant,
+        entity_id: 7,
+    };
+    let filed = DocumentId::from_raw(1);
+    let mut harness = H::empty();
+    harness
+        .run(
+            |tx| {
+                tx.documents().0.save(&document_on(1, vec![]))?;
+                Ok(((), no_events()))
+            },
+            no_handlers(),
+        )
+        .unwrap();
+
+    assert!(linked_in_a_run(&mut harness, filed, unit));
+    assert!(!linked_in_a_run(&mut harness, filed, unit));
+    assert!(linked_in_a_run(&mut harness, filed, tenant));
+    assert!(!linked_in_a_run(&mut harness, filed, tenant));
+    assert_eq!(
+        committed_document(&mut harness, filed),
+        (Some(document_on(1, vec![unit, tenant])), vec![])
+    );
+}
+
+fn saved_in_a_run<H: UnitOfWorkHarness>(
+    harness: &mut H,
+    document: &Document,
+) -> Result<(), DocumentRepositoryError> {
+    harness
+        .run(
+            |tx| Ok((tx.documents().0.save(document), no_events())),
+            no_handlers(),
+        )
+        .unwrap()
+}
+
+pub fn inv_d13_a_second_document_at_one_address_is_refused<H: UnitOfWorkHarness>() {
+    let unit = DocumentLink {
+        kind: EntityKind::Unit,
+        entity_id: 7,
+    };
+    let tenant = DocumentLink {
+        kind: EntityKind::Tenant,
+        entity_id: 7,
+    };
+    let first = document_on(1, vec![unit]);
+    let mut parts = document_on(1, vec![tenant]).into_parts();
+    parts.id = DocumentId::from_raw(2);
+    let second = Document::restore(parts);
+    let refused = |result: &Result<(), DocumentRepositoryError>| {
+        matches!(result, Err(DocumentRepositoryError::Storage(_)))
+    };
+    let mut harness = H::empty();
+
+    let staged = harness
+        .run(
+            |tx| {
+                let documents = tx.documents().0;
+                documents.save(&first)?;
+                Ok((documents.save(&second), no_events()))
+            },
+            no_handlers(),
+        )
+        .unwrap();
+    assert!(refused(&staged), "{staged:?}");
+
+    let committed = saved_in_a_run(&mut harness, &second);
+    assert!(refused(&committed), "{committed:?}");
+    assert_eq!(
+        committed_document(&mut harness, first.id()).0,
+        Some(first.clone())
+    );
+    assert_eq!(committed_document(&mut harness, second.id()).0, None);
+
+    let relinked = document_on(1, vec![tenant]);
+    assert_eq!(saved_in_a_run(&mut harness, &relinked), Ok(()));
+    assert_eq!(
+        committed_document(&mut harness, first.id()).0,
+        Some(relinked)
+    );
+
+    harness
+        .run(
+            |tx| {
+                tx.documents().0.delete(first.id())?;
+                Ok(((), no_events()))
+            },
+            no_handlers(),
+        )
+        .unwrap();
+    assert_eq!(saved_in_a_run(&mut harness, &second), Ok(()));
+    assert_eq!(
+        committed_document(&mut harness, second.id()).0,
+        Some(second)
+    );
 }

@@ -308,13 +308,10 @@ impl<'c> SqliteDocumentRepository<'c> {
         Ok(())
     }
 
-    fn oldest_at(&self, address: &BlobAddress) -> Result<Option<DocumentId>, StoreError> {
+    fn stored_at(&self, address: &BlobAddress) -> Result<Option<DocumentId>, StoreError> {
         let id: Option<i64> = self
             .conn
-            .prepare_cached(
-                "SELECT id FROM documents_document WHERE blob_address = ?1 \
-                 ORDER BY added_at, id LIMIT 1",
-            )?
+            .prepare_cached("SELECT id FROM documents_document WHERE blob_address = ?1")?
             .query_row([address.as_str()], |row| row.get(0))
             .optional()?;
         Ok(id.map(id_from_sql).transpose()?.map(DocumentId::from_raw))
@@ -403,7 +400,7 @@ impl DocumentRepository for SqliteDocumentRepository<'_> {
         &self,
         address: &BlobAddress,
     ) -> Result<Option<DocumentId>, DocumentRepositoryError> {
-        Ok(self.oldest_at(address)?)
+        Ok(self.stored_at(address)?)
     }
 
     fn address_in_use(&self, address: &BlobAddress) -> Result<bool, DocumentRepositoryError> {

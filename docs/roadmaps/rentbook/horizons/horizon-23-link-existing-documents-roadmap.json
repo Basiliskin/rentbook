@@ -1,0 +1,1289 @@
+{
+  "task": "Horizon 23 — Link existing documents: on the Documents page and on record tabs, link an already-stored Document to a property, unit, lease or tenant (\"Link to…\" / \"Link existing…\") and unlink it without deleting; record uploads of already-stored bytes link the existing Document instead of creating a copy; merge existing duplicate Documents (migration 0010, unique blob_address); discarding a draft lease keeps its documents as Unlinked.",
+  "analysis": {
+    "objective": "Let the landlord link an already-stored Document to any property, unit, lease or tenant and unlink it again without deleting it, from both the Documents page and the record tabs, while guaranteeing that the exact same file is only ever one Document, for new uploads and for duplicates already in existing vaults.",
+    "successDefinition": "Done when all of these hold. (1) LINK: from a Document on the Documents page ('Link to…') and from a property, unit, lease or tenant Documents tab ('Link existing…'), the landlord picks a target and the Document then shows on that record and in its filter and counts, with the same Document id and no new blob file. Linking to a record it is already on leaves exactly one Link and is not an error. An unknown Document or record is refused, changing nothing. (2) UNLINK: from the record tab and from the Documents page, only the chosen Link goes. The Document row, its other Links and its blob stay. Removing the last Link leaves an Unlinked document, listed under the Unlinked filter and still viewable. (3) RECORD UPLOAD OF STORED BYTES: attaching on a record tab, or uploading or dropping on a record filter, adds a Link to the existing Document, returns its id, and creates no Document row and no blob file. The panel or batch report says the file was already stored and is now linked, counted apart from 'saved' and 'refused'. Unlinked uploads of stored bytes are still refused as Already stored with See existing. (4) MERGE: migration 0010, run on a vault built at schema version 9 with duplicate Documents, leaves one Document per blob_address. The survivor is the oldest (earliest added_at, then lowest id) and keeps its own id, name and date. It carries the de-duplicated union of all Links, no Link points to a removed Document, non-duplicates are untouched, and every surviving blob still opens. Afterwards the database rejects a second row with the same blob_address. A fresh vault, a vault without duplicates and import of an older export also open correctly. (5) The rules live in rentbook-core with new INV-D tests (next free number is INV-D11) passing on both the in-memory and SQLite repositories. Tests that expected two Documents sharing one blob are rewritten to the one-Document rule, not deleted. (6) cargo build, test, clippy and fmt and the ui typecheck, vitest and build all pass with every repo guard on, including the registered-command count and the IPC contract.",
+    "assumptions": [
+      "confirmed: A record upload (or a drop on a record filter) whose bytes are already stored LINKS the existing Document to that record instead of creating a copy; the batch report or panel says it was already stored and is now linked. This supersedes the h22 decision 'Until Link existing ships, Already stored is refused only for Unlinked uploads'.",
+      "confirmed: Unlinked uploads of already-stored bytes keep the h22 Already-stored refusal with See existing.",
+      "confirmed: This horizon also merges existing duplicate Documents (one blob address) into the oldest with the union of links (migration 0010) and makes blob_address unique.",
+      "confirmed: The user chose this Documents-linking work over the documents-in-export/backup must-do for horizon 23; export stays the open must-do for a later horizon.",
+      "confirmed: The old h15 question about manual lease-flow checks is dropped; the user checks those flows themselves.",
+      "confirmed: Discarding a draft lease keeps its documents as Unlinked documents instead of deleting them (INV-D5 reversal, h22 decision), built in THIS horizon, before or with linking.",
+      "decided (agreed Documents design + h22 roadmap): record tabs offer Unlink only; Delete lives only on the Documents page. Record-tab Unlink must land before or with linking and before migration 0010.",
+      "confirmed: rename/note columns, lightbox, and selection tray / bulk actions stay out of scope.",
+      "Input that exists: the Document aggregate with zero or more Links, find_by_address (already returns the oldest Document), save (replaces the stored Document with its Links), remove_links_to, browse_documents with Rust-built record labels, the shared DocumentsPanel and the BatchUploadReport. Core has no link, unlink or add-link operation yet.",
+      "Linking is idempotent: a Document has at most one Link per record. Re-uploading a file already on that same record succeeds without a change and says it is already there. Unlinking a Link that is already gone changes nothing.",
+      "A record upload that links an existing Document keeps that Document's name and added date; the uploaded file's name is not stored.",
+      "'Link to…' and 'Link existing…' each act on one Document per command call. 'Link existing…' lists and searches stored Documents through the existing browse_documents query. Record choices, labels and current Links come from Rust; the UI computes nothing.",
+      "Without the lightbox's link chips, the Documents page shows a Document's current Links, each with an Unlink action, inside the 'Link to…' surface.",
+      "attach_document must tell the UI whether the file was newly saved or linked to an existing Document; today it returns only an id, so its result contract changes.",
+      "Migration 0010 can be plain SQL: each migration already runs in one transaction with its schema_migrations row. Correlated subqueries are enough, so it need not depend on window functions. The number of duplicates in the real vault does not affect correctness.",
+      "The merge touches no blob files, because duplicates share one blob and the survivor still uses it. mime, size and viewable kind are taken from the survivor.",
+      "The core rule checks find_by_address before saving; a UNIQUE violation is only a backstop and surfaces as an internal storage fault, per the horizon 6 decision.",
+      "Horizon 22's tauri:dev hand check passed (state.md), so drops and PDF preview are a working base.",
+      "confirmed at the preview (2026-12-12): merged copies keep the oldest one's name and date; the other copies' names are lost. One document is linked at a time."
+    ],
+    "risks": [
+      "Migration 0010 is irreversible on real data and runs at unlock. If Links are not repointed before duplicate rows are deleted, they are silently lost, because documents_link has no foreign key. A failing migration blocks unlocking the vault. It needs a schema-9 vault test with three or more copies, overlapping Links, same-day added_at ties and an Unlinked copy.",
+      "Ordering: the UNIQUE index must not land before record uploads stop creating copies, or those uploads fail with a storage fault. A later phase must not reintroduce a save path that skips find_by_address.",
+      "documents_link has no uniqueness constraint, so a naive link union or repeated linking can store the same Link twice and show duplicate rows or wrong counts.",
+      "Simplifying INV-D4 (address_in_use) too early could remove a blob another Document needs, or leave blobs behind. It is safe only once UNIQUE is in force and every blob-removal path (delete_document, remove_lease_documents) is checked. The fallback is to leave the check in place.",
+      "Blobs::put skips the write when the address already exists and does not check the file, so linking to a Document with a damaged blob reports success although the landlord just supplied a good copy. The damage appears only on viewing (BlobTampered). A missing blob file is rewritten by put.",
+      "The batch report knows only saved or refused. If 'already stored, now linked' is folded into 'saved', the landlord believes a second copy exists; if folded into 'refused', they believe the file is not on the record.",
+      "Tests encode the old rule under similar names: inv_s19, inv_d4 and a_record_upload_of_already_stored_bytes_still_succeeds in src-tauri/tests/documents_commands.rs, and inv_d4, inv_d5_lease_documents_sharing_one_blob, inv_d7_refusal_names_the_oldest and a_record_upload_of_stored_bytes in core use_cases.rs. Line numbers in the briefs are stale. Deleting or loosening them would hide regressions.",
+      "Repository parity: the in-memory repository does not enforce a unique blob_address, so core tests could pass on states SQLite rejects unless the shared contract suite covers it.",
+      "On the Documents page a property or unit filter includes Documents linked below it. After unlinking from the property, a Document may stay listed through a lease, and 'unlink from this record' is ambiguous unless the UI names the exact Link.",
+      "Scope size: link, unlink, two pickers, upload behaviour, migration and test rewrites are near the 3–5 phase limit. If something must slip, it is the INV-D4 simplification, not migration 0010."
+    ],
+    "outOfScope": [
+      "Documents in encrypted export/import or a backup screen: the user chose linking first; it stays an open must-do, and 0010 only has to keep today's export and import working.",
+      "Renaming a Document and adding a note: needs new columns and its own migration; the merge keeps the oldest Document's name.",
+      "Lightbox with previous/next and link chips: a separate viewing feature; the existing DocumentViewer stays.",
+      "Selection tray, tick boxes and bulk Link to… or Delete: needs batch commands and partial-failure reporting; this horizon links one Document at a time.",
+      "Linking from inside an Unlinked upload's Already-stored refusal: that refusal keeps only See existing, as confirmed.",
+      "Link roles such as guarantee, and links to vendors, expenses or deductions: those record kinds and roles are deferred until their features exist.",
+      "Near-duplicate detection (same name, or a re-scan with different bytes): 'the same file' means identical bytes only.",
+      "Checking or repairing damaged blobs when stored bytes are uploaded again: needs its own decision; damage is still reported on viewing.",
+      "Cleaning up stray blob files that no Document uses: harmless, and belongs with the backup/export work.",
+      "Undoing or reviewing the merge: duplicates are byte-identical and the merge rule is confirmed, so no preview or undo is built.",
+      "Changes to filter roll-up, search or count rules: the horizon 22 behaviour is reused as is.",
+      "Manual checks of the older lease flows (the horizon 15 question): dropped by the user."
+    ],
+    "domainShape": "business",
+    "domainShapeReason": "The objective is about rules a landlord recognises (one file is one Document, linked to or unlinked from rental records without being lost), and the migration only enforces that rule on existing data.",
+    "ubiquitousLanguage": [
+      {
+        "term": "Document",
+        "meaning": "One stored file, kept once however many records it is linked to; the exact same file is never two Documents."
+      },
+      {
+        "term": "Link",
+        "meaning": "A connection between a Document and one property, unit, lease or tenant; as a verb, to add that connection to an already-stored Document."
+      },
+      {
+        "term": "Unlink",
+        "meaning": "To remove one Link while keeping the Document, its file and its other Links."
+      },
+      {
+        "term": "Unlinked document",
+        "meaning": "A Document with no Links, waiting to be linked to a record."
+      },
+      {
+        "term": "Record",
+        "meaning": "A property, unit, lease or tenant that a Document can be linked to."
+      },
+      {
+        "term": "Already stored",
+        "meaning": "The state of an upload whose exact bytes belong to an existing Document: a record upload links that Document, an Unlinked upload is refused with See existing."
+      },
+      {
+        "term": "Delete",
+        "meaning": "To remove a Document from every record together with its stored file, as opposed to Unlink."
+      },
+      {
+        "term": "Merge",
+        "meaning": "To combine existing duplicate Documents that share one blob address into the oldest one, which keeps the union of their Links."
+      },
+      {
+        "term": "Documents",
+        "meaning": "The part of the app that stores files and links them to records."
+      }
+    ]
+  },
+  "discoveryFindings": [
+    {
+      "area": "needs: Document aggregate with links",
+      "finding": "present: links Vec<DocumentLink> (document.rs:126-132); constructors attach (one link, :135), unlinked (:144), restore (:177) takes any Vec unchecked; is_linked_to (:218), has_links (:229).",
+      "filePath": "crates/rentbook-core/src/documents/domain/document.rs",
+      "implication": "Extend this aggregate; no new type or table."
+    },
+    {
+      "area": "needs: add-link operation and duplicate-link protection",
+      "finding": "missing: no add_link. Only remove_links_to(kind, entity_id) (document.rs:224), already idempotent. Tests add links via into_parts().links.push + restore (use_cases.rs:430-432, 622-624). Nothing dedupes links in core or SQL.",
+      "filePath": "crates/rentbook-core/src/documents/domain/document.rs",
+      "implication": "Add idempotent Document::link_to(link) returning whether it changed, with inv_d11_ test; reuse remove_links_to for unlink; switch fixtures to it."
+    },
+    {
+      "area": "Core attach flow",
+      "finding": "attach_document (use_cases.rs:19-43): record upload checks linked.exists then always builds a new Document; only the Unlinked branch calls find_by_address and returns AlreadyStored(id). Returns Result<DocumentId, AppError>.",
+      "filePath": "crates/rentbook-core/src/documents/application/use_cases.rs",
+      "implication": "In the record branch after exists(), find_by_address; if found, get, link_to, save, return existing id. Return an outcome (saved/linked/already on record) instead of a bare id; update doc comment :17-18."
+    },
+    {
+      "area": "needs: link_document / unlink_document use cases",
+      "finding": "missing: application exports only attach_document, browse_documents, delete_document, list_documents, remove_lease_documents (application/mod.rs:11). LinkedEntityLookup::exists checks all four kinds (linked_entities.rs:18-30).",
+      "filePath": "crates/rentbook-core/src/documents/application/use_cases.rs",
+      "implication": "Add both: get or DocumentNotFound, exists or UnknownLinkedEntity (link only; unlink should not require the record to exist), mutate, save. Both AppErrors exist."
+    },
+    {
+      "area": "Core tests encoding two Documents on one blob",
+      "finding": "inv_d4_blob_released_only_when_unreferenced (use_cases.rs:401), inv_d5_lease_documents_sharing_one_blob_release_it_once (:456), inv_d7_refusal_names_the_oldest_document_sharing_the_file (:503), a_record_upload_of_stored_bytes_is_still_accepted (:519, assert_ne ids). inv_d2 (:357) asserts only list lengths.",
+      "filePath": "crates/rentbook-core/src/documents/application/use_cases.rs",
+      "implication": "Rewrite the four to the one-Document rule, never delete."
+    },
+    {
+      "area": "Command tests encoding two Documents on one blob",
+      "finding": "inv_s19_the_same_file_attached_twice_is_stored_once (documents_commands.rs:342, assert_ne), a_record_upload_of_already_stored_bytes_still_succeeds (:396, assert_ne), inv_d4_a_shared_file_stays_until_its_last_document_is_deleted (:448).",
+      "filePath": "src-tauri/tests/documents_commands.rs",
+      "implication": "Rewrite in the phase that changes attach; inv_d4 becomes: deleting the one Document removes the blob and it leaves both records."
+    },
+    {
+      "area": "conflict: store tests that break under UNIQUE blob_address",
+      "finding": "an_address_stays_in_use_until_every_document_sharing_it_is_deleted (document_repository.rs:184) and find_by_address_names_the_oldest_copy (:383) save several Documents at one address.",
+      "filePath": "crates/rentbook-store/tests/document_repository.rs",
+      "implication": "The migration 0010 phase rewrites both: second save at one address is Storage; oldest-copy behaviour moves to the old-vault migration test."
+    },
+    {
+      "area": "needs: DocumentRepository port",
+      "finding": "present: next_id, get, save (upsert, replaces links), delete, list_for, list_matching, all_links, find_by_address (earliest added_at, then lowest id), address_in_use (ports.rs:28-52).",
+      "filePath": "crates/rentbook-core/src/documents/application/ports.rs",
+      "implication": "No new port method for link or unlink."
+    },
+    {
+      "area": "Repository implementations",
+      "finding": "SQLite write() upserts ON CONFLICT(id), deletes+reinserts links in a savepoint (document_repository.rs:258-289, 333-349), other SQL errors become Storage (:35-42). InMemory save is a plain put with no address check (unit_of_work.rs:567-655).",
+      "filePath": "crates/rentbook-store/src/document_repository.rs",
+      "implication": "UNIQUE violations already surface as Storage. Make in-memory save return Storage when another id holds the address (parity with 0010)."
+    },
+    {
+      "area": "conflict: shared contract suite does not cover documents",
+      "finding": "unit_of_work_contract! (core application/contract.rs:79) runs on InMemory and SQLite (store tests/unit_of_work_contract.rs) with zero document cases; SQLite document behaviour only in store tests/document_repository.rs.",
+      "filePath": "crates/rentbook-core/src/application/contract.rs",
+      "implication": "INV-D tests on both repositories are not free: add link, unlink, dedupe and unique-address cases to contract.rs, register in the macro list, using tx.documents()."
+    },
+    {
+      "area": "guard g10: migration registration",
+      "finding": "static MIGRATIONS: [Migration; 8], versions 2-9; last is 0009_release_unstarted_holds.sql (migrations/mod.rs:3-12). Index = version-2, so migrations()[..8] builds a schema-9 vault.",
+      "filePath": "crates/rentbook-store/src/migrations/mod.rs",
+      "implication": "Length 9 and Migration::new(10, include_str!(\"0010_...sql\")). Old-vault test uses migrations()[..8]."
+    },
+    {
+      "area": "needs: 0008 document schema",
+      "finding": "present: documents_document(id PK, blob_address TEXT NOT NULL CHECK length 64, size, mime, original_name, added_at TEXT, viewable_kind NULL); documents_link(document_id, entity_kind, entity_id) no PK/UNIQUE/FK. Non-unique indexes link_by_entity, link_by_document, document_by_blob (0008_documents.sql:1-19).",
+      "filePath": "crates/rentbook-store/src/migrations/0008_documents.sql",
+      "implication": "0010: repoint and dedupe links before deleting rows, DROP INDEX documents_document_by_blob, CREATE UNIQUE INDEX on blob_address; consider UNIQUE on documents_link's three columns."
+    },
+    {
+      "area": "Migration execution",
+      "finding": "apply() runs each pending migration with execute_batch plus its schema_migrations row in one transaction, skips applied, refuses newer (vault migrations/mod.rs:65-85); runs on every unlock via open_unlocked (vault.rs:631-641).",
+      "filePath": "crates/rentbook-vault/src/migrations/mod.rs",
+      "implication": "Plain SQL, no BEGIN/COMMIT. Failure rolls back but blocks unlock, so SQL must succeed on every reachable state."
+    },
+    {
+      "area": "Merge rule in SQL",
+      "finding": "added_at is zero-padded YYYY-MM-DD text; runtime oldest query is ORDER BY added_at, id LIMIT 1 (document_repository.rs:311-321). Bundled SQLCipher via rusqlite =0.43.0. Links read back in rowid order.",
+      "filePath": "crates/rentbook-store/src/document_repository.rs",
+      "implication": "Same ORDER BY in a correlated subquery; keep link insertion order deterministic so links() equality holds."
+    },
+    {
+      "area": "needs: old-vault test pattern",
+      "finding": "present: documents_migration.rs builds old vault with confirm_setup_with(.., &migrations()[..N]) (:30-45), upgrades by lock + unlock_with_password_with(migrations()) (:116), counts schema_migrations rows (:107), re-unlocks for idempotency (:154). 0009 test inserts raw rows.",
+      "filePath": "crates/rentbook-store/tests/documents_migration.rs",
+      "implication": "Copy with N=8; seed duplicates by repository save or raw SQL: 3+ copies, overlapping links, added_at ties, an Unlinked copy, unaffected rows."
+    },
+    {
+      "area": "Export/import and schema version",
+      "finding": "import() only checks manifest.schema_version <= supported and writes the DB unchanged (vault.rs:505-526); next unlock applies migrations (:631-641). Exports reject any listed blob address (snapshot.rs:93). src-tauri has no import/export command.",
+      "filePath": "crates/rentbook-vault/src/vault.rs",
+      "implication": "Older exports get 0010 at first unlock after import. Test in store: export at schema 9 with duplicates, import, unlock, assert merged. No vault code change."
+    },
+    {
+      "area": "conflict: draft-lease discard deletes Documents",
+      "finding": "discard_lease_in (leases.rs:294-308) calls remove_lease_documents in the lease run, then blobs.remove per released address; core (use_cases.rs:216-238) deletes any Document whose only link was the lease. decisions.md:143 confirms keeping them as Unlinked; user confirmed building it THIS horizon (2026-12-12).",
+      "filePath": "crates/rentbook-core/src/documents/application/use_cases.rs",
+      "implication": "INV-D5 reversal goes before or with linking."
+    },
+    {
+      "area": "Size of the INV-D5 reversal",
+      "finding": "Small: remove_lease_documents only remove_links_to + save, returns (); discard_lease_in drops its blob loop. Rewrite core inv_d5 (:424, :456) and command inv_d5_discarding_a_draft_lease_removes_its_documents_and_their_file (:464). No DTO, UI or schema change.",
+      "filePath": "src-tauri/src/commands/leases.rs",
+      "implication": "~2 functions, 3 tests. Removes one of two blob-removal paths."
+    },
+    {
+      "area": "attach_document command",
+      "finding": "Raw body + headers (read_upload :134-164; entityKind/entityId both or neither). attach_document_in (:169-207): size, record existence, blobs.put, core use case, returns u64. Refusal before put leaves no file; AlreadyStored comes after put, which writes nothing.",
+      "filePath": "src-tauri/src/commands/documents.rs",
+      "implication": "Keep this order. Return a small serde camelCase DTO e.g. {documentId, outcome}. Tests use the u64 via attach()/file_on()/unwrap() (documents_commands.rs:152, 612-646): adapt helpers once."
+    },
+    {
+      "area": "needs: error mapping for link/unlink",
+      "finding": "present: DocumentNotFound and UnknownLinkedEntity map to own ErrorKinds (error.rs:187-194); DocumentAlreadyStored carries existingDocumentId (:344-350); Storage redacted (:207).",
+      "filePath": "src-tauri/src/error.rs",
+      "implication": "No new ErrorKind needed; ERROR_KINDS unchanged. AlreadyStored stays for Unlinked uploads only."
+    },
+    {
+      "area": "needs: current Links of each Document for the UI",
+      "finding": "missing: DocumentDto = id, originalName, size, addedAt, viewableMime (documents.rs:28-36, document_row :371). BrowseDocumentsDto = documents, records, unlinkedCount, totalCount (:38-45). Core Documents carry links. the_browse_result_has_the_keys_the_ui_reads pins keys (documents_commands.rs:863-888).",
+      "filePath": "src-tauri/src/commands/documents.rs",
+      "implication": "Per-Link Unlink on the Documents page needs links: [{kind,id,label}] from Rust. Update DocumentDto in contract.ts and pinned-keys tests (:321, :863)."
+    },
+    {
+      "area": "needs: record choices and labels from Rust",
+      "finding": "present: browse_documents returns records for every property, unit, lease and tenant in display order with depth, Rust labels and counts (record_rows documents.rs:271-316, lease_label :319). Unit label alone lacks its property.",
+      "filePath": "src-tauri/src/commands/documents.rs",
+      "implication": "'Link to…' can list browsed.records without a new query. Link labels shown outside the tree need a fuller unit label (property + unit), built in Rust (g1)."
+    },
+    {
+      "area": "guard g2: command registration",
+      "finding": "documents commands in build.rs COMMANDS (:34-38), generate_handler! (lib.rs:67-71), capabilities/default.json (:39-43); src-tauri/tests/commands.rs asserts all match and declared.len() == 37.",
+      "filePath": "src-tauri/tests/commands.rs",
+      "implication": "link_document + unlink_document: edit all three and count to 39 in the same phase."
+    },
+    {
+      "area": "guard g4: IPC contract tests",
+      "finding": "contract.test.ts: COMMAND_ARG_KEYS equals generate_handler! names (:42), keys equal Rust params camelCased (:46), ERROR_KINDS equals enum in order (:52). attach_document is { args: NoArgs; result: number } (contract.ts:363).",
+      "filePath": "ui/src/ipc/contract.test.ts",
+      "implication": "Registering in lib.rs breaks ui tests until contract.ts updated: same phase. Result types not checked automatically; update by hand."
+    },
+    {
+      "area": "guard g9: invariant ids",
+      "finding": "INV-D ids run to inv_d10 (document.rs:295, use_cases.rs:470-699); next free INV-D11.",
+      "filePath": "crates/rentbook-core/src/documents/application/use_cases.rs",
+      "implication": "Suggested: D11 link idempotent, D12 unlink keeps the Document, D13 one Document per blob. Keep d4/d5/s19 names on rewritten tests."
+    },
+    {
+      "area": "guard g6/g11: gates",
+      "finding": "No .github folder; gates run by hand per decisions.md.",
+      "filePath": "docs/roadmaps/rentbook/decisions.md",
+      "implication": "Every phase runs all Rust and UI gates itself; no CI; no push."
+    },
+    {
+      "area": "needs: record Documents tab on all four kinds",
+      "finding": "present: shared DocumentsPanel at PropertiesScreen.tsx:283 (property and unit, opened :180/:207), TenantsScreen.tsx:159, LeaseDetail.tsx:242. Property/unit/tenant open in a SlideOver; lease is an inline tab.",
+      "filePath": "ui/src/screens/DocumentsPanel.tsx",
+      "implication": "One DocumentsPanel change covers every record kind; 'Link existing…' belongs there."
+    },
+    {
+      "area": "DocumentsPanel actions today",
+      "finding": "Single-file input (:88), View, Delete with confirm via delete_document (:73-83, :112-137). Ignores attach_document's result; lists with list_documents (direct links only). Tests: attach (:67), delete (:165), cancel (:179) in DocumentsPanel.test.tsx.",
+      "filePath": "ui/src/screens/DocumentsPanel.tsx",
+      "implication": "Replace Delete with Unlink before or with linking; rewrite the two delete tests; show 'already stored, now linked' from the result."
+    },
+    {
+      "area": "Documents page tile actions",
+      "finding": "DocumentTile has Open and Delete with confirm 'Delete this document and its links?' (DocumentsScreen.tsx:136-189). Screen owns all state (:201-214), reloads via browse(args), viewer in a SlideOver (:347).",
+      "filePath": "ui/src/screens/DocumentsScreen.tsx",
+      "implication": "Add 'Link to…' per tile opening a SlideOver owned by the screen with current Links + Unlink and the record list; browse(args) after each change."
+    },
+    {
+      "area": "Batch report shape",
+      "finding": "BatchReport = { saved: number; refused: FileRefusal[] } (BatchUploadReport.tsx:9-12). uploadEach counts any resolved callRaw as saved (DocumentsScreen.tsx:53-78). Summary texts pinned in DocumentsScreen.upload.test.tsx (:183, :201, :230, :299); its fake callRaw resolves a DocumentDto (:35).",
+      "filePath": "ui/src/screens/BatchUploadReport.tsx",
+      "implication": "Add a separate linked count ('already stored, now linked' / 'already here') from the returned outcome; update fakes."
+    },
+    {
+      "area": "needs: reusable picker",
+      "finding": "missing as generic: TenantPicker.tsx tied to TenantDto, searches client-side (:17-24). DocumentFilterColumn mixes All/Unlinked rows and search with record rows.",
+      "filePath": "ui/src/screens/TenantPicker.tsx",
+      "implication": "Two small pickers: a record picker over browsed.records and a document picker over browse_documents with search. Borrow TenantPicker's pattern; don't generalise it."
+    },
+    {
+      "area": "conflict: nested SlideOver",
+      "finding": "SlideOver listens for Escape on window with no stacking (SlideOver.tsx:18-24); DocumentsPanel is already inside a SlideOver for properties, units and tenants.",
+      "filePath": "ui/src/screens/SlideOver.tsx",
+      "implication": "Render the 'Link existing…' picker inline in DocumentsPanel, not as a second SlideOver."
+    },
+    {
+      "area": "Blob removal paths",
+      "finding": "Only two callers of blobs.remove: delete_document_in (documents.rs:351-360) and discard_lease_in (leases.rs:303-305), best-effort after commit. address_in_use used only by core delete_document and remove_lease_documents (use_cases.rs:211, 233).",
+      "filePath": "src-tauri/src/commands/documents.rs",
+      "implication": "Unlink must never touch blobs. Keep address_in_use this horizon; removal is optional cleanup after UNIQUE."
+    },
+    {
+      "area": "Blobs::put on stored bytes",
+      "finding": "put returns early when the address file exists without checking it, rewrites a missing one (blob_store.rs:42-53). Address is a keyed HMAC, so equal address = equal bytes.",
+      "filePath": "crates/rentbook-vault/src/blob_store.rs",
+      "implication": "No vault change; damaged blob still shows only on viewing (out of scope)."
+    },
+    {
+      "area": "conflict: phase order",
+      "finding": "Until attach links instead of copying, record uploads insert a second row per address (use_cases.rs:28-33); h22 roadmap (:706-708): record-tab Unlink before or with linking, 0010 after it.",
+      "filePath": "docs/roadmaps/rentbook/horizons/horizon-22-documents-gallery-screen-roadmap.md",
+      "implication": "Order: core link/unlink + attach change + INV-D5 reversal; commands + contract + DocumentsPanel Unlink; pickers; 0010 after the attach change. Never ship UNIQUE before the attach change."
+    },
+    {
+      "area": "next_id after merge",
+      "finding": "next_id is MAX(id)+1 in both repositories (document_repository.rs:353-365; unit_of_work.rs:568), so merged-away ids can be reused; no FK on links.",
+      "filePath": "crates/rentbook-store/src/document_repository.rs",
+      "implication": "The 0010 test must assert no orphan links remain."
+    }
+  ],
+  "repoGuards": [
+    {
+      "id": "g1",
+      "mechanism": "written-rule",
+      "source": "docs/adr/0001-tauri-rust-core.md",
+      "trigger": "always (design rule)",
+      "effect": "requires",
+      "enforces": "All domain rules, persistence and crypto live in Rust; the UI never computes anything (balances, counts, roll-ups, labels, link targets) and only renders what commands return.",
+      "paths": [
+        "ui/"
+      ]
+    },
+    {
+      "id": "g2",
+      "mechanism": "written-rule",
+      "source": "src-tauri/tests/commands.rs",
+      "trigger": "on cargo test --workspace",
+      "effect": "requires",
+      "enforces": "build.rs COMMANDS, lib.rs generate_handler! and capabilities/default.json must match, and the declared command count must equal exactly 37 (line 671); every new command updates all of them and the count.",
+      "paths": [
+        "src-tauri/build.rs",
+        "src-tauri/src/lib.rs",
+        "src-tauri/capabilities/default.json",
+        "src-tauri/tests/commands.rs"
+      ],
+      "command": "cargo test --workspace"
+    },
+    {
+      "id": "g3",
+      "mechanism": "written-rule",
+      "source": "src-tauri/tests/csp.rs",
+      "trigger": "on cargo test --workspace",
+      "effect": "requires",
+      "enforces": "tauri.conf.json csp and devCsp must equal pinned strings exactly (blob: only in img-src and frame-src).",
+      "paths": [
+        "src-tauri/tauri.conf.json"
+      ],
+      "command": "cargo test --workspace"
+    },
+    {
+      "id": "g4",
+      "mechanism": "written-rule",
+      "source": "ui/src/ipc/contract.test.ts",
+      "trigger": "on npm test (ui)",
+      "effect": "requires",
+      "enforces": "Every command in contract.ts must be registered in lib.rs and only those; argument keys must match Rust parameter names camelCased; ERROR_KINDS must match the ErrorKind enum in src-tauri/src/error.rs.",
+      "paths": [
+        "ui/src/ipc/contract.ts",
+        "src-tauri/src/lib.rs",
+        "src-tauri/src/error.rs"
+      ],
+      "command": "cd ui && npm test"
+    },
+    {
+      "id": "g5",
+      "mechanism": "lint-rule",
+      "source": "crates/*/src/lib.rs, src-tauri/src/lib.rs",
+      "trigger": "on compile",
+      "effect": "blocks",
+      "enforces": "#![forbid(unsafe_code)] in all 4 crates (core, vault, store, app).",
+      "paths": [
+        "crates/",
+        "src-tauri/"
+      ]
+    },
+    {
+      "id": "g6",
+      "mechanism": "written-rule",
+      "source": "docs/roadmaps/rentbook/decisions.md (horizon 1 gates)",
+      "trigger": "phase verification",
+      "effect": "requires",
+      "enforces": "cargo build, cargo test --workspace, cargo clippy --workspace --all-targets -- -D warnings and cargo fmt --check pass, plus ui typecheck, vitest and build.",
+      "paths": [],
+      "command": "cargo clippy --workspace --all-targets -- -D warnings; cargo fmt --check; cargo test --workspace; cd ui && npm run typecheck && npm test && npm run build"
+    },
+    {
+      "id": "g7",
+      "mechanism": "written-rule",
+      "source": "crates/rentbook-core/Cargo.toml / decisions.md horizon 1",
+      "trigger": "always (design rule)",
+      "effect": "blocks",
+      "enforces": "rentbook-core normal deps are only thiserror and time; no Tauri, SQLite, network or crypto deps (hashing stays in rentbook-vault).",
+      "paths": [
+        "crates/rentbook-core/"
+      ]
+    },
+    {
+      "id": "g8",
+      "mechanism": "written-rule",
+      "source": "docs/adr/0002-leases-never-end-automatically.md",
+      "trigger": "always (design rule)",
+      "effect": "blocks",
+      "enforces": "Leases never end automatically.",
+      "paths": [
+        "crates/rentbook-core/src/leasing/"
+      ]
+    },
+    {
+      "id": "g9",
+      "mechanism": "written-rule",
+      "source": "docs/roadmaps/rentbook/decisions.md (horizon 1)",
+      "trigger": "phase verification",
+      "effect": "requires",
+      "enforces": "Every in-scope invariant gets a unit test named with its INV id (used: inv_d2–inv_d10, inv_s1–inv_s21; next free INV-D11, INV-S22; INV-D1 reserved), and fixtures use invented data only.",
+      "paths": []
+    },
+    {
+      "id": "g10",
+      "mechanism": "written-rule",
+      "source": "crates/rentbook-store/src/migrations/mod.rs",
+      "trigger": "on cargo test --workspace",
+      "effect": "requires",
+      "enforces": "Store migrations are registered in static MIGRATIONS: [Migration; 8] (versions 2–9 via include_str!); migration 0010 must bump the array length and be applied to old vaults and imports.",
+      "paths": [
+        "crates/rentbook-store/src/migrations/"
+      ]
+    },
+    {
+      "id": "g11",
+      "mechanism": "written-rule",
+      "source": "docs/roadmaps/rentbook/decisions.md (horizon 1/2)",
+      "trigger": "always",
+      "effect": "blocks",
+      "enforces": "No phase pushes to a remote; push only when the user explicitly asks.",
+      "paths": []
+    }
+  ],
+  "requiredMaterials": [
+    {
+      "name": "A copy of the real vault folder",
+      "kind": "dataset",
+      "whyNeeded": "Migration 0010 merges duplicates for good at the next unlock, and the app has no backup command; the copy is the only way back.",
+      "acquisitionNote": "Before the first unlock with a build containing migration 0010 (development runs included), close the app, copy the whole app data folder elsewhere, and check that `diff -r <vault folder> <copy>` prints nothing. Needed by: merge-duplicate-documents."
+    }
+  ],
+  "phases": [
+    {
+      "id": "keep-documents-on-draft-discard",
+      "order": 0,
+      "name": "Change draft discard to keep its documents",
+      "goal": "Discarding a draft lease removes only the Links to that lease. Every Document stays, and one left with no Links becomes an Unlinked document that still opens.",
+      "rationale": "Today, discarding a draft lease deletes any file that was filed only under that lease. Once stored files can be linked to leases, that would silently destroy files the landlord meant to keep. This is one small slice across the core rule and the discard command, so it is one phase.",
+      "filesAffected": [
+        "crates/rentbook-core/src/documents/application/use_cases.rs",
+        "src-tauri/src/commands/leases.rs",
+        "src-tauri/tests/documents_commands.rs"
+      ],
+      "changes": [
+        "Change remove_lease_documents to remove the Links to the lease and save each Document, never delete one, and return nothing instead of a list of blob addresses (a blob is the encrypted file on disk)",
+        "Remove the blob-deletion loop from discard_lease_in and switch it from with_store_and_blobs to with_store; keep the Link removal in the same transaction as the discard so a later lease reusing the id inherits no documents",
+        "Update the doc comments on both functions to the new rule",
+        "Rewrite the core tests inv_d5_discarded_lease_leaves_no_dangling_document and inv_d5_lease_documents_sharing_one_blob_release_it_once: the Document stays, has no Link to the lease, and keeps its other Links. Rewrite the second one so it no longer stores two Documents for one file, because the next uploads change forbids that",
+        "Rewrite the command test inv_d5_discarding_a_draft_lease_removes_its_documents_and_their_file: after the discard the Document is listed by the Unlinked filter, its blob file exists and view_document returns its bytes"
+      ],
+      "boundedContext": "Documents",
+      "layer": "cross-cutting",
+      "blastRadius": "small",
+      "inputs": [
+        "remove_lease_documents and Document::remove_links_to in rentbook-core",
+        "discard_lease_in in src-tauri/src/commands/leases.rs",
+        "Confirmed decision: discarding a draft lease keeps its documents as Unlinked"
+      ],
+      "expectedResult": "Discarding a draft lease leaves its Documents stored, viewable and listed as Unlinked, proven by the rewritten inv_d5 tests",
+      "dependsOn": [],
+      "guardNotes": [
+        "g5: no unsafe code is added.",
+        "g6: all Rust gates (build, test, clippy with -D warnings, fmt) and ui gates (typecheck, vitest, build) pass before the phase is done.",
+        "g7: only plain Rust is added to rentbook-core; no new dependency and no hashing there.",
+        "g9: the rewritten tests keep their inv_d5 prefix and use invented data."
+      ],
+      "compensation": "Revert the commit; no schema change. Documents already kept as Unlinked stay and can be deleted on the Documents page.",
+      "rubric": [
+        {
+          "id": "documents-survive-discard",
+          "label": "The file survives and still opens",
+          "ruleStatement": "After a draft lease is discarded, a file that was filed only under it must still be stored, listed and readable. 10: no reviewer could ask for more; 8: a competent, complete implementation; 8: the lowest acceptable.",
+          "passCriteria": [
+            "The command test whose name starts with inv_d5 in src-tauri/tests/documents_commands.rs attaches a viewable file to a draft lease only, calls discard_lease_in, and passes",
+            "That test checks three things after the discard: browse_documents_in with unlinked_only = true returns the same document id, blob_files() still has one file, and view_document_in returns the original bytes",
+            "The same or a neighbouring test covers two documents on one draft lease, and both are still listed afterwards"
+          ],
+          "failureExamples": [
+            "The test only asserts that the lease's list is empty, so it would also pass if the document had been deleted",
+            "The database row is kept but the old blob-removal loop still runs, so the document is listed but opening it says the file is not available"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "only-that-lease-link-goes",
+          "label": "Only the discarded lease's Link is removed",
+          "ruleStatement": "Discarding must remove the Link to that lease from every Document and change nothing else about those Documents. 10: no reviewer could ask for more; 8: a competent, complete implementation; 8: the lowest acceptable.",
+          "passCriteria": [
+            "A core inv_d5 test discards lease 1 with a Document linked to lease 1 and tenant 1, and asserts the remaining links equal exactly the tenant Link",
+            "A test shows that a Document linked to another lease, or to a tenant, property or unit with the same number as the discarded lease, keeps that Link",
+            "Both core inv_d5 tests still exist with their inv_d5 prefix and assert Documents are kept; neither asserts a released blob address",
+            "The rewritten test that used to attach the same bytes to one lease twice does not need two Documents on one blob to pass, because the later record-upload phase makes that impossible"
+          ],
+          "failureExamples": [
+            "Links are matched by id only, so discarding lease 1 also unfiles the Document from tenant 1",
+            "The second inv_d5 test is deleted because it no longer makes sense as written, instead of being rewritten"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "same-transaction-and-id-reuse",
+          "label": "The discard and the unlinking succeed or fail together",
+          "ruleStatement": "Removing the lease and removing its Links must be one database transaction, so a later lease that reuses the id starts with no documents. 10: no reviewer could ask for more; 8: a competent, complete implementation; 8: the lowest acceptable.",
+          "passCriteria": [
+            "In discard_lease_in, the calls that discard the lease and remove its Links are inside the same on_leases closure",
+            "A test discards a draft lease with a document, drafts a new lease that gets the same id, and list_documents_in for that lease returns an empty list",
+            "A refused discard (for example, a lease that is already signed) leaves its document linked to the lease, shown by a test"
+          ],
+          "failureExamples": [
+            "The Links are removed in a second store call after the discard commits, so a failure between the two leaves the old Link for the next lease with that id",
+            "The refused-discard case is assumed and never tested"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "layer-and-dead-code",
+          "label": "The rule stays in the core and no blob code is left behind",
+          "ruleStatement": "The keep-the-Document rule must live in rentbook-core, and the discard command must no longer know about blob files. 10: no reviewer could ask for more; 8: a competent, complete implementation; 7: the lowest acceptable.",
+          "passCriteria": [
+            "remove_lease_documents in rentbook-core returns Result<(), AppError> and contains no call to documents.delete or address_in_use",
+            "discard_lease_in uses with_store, and neither `blobs` nor `has_links` appears in its body",
+            "The doc comments on remove_lease_documents and discard_lease_in say documents are kept and unlinked; neither still says documents or files are removed",
+            "delete_document still removes the blob of a deleted Document: the existing delete tests in src-tauri/tests/documents_commands.rs pass without weakened assertions"
+          ],
+          "failureExamples": [
+            "The command decides which Documents to keep by checking their links itself, so the rule is now in the Tauri layer",
+            "The function returns an always-empty list of addresses and the old loop stays, hiding that no file is ever released"
+          ],
+          "minScore": 7
+        }
+      ],
+      "healerHint": "The most likely failure is a rewritten inv_d5 command test that only checks the lease's list is empty; make it also browse with unlinked_only and read the bytes back through view_document_in."
+    },
+    {
+      "id": "unlink-on-record-tabs",
+      "order": 1,
+      "name": "Replace Delete with Unlink on record tabs",
+      "goal": "On a property, unit, lease or tenant Documents tab, the landlord can remove a Document from that record only. The Document, its other Links and its file stay. Delete remains only on the Documents page.",
+      "rationale": "A file can belong to several records, so deleting it from one record's tab would remove it from all of them. The tab needs an action that only takes the file off this record, and it must exist before files start being shared between records. It is one slice from rule to button.",
+      "filesAffected": [
+        "crates/rentbook-core/src/documents/application/use_cases.rs",
+        "crates/rentbook-core/src/documents/application/mod.rs",
+        "crates/rentbook-core/src/application/contract.rs",
+        "src-tauri/src/commands/documents.rs",
+        "src-tauri/build.rs",
+        "src-tauri/src/lib.rs",
+        "src-tauri/capabilities/default.json",
+        "src-tauri/tests/commands.rs",
+        "src-tauri/tests/documents_commands.rs",
+        "ui/src/ipc/contract.ts",
+        "ui/src/screens/DocumentsPanel.tsx",
+        "ui/src/screens/DocumentsPanel.test.tsx",
+        "src-tauri/permissions/autogenerated/unlink_document.toml",
+        "ui/src/styles/components/documents.css"
+      ],
+      "changes": [
+        "Add an unlink_document use case: load the Document or return DocumentNotFound, call the existing remove_links_to for the given record, save. Do not require the record to exist, and treat an already-missing Link as success with no change",
+        "Add an unlink_document command taking document_id, kind and entity_id that returns the updated DocumentDto and never touches blob files, and register it everywhere commands are listed; commit the permission file the build generates for it",
+        "Add unlink_document and its argument keys (documentId, kind, entityId) to contract.ts",
+        "Replace the Delete button and its confirmation in DocumentsPanel with an Unlink button that calls unlink_document and reloads; close the viewer if that Document was open",
+        "Add an inv_d11 case to the shared contract suite (contract.rs, run on both the in-memory and SQLite repositories): unlinking removes only the chosen Link, and removing the last one leaves an Unlinked document",
+        "Add command tests for blob and other Links surviving, a missing Link, and an unknown Document; rewrite the two panel delete tests to Unlink and assert delete_document is never called",
+        "Remove the .documents-confirm style rule, unused once the delete confirmation is gone"
+      ],
+      "boundedContext": "Documents",
+      "layer": "cross-cutting",
+      "blastRadius": "medium",
+      "inputs": [
+        "Document::remove_links_to, already safe to repeat",
+        "Shared DocumentsPanel used by all four record kinds",
+        "Shared repository test suite unit_of_work_contract!",
+        "Decided rule: record tabs offer Unlink only"
+      ],
+      "expectedResult": "An Unlink button on every record's Documents tab that removes just that Link and keeps the Document",
+      "dependsOn": [],
+      "guardNotes": [
+        "g1: the panel only sends the command and shows the reloaded list; the rule is in Rust.",
+        "g2: unlink_document is added to build.rs COMMANDS, lib.rs generate_handler! and capabilities/default.json, and the pinned count goes to 38, all in this phase.",
+        "g4: unlink_document enters contract.ts with keys matching the camelCased Rust parameters in the same phase; ERROR_KINDS is unchanged because existing error kinds are reused.",
+        "g5: no unsafe code is added.",
+        "g6: all Rust gates (build, test, clippy with -D warnings, fmt) and ui gates (typecheck, vitest, build) pass before the phase is done.",
+        "g7: only plain Rust is added to rentbook-core; no new dependency and no hashing there.",
+        "g9: the rule is tested as INV-D11, the next free number, with invented data."
+      ],
+      "compensation": "Revert the commit to bring back Delete on the tabs; no schema change. Links already removed must be added again by hand.",
+      "rubric": [
+        {
+          "id": "unlink-removes-one-link-only",
+          "label": "Unlink takes the file off one record and nothing else",
+          "ruleStatement": "Unlinking must remove exactly the chosen Link and leave the Document, its other Links and its blob file in place. 10: no reviewer could ask for more; 8: a competent, complete implementation; 8: the lowest acceptable.",
+          "passCriteria": [
+            "A command test links one Document to two records, unlinks it from one, and checks that the first record's list is empty, the second still lists the same id, blob_files() still has one file and view_document_in returns the bytes",
+            "A command test unlinks a Document's last Link and then finds its id with browse_documents_in and unlinked_only = true",
+            "unlink_document_in contains no call on blobs (it uses with_store, not with_store_and_blobs)",
+            "A test unlinks from one record kind while the Document is also linked to another kind with the same numeric id, and the second Link stays"
+          ],
+          "failureExamples": [
+            "The last Link is removed through the existing delete path, so the Document disappears instead of becoming Unlinked",
+            "Every test uses a Document with one Link, so removing all its Links by mistake would still pass"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "unlink-edge-answers",
+          "label": "Repeats and unknown input get clear answers",
+          "ruleStatement": "Unlink must be safe to repeat, must not need the record to exist, and must refuse an unknown Document or record kind with an existing error kind. 10: no reviewer could ask for more; 8: a competent, complete implementation; 7: the lowest acceptable.",
+          "passCriteria": [
+            "A test unlinks the same Document and record twice; both calls succeed and the second changes nothing",
+            "A test unlinks from a record id that is not on file and gets success, not UnknownLinkedEntity",
+            "A test with an unknown document id gets ErrorKind::DocumentNotFound, and one with kind \"vendor\" gets ErrorKind::Validation",
+            "unlink_document is included in the tests that check refusal texts contain no ids or paths and that a locked vault refuses the call"
+          ],
+          "failureExamples": [
+            "The use case copies attach_document and checks that the record exists, so a Link to a missing record can never be removed",
+            "The unknown Document case returns success because remove_links_to is simply skipped"
+          ],
+          "minScore": 7
+        },
+        {
+          "id": "both-repositories",
+          "label": "The rule holds in memory and in SQLite",
+          "ruleStatement": "INV-D11 must be proven by one shared contract case that really runs on both repositories. 10: no reviewer could ask for more; 8: a competent, complete implementation; 7: the lowest acceptable.",
+          "passCriteria": [
+            "crates/rentbook-core/src/application/contract.rs has a public case whose name starts with inv_d11, and that name is in the unit_of_work_contract! case list",
+            "`cargo test --workspace inv_d11` lists that case once from rentbook-core and once from rentbook-store's unit_of_work_contract test",
+            "The case reads the Document back in a new run after the unlink commits, and covers both one of two Links removed and the last Link removed"
+          ],
+          "failureExamples": [
+            "The function is written but not added to the macro list, so it compiles and never runs",
+            "The case checks the changed Document inside the same run, so a repository that fails to commit the removed Link would pass"
+          ],
+          "minScore": 7
+        },
+        {
+          "id": "record-tab-actions",
+          "label": "Record tabs offer Unlink and cannot delete a Document",
+          "ruleStatement": "On a record tab, the landlord must be able to unlink a Document and must have no way to delete it. 10: no reviewer could ask for more; 8: a competent, complete implementation; 8: the lowest acceptable.",
+          "passCriteria": [
+            "In DocumentsPanel.test.tsx, clicking Unlink calls unlink_document with { documentId, kind, entityId } for the tab's own record, then list_documents runs again and the row is gone",
+            "The test that replaced the two delete tests asserts delete_document is never called and no button named Delete is present",
+            "A test opens a document in the viewer, unlinks that same document, and the viewer closes",
+            "A test rejects unlink_document, and the panel passes the refusal text to onRefusal while the row stays in the list",
+            "`grep -rn \"documents-confirm\" ui/src` returns nothing, and Delete is still on each Documents page tile"
+          ],
+          "failureExamples": [
+            "The viewer stays open on a Document that is no longer in the list",
+            "The row is removed from the screen before the command answers, so a refused unlink looks successful"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "layer-boundary-and-contract",
+          "label": "Each layer does its own part and the command is fully wired",
+          "ruleStatement": "The unlink rule must be in rentbook-core, the command must only translate input and output, and every place that lists commands must agree. 10: no reviewer could ask for more; 8: a competent, complete implementation; 7: the lowest acceptable.",
+          "passCriteria": [
+            "The unlink_document use case in rentbook-core loads, calls remove_links_to and saves; the Tauri function holds no link logic and no SQL",
+            "The file crates/rentbook-core/Cargo.toml is unchanged",
+            "`cargo test -p rentbook-app registered_declared_and_permitted_commands_are_the_same_list` passes (or the same test under `cargo test --workspace`) with the pinned count at 38",
+            "src-tauri/permissions/autogenerated/unlink_document.toml is committed, like the file every other command has",
+            "The result type in ui/src/ipc/contract.ts is DocumentDto, matching the Rust return type"
+          ],
+          "failureExamples": [
+            "The generated permission file is left untracked, so the next checkout starts with a dirty tree",
+            "contract.ts says the result is void while Rust returns a DocumentDto; no test notices because result types are not checked automatically"
+          ],
+          "minScore": 7
+        }
+      ],
+      "healerHint": "The most likely failure is an inv_d11 case that is not in the unit_of_work_contract! list and so never runs; add it there and confirm it appears in both test binaries."
+    },
+    {
+      "id": "link-stored-file-on-record-upload",
+      "order": 2,
+      "name": "Change record uploads to link stored files",
+      "goal": "Uploading a file to a record when the exact same bytes are already stored links the existing Document to that record instead of making a second Document, and the landlord is told so.",
+      "rationale": "Today, uploading the same file to two records creates two entries for one file, against the rule that one file is one document. Uploads must stop creating copies before the database can forbid them. The result shape changes from rule to screen, so this is one slice across layers. It waits for the discard and Unlink steps because, until then, discarding a draft or deleting from one record's tab could destroy a file other records use.",
+      "filesAffected": [
+        "crates/rentbook-core/src/documents/domain/document.rs",
+        "crates/rentbook-core/src/documents/application/use_cases.rs",
+        "crates/rentbook-core/src/documents/application/mod.rs",
+        "crates/rentbook-core/src/application/contract.rs",
+        "src-tauri/src/commands/documents.rs",
+        "src-tauri/tests/documents_commands.rs",
+        "crates/rentbook-store/tests/document_repository.rs",
+        "ui/src/ipc/contract.ts",
+        "ui/src/screens/BatchUploadReport.tsx",
+        "ui/src/screens/DocumentsScreen.tsx",
+        "ui/src/screens/DocumentsPanel.tsx",
+        "ui/src/screens/DocumentsScreen.upload.test.tsx",
+        "ui/src/screens/DocumentsPanel.test.tsx"
+      ],
+      "changes": [
+        "Add Document::link_to(link), which adds the Link only if absent and returns whether anything changed",
+        "In attach_document's record branch, after checking the record exists, call find_by_address; when a Document is found, link it and save it, keeping its id, name and added date. Leave the Unlinked branch refusing with AlreadyStored",
+        "Return the Document id, the stored Document's name and an outcome (saved, linked, or already on this record) from the use case, and {documentId, originalName, outcome} from the command, where originalName is the stored Document's name; keep the order size check, record check, blob write, save",
+        "Change the attach_document result in contract.ts, then count linked and already-here files apart from saved and refused in the batch report, and show the same message in DocumentsPanel, naming the stored file (for example 'Already stored as scan.pdf, now linked')",
+        "Add an inv_d12 domain test and shared contract-suite case proving a Document has at most one Link per record on both repositories; add an inv_d13 core test that a record upload of stored bytes creates no second Document",
+        "Rewrite, do not delete, the tests that expect copies: inv_d4_blob_released_only_when_unreferenced, inv_d7_refusal_names_the_oldest_document_sharing_the_file and a_record_upload_of_stored_bytes_is_still_accepted in core; inv_s19, a_record_upload_of_already_stored_bytes_still_succeeds and inv_d4_a_shared_file_stays_until_its_last_document_is_deleted in the command tests",
+        "Adapt the attach helpers in the command and store tests, and the fake upload replies in the ui tests, to the new result"
+      ],
+      "boundedContext": "Documents",
+      "layer": "cross-cutting",
+      "blastRadius": "medium",
+      "inputs": [
+        "DocumentRepository::find_by_address, which returns the oldest Document for the bytes",
+        "Batch upload report and shared DocumentsPanel",
+        "Confirmed decision: record uploads link, Unlinked uploads stay refused",
+        "Unlink on record tabs, from the earlier phase"
+      ],
+      "expectedResult": "Record uploads of already-stored bytes that return the existing Document's id and are reported as linked, with no new Document or blob file",
+      "dependsOn": [
+        "keep-documents-on-draft-discard",
+        "unlink-on-record-tabs"
+      ],
+      "guardNotes": [
+        "g1: the outcome is decided in Rust; the UI only counts and words the outcomes it receives.",
+        "g2: no command is added or removed, so the count stays 38.",
+        "g4: attach_document keeps its name and argument keys; its result type, which no test checks automatically, is updated by hand; ERROR_KINDS is unchanged because existing error kinds are reused.",
+        "g5: no unsafe code is added.",
+        "g6: all Rust gates (build, test, clippy with -D warnings, fmt) and ui gates (typecheck, vitest, build) pass before the phase is done.",
+        "g7: only plain Rust is added to rentbook-core; no new dependency and no hashing there.",
+        "g9: new rules are tested as INV-D12 and INV-D13; rewritten tests keep their inv_d4, inv_d7 and inv_s19 names."
+      ],
+      "compensation": "Revert the commit while the unique-address migration is not yet applied; after it is, record uploads must keep linking or they will fail. Links already added stay valid.",
+      "rubric": [
+        {
+          "id": "one-document-per-upload",
+          "label": "A repeat upload reuses the stored Document",
+          "ruleStatement": "A record upload of bytes that are already stored must return the existing Document and create neither a second Document nor a second blob file. 10: no reviewer could ask for more; 8: a competent, complete implementation; 8: the lowest acceptable.",
+          "passCriteria": [
+            "An inv_d13 core test uploads the same bytes to a tenant and then a property, gets the same id both times, and finds exactly one Document linked to both",
+            "A command test uploads the same bytes under a different file name; the stored Document keeps its id, original name and added date, and blob_files() has one file",
+            "A command test uploads to a record a file that is stored as an Unlinked document; the returned id is that Document and the Unlinked filter no longer lists it",
+            "The next document id is unchanged after a linked upload, shown by a test",
+            "inv_s19, both inv_d4 tests and inv_d7_refusal_names_the_oldest_document_sharing_the_file still exist under those names and assert one Document per file"
+          ],
+          "failureExamples": [
+            "The second upload's file name overwrites the stored name, so the Document is renamed under every other record",
+            "Only a Document with Links is tested, so an Unlinked one that gets its first Link from an upload is never covered"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "outcome-is-truthful",
+          "label": "The reported outcome matches what happened",
+          "ruleStatement": "The three outcomes (saved, linked, already on this record) must be decided in Rust and returned with the stored Document's own name. 10: no reviewer could ask for more; 8: a competent, complete implementation; 8: the lowest acceptable.",
+          "passCriteria": [
+            "Command tests cover all three outcomes: new bytes, stored bytes on another record, and stored bytes on the same record twice",
+            "In the linked and already-here tests the uploaded name differs from the stored one, and originalName in the result is the stored name",
+            "A test serialises the result and checks its keys are exactly documentId, originalName and outcome, and checks the text of each outcome value",
+            "The already-on-this-record case leaves exactly one Link to that record"
+          ],
+          "failureExamples": [
+            "originalName echoes the uploaded file's name, which looks right in tests that reuse the same name for both uploads",
+            "Uploading to the same record twice is reported as linked, because the result of link_to is ignored"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "link-once-on-both-repositories",
+          "label": "A Document has at most one Link per record",
+          "ruleStatement": "Document::link_to must add a Link only once, and this must hold after saving and reloading in both repositories. 10: no reviewer could ask for more; 8: a competent, complete implementation; 8: the lowest acceptable.",
+          "passCriteria": [
+            "An inv_d12 unit test on Document calls link_to twice with the same Link: the first call returns that something changed, the second that nothing did, and links() has one entry",
+            "The same test shows that two record kinds with the same number count as two different Links",
+            "An inv_d12 case is in the unit_of_work_contract! list and `cargo test --workspace inv_d12` runs it for both rentbook-core and rentbook-store"
+          ],
+          "failureExamples": [
+            "link_to compares only entity_id, so a Document on unit 1 cannot be linked to lease 1",
+            "The duplicate check is in the use case instead of on Document, so the later link_document command could add a repeat"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "refusals-unchanged",
+          "label": "Existing refusals and their order stay the same",
+          "ruleStatement": "Uploads that were refused before must still be refused, and a refused upload must leave no new file. 10: no reviewer could ask for more; 8: a competent, complete implementation; 8: the lowest acceptable.",
+          "passCriteria": [
+            "An Unlinked upload of stored bytes is still refused with ErrorKind::DocumentAlreadyStored carrying the existing document id",
+            "An upload of already-stored bytes to a record that is not on file is refused with ErrorKind::UnknownLinkedEntity, and the existing Document's Links are unchanged",
+            "The oversize and unknown-record tests (inv_d3, inv_d2) still pass with their no-file assertions",
+            "The order in attach_document_in is still: size check, record check, blob write, save"
+          ],
+          "failureExamples": [
+            "The lookup by address runs before the record check, so a stored file is linked to a record that does not exist",
+            "The already-stored refusal is removed along with the old copy behaviour, so Unlinked uploads lose See existing"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "landlord-sees-linked-files",
+          "label": "Both upload screens tell the landlord what happened",
+          "ruleStatement": "The batch report and the record tab must show linked and already-here files apart from saved and refused ones, naming the stored file. 10: no reviewer could ask for more; 8: a competent, complete implementation; 7: the lowest acceptable.",
+          "passCriteria": [
+            "A test in DocumentsScreen.upload.test.tsx drops a batch with one saved, one linked, one already-here and one refused file, and checks four separate counts in the Upload report",
+            "That report shows the stored file's name for the linked file, not only a count",
+            "A test in DocumentsPanel.test.tsx uploads a file whose result is linked and finds a message containing the stored name; a plain saved upload shows no such message",
+            "A test shows the panel's message goes away when the next upload starts or the panel switches to another record",
+            "The fake upload replies in both test files use the new { documentId, originalName, outcome } shape, not a DocumentDto or a bare number"
+          ],
+          "failureExamples": [
+            "uploadEach still counts every answered call as saved, so a linked file is announced as 1 file saved",
+            "The panel message from one unit is still on screen after the landlord opens another unit"
+          ],
+          "minScore": 7
+        },
+        {
+          "id": "layer-boundary-for-outcome",
+          "label": "Only Rust decides the outcome",
+          "ruleStatement": "The choice between saving and linking must be made in rentbook-core; the command maps it and the UI only words and counts it. 10: no reviewer could ask for more; 8: a competent, complete implementation; 7: the lowest acceptable.",
+          "passCriteria": [
+            "The decision (find_by_address, then link_to) is in the core attach_document use case, and attach_document_in has no branch that looks up or links an existing Document",
+            "The outcome type in rentbook-core has no serde derive or JSON text; the camelCase shape is defined in src-tauri/src/commands/documents.rs",
+            "The UI compares no file names or ids to work out whether a file was already stored",
+            "The stored name returned by the command comes from the same transaction that linked the Document, not from a second store call"
+          ],
+          "failureExamples": [
+            "serde is added to rentbook-core so the outcome can be returned directly",
+            "The command calls find_by_address again after attaching to get the name, so the rule is spread over two layers"
+          ],
+          "minScore": 7
+        }
+      ],
+      "healerHint": "The most likely failure is returning or showing the uploaded file's name instead of the stored one; give the two uploads different names in every linked test and take originalName from the loaded Document."
+    },
+    {
+      "id": "merge-duplicate-documents",
+      "order": 3,
+      "name": "Remove duplicate documents and block new ones",
+      "goal": "Migration 0010 merges existing Documents that share one blob address into the oldest one with all their Links, then makes the database refuse a second Document with the same address.",
+      "rationale": "Vaults already in use can hold several entries for one file, made before uploads learned to link. They are merged once, when the vault is next unlocked, and a database rule (a unique index) stops duplicates coming back. The merge cannot be undone, so it is its own phase. It waits for Unlink on record tabs, because a merged file can belong to several records at once.",
+      "filesAffected": [
+        "crates/rentbook-store/src/migrations/0010_one_document_per_file.sql",
+        "crates/rentbook-store/src/migrations/mod.rs",
+        "crates/rentbook-store/tests/document_merge_migration.rs",
+        "crates/rentbook-store/tests/document_repository.rs",
+        "crates/rentbook-store/tests/lease_repository.rs",
+        "crates/rentbook-store/tests/ledger_repository.rs",
+        "crates/rentbook-core/src/application/unit_of_work.rs",
+        "crates/rentbook-core/src/application/contract.rs",
+        "crates/rentbook-core/src/documents/application/ports.rs",
+        "crates/rentbook-core/src/documents/application/use_cases.rs"
+      ],
+      "changes": [
+        "Before any build containing migration 0010 unlocks the real vault, including a development run (it uses the same app data folder), stop and have the user close the app, copy the whole vault folder and confirm the copy exists; automated tests use temporary vaults only",
+        "Write 0010 as plain SQL without BEGIN or COMMIT: for each blob_address pick the survivor by earliest added_at, then lowest id; copy the missing Links to it without repeats and in a fixed order; delete the other Documents' Links, then those Documents",
+        "After the merge, replace the index documents_document_by_blob with a unique index on blob_address",
+        "Register version 10 in MIGRATIONS and raise the array length to 9; update the tests that list applied versions in lease_repository.rs and ledger_repository.rs",
+        "Test the upgrade from a version-9 vault (migrations()[..8]) with three or more copies, overlapping Links, same-day ties, an Unlinked copy and unaffected Documents: the survivor keeps its id, name and date, no Link is lost, repeated or left pointing at a removed Document, and its blob still opens",
+        "Test a vault with no duplicates, a fresh vault, a second unlock, and an export made at version 9 with duplicates that is imported and unlocked; check only Documents and Links there, because exports carry no blob files",
+        "Make the in-memory repository's save return Storage when another Document holds the address, and add an inv_d13 contract-suite case so both repositories refuse it",
+        "Rewrite the store tests an_address_stays_in_use_until_every_document_sharing_it_is_deleted and find_by_address_names_the_oldest_copy to the one-Document rule; the oldest-copy check moves to the migration test",
+        "Update the doc comments on save and find_by_address in ports.rs, and any core test that still saves two Documents at one address directly"
+      ],
+      "boundedContext": "Documents",
+      "layer": "infrastructure",
+      "blastRadius": "medium",
+      "inputs": [
+        "Schema version 9 and its migration runner, which runs at unlock in one transaction",
+        "EXTERNAL: A copy of the real vault folder, made by the user with the app closed",
+        "Decided merge rule: earliest added_at, then lowest id, with all Links combined",
+        "Record uploads that no longer create copies, from the earlier phase"
+      ],
+      "expectedResult": "Migration 0010, which leaves exactly one Document per stored file with every Link kept and refuses new duplicates",
+      "dependsOn": [
+        "unlink-on-record-tabs",
+        "link-stored-file-on-record-upload"
+      ],
+      "guardNotes": [
+        "g5: no unsafe code is added.",
+        "g6: all Rust gates (build, test, clippy with -D warnings, fmt) and ui gates (typecheck, vitest, build) pass before the phase is done.",
+        "g7: the in-memory repository change is plain Rust; no dependency is added to rentbook-core.",
+        "g9: the unique-address rule is tested as INV-D13 on both repositories, with invented data.",
+        "g10: 0010 is registered through include_str! as version 10, the array length becomes 9, and old vaults and imports are tested."
+      ],
+      "compensation": "Merged rows cannot be split again and an older app refuses a version-10 vault. Copy the real vault folder before its first unlock with this build; restoring that copy with the older build is the full undo. To drop only the rule, add a later migration that makes the index non-unique.",
+      "rubric": [
+        {
+          "id": "merge-loses-nothing",
+          "label": "Merging keeps the right Document and every Link",
+          "ruleStatement": "After the upgrade, each blob address must have one Document, the oldest, holding every Link its copies had, once each. 10: no reviewer could ask for more; 8: a competent, complete implementation; 9: the lowest acceptable.",
+          "passCriteria": [
+            "A test in crates/rentbook-store/tests/document_merge_migration.rs builds a vault with migrations()[..8], adds three or more Documents on one address with overlapping Links, then unlocks it with migrations()",
+            "The test includes copies added on the same day and an oldest copy that does not have the lowest id, and the survivor is the earliest added_at, then the lowest id",
+            "The survivor keeps its id, original name and added date, and its Links equal the union with no repeats, compared as a full list in a fixed order",
+            "An Unlinked oldest copy receives the Links of the newer ones, shown by a test",
+            "The test counts zero rows in documents_link whose document_id has no row in documents_document, and the survivor's file still opens from the blob store",
+            "Documents that had no copy are equal before and after, Links included"
+          ],
+          "failureExamples": [
+            "The survivor is chosen by lowest id only, which passes because the test adds copies in date order",
+            "Two removed copies share a Link that the survivor lacks, and it is inserted twice because each copy is compared only with the survivor"
+          ],
+          "minScore": 9
+        },
+        {
+          "id": "upgrade-succeeds-on-every-vault",
+          "label": "The vault always unlocks after the upgrade",
+          "ruleStatement": "Migration 0010 must apply cleanly to every state a real vault can be in, because a failed migration blocks unlocking. 10: no reviewer could ask for more; 8: a competent, complete implementation; 8: the lowest acceptable.",
+          "passCriteria": [
+            "Tests cover a vault with no Documents, one with Documents but no copies, one with several groups of copies, and a newly created vault",
+            "A second lock and unlock after the upgrade changes no row, and schema_migrations has version 10 exactly once",
+            "A test exports a version-9 vault with copies, imports it into an empty folder, unlocks it, and finds the merged Documents and Links; it does not expect the files themselves to open, because exports do not carry blob files",
+            "0010_one_document_per_file.sql contains no BEGIN, COMMIT or ROLLBACK",
+            "The version lists in lease_repository.rs and ledger_repository.rs expect 1 to 10"
+          ],
+          "failureExamples": [
+            "The unique index is created before the copies are deleted, so only vaults without copies can be unlocked",
+            "The import test imports an export made after the merge, so an old export with copies is never tried"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "real-vault-copied-first",
+          "label": "The real vault was copied before this build opened it",
+          "ruleStatement": "The merge cannot be undone, so a complete copy of the real vault folder must exist before any build with migration 0010 unlocks it. 10: no reviewer could ask for more; 8: a competent, complete implementation; 9: the lowest acceptable.",
+          "passCriteria": [
+            "The user gives the path of the copy; `ls` shows it is outside the app data folder (app.rentbook.desktop) and holds non-empty rentbook.db and rentbook.keyfile files, plus the blobs folder if the original has one",
+            "With the app closed and before the first unlock with this build, `diff -r <vault folder> <copy>` prints nothing and exits 0",
+            "If there is no real vault, `ls` of the app data folder shows no rentbook.db, and the two checks above do not apply",
+            "`grep -rn app_data_dir crates src-tauri/tests` returns nothing, so no automated test can open the real vault"
+          ],
+          "failureExamples": [
+            "Only rentbook.db is copied; without rentbook.keyfile the copy cannot be unlocked",
+            "`npm run tauri:dev` is run to try the change first, and it upgrades the real vault because it uses the same folder"
+          ],
+          "minScore": 9
+        },
+        {
+          "id": "duplicates-refused-in-both",
+          "label": "Both repositories refuse a second Document for one file",
+          "ruleStatement": "Saving a different Document at an address already in use must fail the same way in memory and in SQLite, and saving the same Document again must still work. 10: no reviewer could ask for more; 8: a competent, complete implementation; 8: the lowest acceptable.",
+          "passCriteria": [
+            "An inv_d13 case is in the unit_of_work_contract! list, and `cargo test --workspace inv_d13` runs it for both rentbook-core and rentbook-store",
+            "The case expects a Storage error for a second id at the same address, and shows the first Document is unchanged afterwards",
+            "The case re-saves the first Document with a changed Link and succeeds",
+            "The case shows that after the first Document is deleted, a new one can use its address",
+            "In the upgraded vault, sqlite_master lists a unique index on documents_document(blob_address) and no index named documents_document_by_blob that is not unique"
+          ],
+          "failureExamples": [
+            "The in-memory check also finds the Document being saved, so every unlink or link of an existing Document fails",
+            "The in-memory check reads only committed rows, so two Documents with one address saved in the same run are accepted there but refused by SQLite"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "infrastructure-layer-only",
+          "label": "The merge stays in the storage layer",
+          "ruleStatement": "The one-time merge and the unique rule must be in rentbook-store, with no migration code in the domain and no change in the vault crate. 10: no reviewer could ask for more; 8: a competent, complete implementation; 8: the lowest acceptable.",
+          "passCriteria": [
+            "The merge is plain SQL in 0010_one_document_per_file.sql, registered with include_str! as version 10 in an array of length 9; no Rust code merges Documents at unlock",
+            "`git diff --name-only` for this phase lists nothing under crates/rentbook-vault/src, crates/rentbook-core/src/documents/domain, src-tauri/src or ui/src",
+            "0008_documents.sql and the other existing migration files are unchanged",
+            "The two rewritten tests in crates/rentbook-store/tests/document_repository.rs are still there and test the one-Document rule; neither was only deleted"
+          ],
+          "failureExamples": [
+            "The old index line is edited in 0008_documents.sql, which fixes new vaults and does nothing for existing ones",
+            "A merge function is added to the DocumentRepository port for a job that runs once"
+          ],
+          "minScore": 8
+        }
+      ],
+      "healerHint": "The most likely failure is a repeated Link when two removed copies share one that the survivor lacks; insert the DISTINCT union for the whole address group and test exactly that overlap."
+    },
+    {
+      "id": "link-existing-from-record-tabs",
+      "order": 4,
+      "name": "Add Link existing to record tabs",
+      "goal": "On any property, unit, lease or tenant Documents tab, the landlord can search stored Documents and link one to that record without uploading it again.",
+      "rationale": "A file that is already stored can today only reach another record by uploading it again. The landlord needs to pick it from the stored files while looking at the record. It is one slice from the linking operation to the picker.",
+      "filesAffected": [
+        "crates/rentbook-core/src/documents/application/use_cases.rs",
+        "crates/rentbook-core/src/documents/application/mod.rs",
+        "src-tauri/src/commands/documents.rs",
+        "src-tauri/build.rs",
+        "src-tauri/src/lib.rs",
+        "src-tauri/capabilities/default.json",
+        "src-tauri/tests/commands.rs",
+        "src-tauri/tests/documents_commands.rs",
+        "ui/src/ipc/contract.ts",
+        "ui/src/screens/DocumentPicker.tsx",
+        "ui/src/screens/DocumentsPanel.tsx",
+        "ui/src/screens/DocumentsPanel.test.tsx",
+        "ui/src/styles/components/document-picker.css",
+        "ui/src/styles/index.css",
+        "src-tauri/permissions/autogenerated/link_document.toml"
+      ],
+      "changes": [
+        "Add a link_document use case: return DocumentNotFound or UnknownLinkedEntity when either side is missing, otherwise call Document::link_to and save; linking twice succeeds and leaves one Link",
+        "Add a link_document command taking document_id, kind and entity_id that returns the updated DocumentDto, and register it everywhere commands are listed and in contract.ts; commit the permission file the build generates for it",
+        "Build DocumentPicker, which searches through the existing browse_documents command and shows name and added date, with loading, empty and error states",
+        "Open the picker from a 'Link existing…' button inline in DocumentsPanel, not in a second slide-over panel, because both panels would close on one Escape key press",
+        "Mark Documents the tab already lists as already here; after a pick, reload the tab and close the picker",
+        "Put the picker's styles in their own file, imported from index.css",
+        "Test that linking keeps the Document id and adds no blob file, works for all four record kinds, is safe to repeat, and changes nothing when the Document or record is unknown; test the picker's search, pick and refusal in the panel"
+      ],
+      "boundedContext": "Documents",
+      "layer": "cross-cutting",
+      "blastRadius": "medium",
+      "inputs": [
+        "Document::link_to, from the earlier phase",
+        "LinkedEntityLookup::exists, which checks all four record kinds",
+        "browse_documents search",
+        "Shared DocumentsPanel with Unlink, from the earlier phase"
+      ],
+      "expectedResult": "A 'Link existing…' picker on every record's Documents tab that links a stored Document to that record",
+      "dependsOn": [
+        "keep-documents-on-draft-discard",
+        "unlink-on-record-tabs",
+        "link-stored-file-on-record-upload"
+      ],
+      "guardNotes": [
+        "g1: search and linking run in Rust; the picker shows returned rows and marks ids the tab already received.",
+        "g2: link_document is added to build.rs COMMANDS, lib.rs generate_handler! and capabilities/default.json, and the pinned count goes to 39, all in this phase.",
+        "g4: link_document enters contract.ts with keys documentId, kind and entityId in the same phase; ERROR_KINDS is unchanged because existing error kinds are reused.",
+        "g5: no unsafe code is added.",
+        "g6: all Rust gates (build, test, clippy with -D warnings, fmt) and ui gates (typecheck, vitest, build) pass before the phase is done.",
+        "g7: only plain Rust is added to rentbook-core; no new dependency and no hashing there.",
+        "g9: command and use-case tests reuse the INV-D12 rule name for one Link per record, with invented data."
+      ],
+      "compensation": "Revert the commit; no schema change. Links already added stay valid and can be removed with Unlink.",
+      "rubric": [
+        {
+          "id": "link-without-copy",
+          "label": "Linking a stored file copies nothing",
+          "ruleStatement": "Linking must add one Link to the existing Document for any of the four record kinds and create no Document or blob file. 10: no reviewer could ask for more; 8: a competent, complete implementation; 8: the lowest acceptable.",
+          "passCriteria": [
+            "Command tests link one Document to a property, a unit, a lease and a tenant; list_documents_in for each record returns the same id and blob_files() still has one file",
+            "A test links a Document that already has a Link and shows the earlier Link is still there",
+            "A test links an Unlinked document and shows the unlinked_count from browse_documents_in goes down by one",
+            "A test links the same pair twice: both calls succeed, and the record's list has the Document once"
+          ],
+          "failureExamples": [
+            "The four kinds are tested with four different files, so it is never shown that one Document can have all four Links",
+            "Saving replaces the Links instead of adding to them, and the test Document had none to lose"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "refused-link-changes-nothing",
+          "label": "A refused link leaves everything as it was",
+          "ruleStatement": "An unknown Document, unknown record or unknown record kind must be refused with an existing error kind and change no Link. 10: no reviewer could ask for more; 8: a competent, complete implementation; 8: the lowest acceptable.",
+          "passCriteria": [
+            "A test with an unknown document id gets ErrorKind::DocumentNotFound",
+            "Tests with an id that is not on file get ErrorKind::UnknownLinkedEntity for each of the four kinds, and the Document's Links are unchanged afterwards",
+            "A test with kind \"vendor\" gets ErrorKind::Validation",
+            "link_document is included in the tests that check refusal texts contain no ids or paths and that a locked vault refuses the call"
+          ],
+          "failureExamples": [
+            "The record check is skipped because the tab always sends a real record, so a lease discarded meanwhile leaves a Link to nothing",
+            "Only an unknown tenant is tested, and a unit id that is really a property id is accepted"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "picker-finds-and-links",
+          "label": "The picker searches, shows its state and links",
+          "ruleStatement": "From a record tab, the landlord must be able to find any stored Document by name, link it and see it in the tab. 10: no reviewer could ask for more; 8: a competent, complete implementation; 8: the lowest acceptable.",
+          "passCriteria": [
+            "A test opens the picker with 'Link existing…', types part of a name, and checks browse_documents is called with that search, unlinkedOnly false and no record filter",
+            "Tests show the loading text, an empty result text and an error text in the picker",
+            "A test answers two searches out of order, and the picker shows the result of the last text typed",
+            "A test picks a row and checks link_document gets { documentId, kind, entityId } for the tab's record, then the tab reloads, shows the file and the picker is closed",
+            "A test rejects link_document; the refusal is shown, the tab's list is unchanged, and the landlord can pick again",
+            "Each row shows the file name and its added date, so two files with the same name can be told apart"
+          ],
+          "failureExamples": [
+            "A slow answer to the first search arrives last and replaces the newer results",
+            "The picker asks only for Unlinked documents, so a file that is already on another record cannot be found"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "picker-fits-the-tab",
+          "label": "The picker works inside the existing panel",
+          "ruleStatement": "The picker must open inline in the record's tab and must not disturb the panel around it or offer files the tab already has. 10: no reviewer could ask for more; 8: a competent, complete implementation; 7: the lowest acceptable.",
+          "passCriteria": [
+            "DocumentPicker.tsx does not import SlideOver, and the picker renders inside DocumentsPanel, so a property's Documents panel stays the only slide-over on screen",
+            "Documents the tab already lists are marked as already here and cannot be picked, shown by a test",
+            "Switching the panel to another record closes the picker and clears its search, shown by a test",
+            "The picker can be opened, searched, used and closed with the keyboard, and its search field and result list have accessible names",
+            "Its styles are in ui/src/styles/components/document-picker.css, imported from ui/src/styles/index.css"
+          ],
+          "failureExamples": [
+            "The picker stays open when the landlord moves to another unit, and the next pick links the file there",
+            "Already-linked files look disabled but can still be clicked"
+          ],
+          "minScore": 7
+        },
+        {
+          "id": "layer-boundary-link",
+          "label": "Linking is a core rule and the command is fully wired",
+          "ruleStatement": "The link rule and its checks must be in rentbook-core; the command translates, and the picker only renders returned rows. 10: no reviewer could ask for more; 8: a competent, complete implementation; 7: the lowest acceptable.",
+          "passCriteria": [
+            "The link_document use case in rentbook-core checks the Document and the record and calls Document::link_to; it contains no second copy of the one-Link-per-record check",
+            "link_document_in uses with_store and has no access to blob files",
+            "DocumentPicker does not filter names itself; every search goes through browse_documents",
+            "The test registered_declared_and_permitted_commands_are_the_same_list passes with the pinned count at 39, and src-tauri/permissions/autogenerated/link_document.toml is committed",
+            "The result type of link_document in contract.ts is DocumentDto, matching Rust"
+          ],
+          "failureExamples": [
+            "The picker loads all Documents once and filters them in TypeScript, so its matching can differ from the Documents page",
+            "The existence check is written in the Tauri command, so the core use case accepts any record"
+          ],
+          "minScore": 7
+        }
+      ],
+      "healerHint": "The most likely failure is a stale search answer or a picker left open on the wrong record; number the requests as DocumentsScreen does and reset the picker when entityKind or entityId changes."
+    },
+    {
+      "id": "link-from-documents-page",
+      "order": 5,
+      "name": "Add Link to on the Documents page",
+      "goal": "From any Document on the Documents page, the landlord can see which records it is linked to, link it to another property, unit, lease or tenant, and unlink it from any one of them.",
+      "rationale": "Unlinked files live only on the Documents page, so that is where they must be filed. The page also has to name each linked record, because a file shown under a property may really be linked to one of its leases. The link names and the surface that shows them are only useful together.",
+      "filesAffected": [
+        "src-tauri/src/commands/documents.rs",
+        "src-tauri/tests/documents_commands.rs",
+        "ui/src/ipc/contract.ts",
+        "ui/src/screens/DocumentLinksEditor.tsx",
+        "ui/src/screens/DocumentsScreen.tsx",
+        "ui/src/screens/DocumentsScreen.test.tsx",
+        "ui/src/screens/DocumentsScreen.upload.test.tsx",
+        "ui/src/screens/DocumentsPanel.test.tsx",
+        "ui/src/screens/ShellScreen.test.tsx",
+        "ui/src/styles/components/document-links-editor.css",
+        "ui/src/styles/index.css"
+      ],
+      "changes": [
+        "Add links, a list of {kind, id, label}, to DocumentDto for both list_documents and browse_documents; load properties, units, leases and tenants in list_documents too, which reads none of them today, and build labels in Rust with the property address in front of unit and lease names, and a plain fallback label when a record is missing",
+        "Use the updated DocumentDto that link_document and unlink_document already return, now carrying links, so the open surface stays right when the Document no longer matches the current filter",
+        "Update DocumentDto in contract.ts, the tests that pin the returned keys, and the ui test fixtures",
+        "Build DocumentLinksEditor: current Links, each with its own Unlink button, above a searchable list of the records browse_documents already returns, with already-linked records not selectable; when a search narrows the list, keep each unit's and lease's parent property row visible so two units named 'Flat 1' can be told apart",
+        "Open it from a 'Link to…' action on each tile in one slide-over owned by DocumentsScreen, and refresh the page's list and counts after every change; while it is open, show a refusal only inside it, not in the page's own alert behind it",
+        "Put its styles in their own file, imported from index.css",
+        "Test linking an Unlinked document to each record kind, unlinking one of several Links, removing the last Link so it shows under Unlinked, counts after each change, and a refusal shown in the surface"
+      ],
+      "boundedContext": "Documents",
+      "layer": "interface",
+      "blastRadius": "medium",
+      "inputs": [
+        "link_document and unlink_document commands, from earlier phases",
+        "Record rows with labels and depth returned by browse_documents",
+        "SlideOver component and DocumentsScreen"
+      ],
+      "expectedResult": "A 'Link to…' surface on the Documents page that shows a Document's Links and adds or removes them one at a time",
+      "dependsOn": [
+        "unlink-on-record-tabs",
+        "link-existing-from-record-tabs"
+      ],
+      "guardNotes": [
+        "g1: link labels, record choices and counts all come from Rust; the UI only renders and filters the returned rows by typed text.",
+        "g2: no command is added, so the count stays 39.",
+        "g4: command names and argument keys are unchanged; the changed DocumentDto type is updated by hand in contract.ts; ERROR_KINDS is unchanged because existing error kinds are reused.",
+        "g5: no unsafe code is added.",
+        "g6: all Rust gates (build, test, clippy with -D warnings, fmt) and ui gates (typecheck, vitest, build) pass before the phase is done.",
+        "g9: tests use invented data and no new domain rule is added."
+      ],
+      "compensation": "Revert the commit; no schema change. Links already changed stay valid.",
+      "rubric": [
+        {
+          "id": "links-and-labels-from-rust",
+          "label": "Every Link arrives with a name that identifies its record",
+          "ruleStatement": "Each DocumentDto must carry all of the Document's Links as { kind, id, label }, with labels that stay clear outside the record tree. 10: no reviewer could ask for more; 8: a competent, complete implementation; 8: the lowest acceptable.",
+          "passCriteria": [
+            "The key-pinning tests for list_documents and browse_documents include links, and check that each entry has exactly id, kind and label",
+            "A command test with two properties that each have a unit named 'Flat 1' gets two different labels, each starting with its property address; a lease label also starts with the address",
+            "link_document, unlink_document, list_documents and browse_documents return the same links for the same Document, checked by a test",
+            "When browsing is filtered to one record, the returned Document still lists its Links to other records",
+            "A Link whose record is missing gets a plain label without an id, and the rest of the list still loads, shown by a test"
+          ],
+          "failureExamples": [
+            "Labels reuse the text of the record tree, so a unit is shown only as 'Flat 1' with no property",
+            "list_documents returns an empty links list because only browse_documents loads properties, leases and tenants"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "editor-stays-correct",
+          "label": "The open surface shows the truth after each change",
+          "ruleStatement": "After every link or unlink, the surface must show the Document's current Links, even when the Document no longer matches the page's filter. 10: no reviewer could ask for more; 8: a competent, complete implementation; 8: the lowest acceptable.",
+          "passCriteria": [
+            "A test filters the page by a record, opens 'Link to…' and unlinks that record; the tile leaves the page while the surface stays open and shows the remaining Links",
+            "A test filters by Unlinked only and links the Document; the surface stays open and shows the new Link",
+            "After each change browse_documents runs again with the page's current filter and search, and the All, Unlinked only and record counts show the new answer",
+            "A test unlinks one of three Links, and exactly the other two stay"
+          ],
+          "failureExamples": [
+            "The surface looks its Document up in the page's list, so it closes or goes blank once the Document leaves the filter",
+            "The page reloads without the current search, so the list behind the surface changes unexpectedly"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "record-choice-is-clear",
+          "label": "The landlord can pick the right record",
+          "ruleStatement": "The record list must offer every property, unit, lease and tenant, must not offer records already linked, and must stay clear while searching. 10: no reviewer could ask for more; 8: a competent, complete implementation; 7: the lowest acceptable.",
+          "passCriteria": [
+            "Tests link an Unlinked document to a property, a unit, a lease and a tenant, and each sends link_document with that record's kind and id",
+            "Records that are already linked are shown but cannot be picked; a tenant with the same number as a linked unit can still be picked, shown by a test",
+            "A test searches for a unit name that exists in two properties, and the results show which property each belongs to, using text that came from Rust",
+            "A search with no match shows a message instead of an empty area"
+          ],
+          "failureExamples": [
+            "Filtering keeps only the matching rows, so two rows reading 'Flat 1' appear with nothing to tell them apart",
+            "Already-linked records are found by id only, so linking unit 2 also blocks lease 2"
+          ],
+          "minScore": 7
+        },
+        {
+          "id": "refusals-and-single-panel",
+          "label": "Refusals are visible and only one panel is open",
+          "ruleStatement": "A refused change must be explained inside the open surface, and the page must never show two panels at once. 10: no reviewer could ask for more; 8: a competent, complete implementation; 7: the lowest acceptable.",
+          "passCriteria": [
+            "A test rejects link_document and another rejects unlink_document; the alert is inside the dialog, and the shown Links are unchanged",
+            "The same refusal is not also shown on the page behind the dialog",
+            "With the surface open there is one element with role dialog, and Escape closes it and returns to the page",
+            "While a change is running, a second click does not send a second command, shown by a test"
+          ],
+          "failureExamples": [
+            "The refusal is drawn only in the page's own alert, which is hidden behind the surface",
+            "An old refusal from the page is shown in the surface as soon as it opens"
+          ],
+          "minScore": 7
+        },
+        {
+          "id": "interface-layer-only",
+          "label": "No new rule is added in this phase",
+          "ruleStatement": "This phase must only shape and show data: labels are built in the Tauri layer, rules stay in rentbook-core and the UI computes nothing. 10: no reviewer could ask for more; 8: a competent, complete implementation; 7: the lowest acceptable.",
+          "passCriteria": [
+            "`git diff --name-only` for this phase lists nothing under crates/",
+            "The UI joins no address, unit or tenant text to make a label, and changes no count itself after a link or unlink",
+            "The label for a property uses the existing address_label function, and lease labels reuse lease_label instead of a second copy of its format",
+            "The DocumentDto in contract.ts has links as a required field with the same three keys as Rust, and no test fixture uses a cast to leave it out",
+            "Styles for the editor are in ui/src/styles/components/document-links-editor.css, imported from ui/src/styles/index.css"
+          ],
+          "failureExamples": [
+            "links is optional in contract.ts so the old fixtures still compile, and the editor quietly shows no Links when it is missing",
+            "The editor builds the unit label by walking back up the record rows to find the property"
+          ],
+          "minScore": 7
+        }
+      ],
+      "healerHint": "The most likely failure is a surface tied to the page's filtered list; keep the edited Document in its own state and replace it with the DocumentDto that each link or unlink returns."
+    }
+  ],
+  "successCriteria": [
+    "Done when all of these hold. (1) LINK: from a Document on the Documents page ('Link to…') and from a property, unit, lease or tenant Documents tab ('Link existing…'), the landlord picks a target and the Document then shows on that record and in its filter and counts, with the same Document id and no new blob file. Linking to a record it is already on leaves exactly one Link and is not an error. An unknown Document or record is refused, changing nothing. (2) UNLINK: from the record tab and from the Documents page, only the chosen Link goes. The Document row, its other Links and its blob stay. Removing the last Link leaves an Unlinked document, listed under the Unlinked filter and still viewable. (3) RECORD UPLOAD OF STORED BYTES: attaching on a record tab, or uploading or dropping on a record filter, adds a Link to the existing Document, returns its id, and creates no Document row and no blob file. The panel or batch report says the file was already stored and is now linked, counted apart from 'saved' and 'refused'. Unlinked uploads of stored bytes are still refused as Already stored with See existing. (4) MERGE: migration 0010, run on a vault built at schema version 9 with duplicate Documents, leaves one Document per blob_address. The survivor is the oldest (earliest added_at, then lowest id) and keeps its own id, name and date. It carries the de-duplicated union of all Links, no Link points to a removed Document, non-duplicates are untouched, and every surviving blob still opens. Afterwards the database rejects a second row with the same blob_address. A fresh vault, a vault without duplicates and import of an older export also open correctly. (5) The rules live in rentbook-core with new INV-D tests (next free number is INV-D11) passing on both the in-memory and SQLite repositories. Tests that expected two Documents sharing one blob are rewritten to the one-Document rule, not deleted. (6) cargo build, test, clippy and fmt and the ui typecheck, vitest and build all pass with every repo guard on, including the registered-command count and the IPC contract.",
+    "Change draft discard to keep its documents: Discarding a draft lease leaves its Documents stored, viewable and listed as Unlinked, proven by the rewritten inv_d5 tests",
+    "Replace Delete with Unlink on record tabs: An Unlink button on every record's Documents tab that removes just that Link and keeps the Document",
+    "Change record uploads to link stored files: Record uploads of already-stored bytes that return the existing Document's id and are reported as linked, with no new Document or blob file",
+    "Remove duplicate documents and block new ones: Migration 0010, which leaves exactly one Document per stored file with every Link kept and refuses new duplicates",
+    "Add Link existing to record tabs: A 'Link existing…' picker on every record's Documents tab that links a stored Document to that record",
+    "Add Link to on the Documents page: A 'Link to…' surface on the Documents page that shows a Document's Links and adds or removes them one at a time"
+  ],
+  "deferred": [
+    "Documents in encrypted export/import or a backup screen: the user chose linking first; it stays an open must-do, and 0010 only has to keep today's export and import working.",
+    "Renaming a Document and adding a note: needs new columns and its own migration; the merge keeps the oldest Document's name.",
+    "Lightbox with previous/next and link chips: a separate viewing feature; the existing DocumentViewer stays.",
+    "Selection tray, tick boxes and bulk Link to… or Delete: needs batch commands and partial-failure reporting; this horizon links one Document at a time.",
+    "Linking from inside an Unlinked upload's Already-stored refusal: that refusal keeps only See existing, as confirmed.",
+    "Link roles such as guarantee, and links to vendors, expenses or deductions: those record kinds and roles are deferred until their features exist.",
+    "Near-duplicate detection (same name, or a re-scan with different bytes): 'the same file' means identical bytes only.",
+    "Checking or repairing damaged blobs when stored bytes are uploaded again: needs its own decision; damage is still reported on viewing.",
+    "Cleaning up stray blob files that no Document uses: harmless, and belongs with the backup/export work.",
+    "Undoing or reviewing the merge: duplicates are byte-identical and the merge rule is confirmed, so no preview or undo is built.",
+    "Changes to filter roll-up, search or count rules: the horizon 22 behaviour is reused as is.",
+    "Manual checks of the older lease flows (the horizon 15 question): dropped by the user.",
+    "Simplify or remove the address_in_use check in delete_document now that one blob has one Document — fails 'needed now': the check stays correct and harmless.",
+    "Unique index on documents_link — fails 'needed now': Document::link_to prevents repeats and the migration adds none.",
+    "One generic picker shared by tenants, records and documents — fails 'not speculative abstraction': each picker shows different rows."
+  ],
+  "revision": 0
+}

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-unlink-document"
+description = "Enables the unlink_document command without any pre-configured scope."
+commands.allow = ["unlink_document"]
+
+[[permission]]
+identifier = "deny-unlink-document"
+description = "Denies the unlink_document command without any pre-configured scope."
+commands.deny = ["unlink_document"]

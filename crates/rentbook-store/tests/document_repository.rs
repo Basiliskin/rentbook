@@ -181,21 +181,22 @@ fn delete_removes_the_links_with_the_document() {
 }
 
 #[test]
-fn an_address_stays_in_use_until_every_document_sharing_it_is_deleted() {
+fn an_address_is_in_use_until_its_one_document_is_deleted() {
     let (_dir, vault) = open_vault();
     let mut repo = SqliteDocumentRepository::new(vault.connection());
-    let shared = address('f');
-    repo.save(&document(1, shared.clone(), link(EntityKind::Lease, 1)))
+    let held = address('f');
+    repo.save(&document(1, held.clone(), link(EntityKind::Lease, 1)))
         .unwrap();
-    repo.save(&document(2, shared.clone(), link(EntityKind::Tenant, 2)))
-        .unwrap();
+    let second = document(2, held.clone(), link(EntityKind::Tenant, 2));
+    assert!(is_storage(repo.save(&second)));
+    assert_eq!(repo.list_for(EntityKind::Tenant, 2), Ok(vec![]));
 
-    assert_eq!(repo.address_in_use(&shared), Ok(true));
+    assert_eq!(repo.address_in_use(&held), Ok(true));
     assert_eq!(repo.address_in_use(&address('0')), Ok(false));
     repo.delete(DocumentId::from_raw(1)).unwrap();
-    assert_eq!(repo.address_in_use(&shared), Ok(true));
-    repo.delete(DocumentId::from_raw(2)).unwrap();
-    assert_eq!(repo.address_in_use(&shared), Ok(false));
+    assert_eq!(repo.address_in_use(&held), Ok(false));
+    repo.save(&second).unwrap();
+    assert_eq!(repo.address_in_use(&held), Ok(true));
 }
 
 fn is_storage<T: std::fmt::Debug>(result: Result<T, DocumentRepositoryError>) -> bool {
@@ -260,7 +261,7 @@ fn attach_to_new_tenant(
                 leases,
                 tenants,
             };
-            let id = attach_document(
+            let attached = attach_document(
                 documents,
                 &linked,
                 file(
@@ -272,7 +273,7 @@ fn attach_to_new_tenant(
                 date!(2026 - 06 - 01),
             )?;
             then?;
-            Ok((id, Vec::<()>::new()))
+            Ok((attached.id, Vec::<()>::new()))
         },
         &[],
     )
@@ -380,24 +381,21 @@ fn filtered_lists_match_names_literally_unlinked_and_link_sets() {
 }
 
 #[test]
-fn find_by_address_names_the_oldest_copy() {
+fn find_by_address_names_the_one_document_holding_it() {
     let (_dir, vault) = open_vault();
     let mut repo = SqliteDocumentRepository::new(vault.connection());
-    for document in [
-        unlinked(1, address('e'), "later.pdf", date!(2026 - 05 - 20)),
-        unlinked(
-            3,
-            address('e'),
-            "same-day-higher.pdf",
-            date!(2026 - 05 - 14),
-        ),
-        unlinked(2, address('e'), "same-day-lower.pdf", date!(2026 - 05 - 14)),
-    ] {
-        repo.save(&document).unwrap();
-    }
-    assert_eq!(
-        repo.find_by_address(&address('e')),
-        Ok(Some(DocumentId::from_raw(2)))
-    );
+    let held = unlinked(2, address('e'), "held.pdf", date!(2026 - 05 - 20));
+    repo.save(&held).unwrap();
+    repo.save(&unlinked(
+        3,
+        address('d'),
+        "other.pdf",
+        date!(2026 - 05 - 14),
+    ))
+    .unwrap();
+
+    let older_copy = unlinked(1, address('e'), "copy.pdf", date!(2026 - 05 - 14));
+    assert!(is_storage(repo.save(&older_copy)));
+    assert_eq!(repo.find_by_address(&address('e')), Ok(Some(held.id())));
     assert_eq!(repo.find_by_address(&address('f')), Ok(None));
 }
