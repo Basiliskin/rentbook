@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-has-safety-copy"
+description = "Enables the has_safety_copy command without any pre-configured scope."
+commands.allow = ["has_safety_copy"]
+
+[[permission]]
+identifier = "deny-has-safety-copy"
+description = "Denies the has_safety_copy command without any pre-configured scope."
+commands.deny = ["has_safety_copy"]

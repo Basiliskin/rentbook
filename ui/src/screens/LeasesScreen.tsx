@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
   errorKind,
   errorMessage,
@@ -21,6 +21,7 @@ import { RecordPaymentForm, recordPaymentRefusal } from "./RecordPaymentForm";
 import { RenewForm, renewLeaseRefusal } from "./RenewForm";
 import { SlideOver } from "./SlideOver";
 import { TrackingStartForm, trackingStartRefusal } from "./TrackingStartForm";
+import { TypedConfirmation, type ConfirmationWording } from "./TypedConfirmation";
 
 interface LeasesScreenProps {
   call: Call;
@@ -61,14 +62,6 @@ type Panel =
   | { kind: "renew"; lease: LeaseRowDto }
   | { kind: "recordPayment"; lease: LeaseRowDto }
   | { kind: "setTrackingStart"; lease: LeaseRowDto };
-
-interface ConfirmationWording {
-  phrase: string;
-  formName: string;
-  purpose: string;
-  submitLabel: string;
-  backLabel: string;
-}
 
 const cancelWording = (leaseId: number): ConfirmationWording => ({
   phrase: `cancel lease ${leaseId}`,
@@ -402,41 +395,5 @@ function LeaseListItem({ lease, records, selected, onSelect }: LeaseListItemProp
         <span className={`lease-list-status status-${status.toLowerCase()}`}>{status}</span>
       </span>
     </button>
-  );
-}
-
-interface TypedConfirmationProps {
-  wording: ConfirmationWording;
-  busy: boolean;
-  onConfirm: () => void;
-  onBack: () => void;
-}
-
-function TypedConfirmation({ wording, busy, onConfirm, onBack }: TypedConfirmationProps) {
-  const [typed, setTyped] = useState("");
-  const confirmed = typed === wording.phrase;
-
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    if (confirmed) {
-      onConfirm();
-    }
-  };
-
-  return (
-    <form className="lease-cancel" aria-label={wording.formName} onSubmit={submit}>
-      <label>
-        Type <strong>{wording.phrase}</strong> {wording.purpose}
-        <input autoComplete="off" value={typed} onChange={(event) => setTyped(event.target.value)} />
-      </label>
-      <div className="leases-form-actions">
-        <button type="submit" className="btn-small" disabled={busy || !confirmed}>
-          {wording.submitLabel}
-        </button>
-        <button type="button" className="btn-small ghost" onClick={onBack} disabled={busy}>
-          {wording.backLabel}
-        </button>
-      </div>
-    </form>
   );
 }

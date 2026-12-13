@@ -181,8 +181,16 @@ One encrypted file holding a copy of the vault's records and documents, except a
 _Avoid_: Backup (as the name of the file), snapshot, archive
 
 **Import**:
-Bringing the records and documents in an export file into an Empty profile, opened with the password or recovery words that fit the file. It ends with a Locked vault, and never merges into or replaces a vault that already exists.
-_Avoid_: Restore, sync, upload
+Bringing the records and documents in an export file into an Empty profile, opened with the password or recovery words that fit the file. It ends with a Locked vault, and never merges into or replaces a vault that already exists; that is a Restore.
+_Avoid_: Restore (for the first-run action), sync, upload
+
+**Restore**:
+Replacing the Unlocked vault in use with the contents of an export file, opened with the password or recovery words typed for that file. The replaced vault becomes the Safety copy, and the restored vault is Locked until unlocked with the file's secret. A restore that fails leaves the vault in use open and unchanged.
+_Avoid_: Import (for replacing a vault), rollback, sync
+
+**Safety copy**:
+The one whole vault a Restore replaced, kept in a folder beside the profile folder until it is deleted or replaced by the next restore. It still opens with its own password or recovery words.
+_Avoid_: Backup, snapshot, previous version
 
 **Profile state (Empty / Set up)**:
 What the profile folder says the app should offer at launch: Empty (no keyfile and no database, so Setup) or Set up (a keyfile exists, so Unlock). A database with no keyfile is neither; it is a leftover from an interrupted setup or import and is reported as an error.

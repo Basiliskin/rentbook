@@ -365,9 +365,9 @@ keyfile = { salt, argon2Params, wrap(KEK_pw, MK), wrap(KEK_rec, MK) }
 
 - Changing the password re-wraps MK only. **Nothing is re-encrypted.** Old backups stay
   readable because MK is unchanged:
-  - on the same installation, restore uses the already-unlocked MK (no header unwrap);
-  - on a clean machine, an old snapshot's header opens with the password that was
-    current when it was made, **or** with the recovery key (which never changes).
+  - a snapshot's header opens with the password that was current when it was made, **or**
+    with the recovery key (which never changes). Restore always asks for one of them, also on
+    the installation that made the snapshot; the already-unlocked MK is never used for it.
 - SQLCipher is opened with the **raw** derived key (`PRAGMA key = "x'…'"`), skipping
   SQLCipher's own KDF.
 - **No password reset.** Losing both password and recovery key = data unrecoverable.
@@ -441,7 +441,8 @@ file, with no body length and no documents. It can still be imported but is no l
   a manual export. It is not listed in `blobAddresses`, and the export reports it. Its Document
   record and links are still in the database copy, so a manual import accepts the file and that
   document simply has no file to open. The restore pipeline's check that every Document's blob
-  is present (step 5) does not apply to a manual import.
+  is present (step 5) does not apply to a manual import, nor to a restore from a local export
+  file.
 - **Drive backup:** Drive keeps the database plus the address list, with blobs uploaded separately
   (D12). It can reuse the same sealed body without any document bytes after it.
 
@@ -470,15 +471,45 @@ snapshot from a different `installationId` that is newer than local data, warn:
 replace this computer's data." Never auto-restore.
 
 ### Restore pipeline
-1. List snapshots → user picks one → typed confirmation (destructive op).
-2. Download → read header → obtain MK (already unlocked locally; on a clean machine,
-   unwrap with that snapshot's password or the recovery key) → decrypt
-   (AEAD tag verifies header + body) → verify dbSha256.
+1. List snapshots (or choose a local export file) → user picks one → typed confirmation
+   (destructive op).
+2. Download → read header → obtain MK by unwrapping with the password or recovery key the user
+   types for that snapshot → decrypt (AEAD tag verifies header + body) → verify dbSha256.
 3. Reject snapshots with schemaVersion **newer** than the running app.
 4. Download any blobs in `blobAddresses` missing locally.
-5. Run forward migrations if older; `PRAGMA integrity_check`; check every Document's
-   blob is present.
-6. Atomic swap; keep a safety copy of the current DB + blobs.
+5. Write the restored vault into a staging folder beside the profile folder, open it there with
+   the typed secret, run forward migrations if older, `PRAGMA integrity_check`, and close it,
+   reporting any close error; check every Document's blob is present (Drive only — documents
+   left out of a local export file do not stop its restore). Force the staged files and folders
+   to disk.
+6. Swap in two folder exchanges, each a single rename: the staged vault takes the safety-copy
+   place (pushing any older safety copy into staging), then the profile folder and the safety
+   copy swap. The profile folder always holds one whole vault, and the replaced vault is kept as
+   the one safety copy. The exchange (`RENAME_SWAP`) exists on macOS only; elsewhere restore is
+   refused before anything is written. A crash between the two exchanges keeps the vault in use
+   but may lose the older safety copy. Only the running copy of Rentbook holding the lock file
+   beside the profile folder may restore; at launch it removes a leftover staging folder.
+7. **Go back** puts the safety copy in use and keeps the vault in use as the new safety copy,
+   so going back twice returns to where it started. It asks for the copy's own password or
+   recovery words, opens the copy where it is, runs `PRAGMA integrity_check` **before** any
+   forward migration, then migrates, closes it (reporting any close error) and forces it to disk,
+   then exchanges the two folders in one rename. Documents are not checked one by one: a missing
+   document file shows as missing after the switch, and the landlord can go back again. A failed
+   go back never changes the vault in use. A wrong secret changes no byte of the copy; a copy
+   refused as damaged is never migrated, and only SQLite finishing an interrupted write may touch
+   it. If a step after the integrity check fails, the copy may already be in the current database
+   format: its records are the same, but an older Rentbook may no longer open it. A copy without
+   its keyfile or database is reported as an incomplete safety copy.
+8. **Delete the safety copy** works on any copy, also one that cannot be opened, while the vault
+   in use stays open: it removes a leftover staging folder, renames the safety copy to the
+   staging name in one step, syncs the parent folder, then removes it. A delete that stops
+   halfway leaves no partial copy on offer; the launch clean-up removes the rest (INV-S31).
+9. **The commands** for restore, go back, the safety-copy check and delete take no path and
+   return none: the export file is the one chosen in Rust's open window. They run only while the
+   vault is Unlocked, refuse a session without the lock, and hold the session from the first
+   check to the end. A restore or go back that succeeds ends Locked; one that fails leaves the
+   same vault Unlocked with its error (INV-S32). A second running copy is refused at every way
+   into the vault.
 
 ### Drill (SRE rule)
 > A backup you've never restored isn't a backup.

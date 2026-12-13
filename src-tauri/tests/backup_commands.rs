@@ -382,6 +382,77 @@ fn inv_s26_a_link_does_not_lead_an_export_into_the_vault() {
     assert!(!file_link.is_symlink());
 }
 
+#[cfg(unix)]
+#[test]
+fn inv_s26_an_export_is_never_written_into_the_staging_or_safety_copy_folder() {
+    use std::os::unix::fs::symlink;
+
+    let profile = open_profile();
+    let root = profile.root.path();
+    for name in ["vault.staging", "vault.safety-copy"] {
+        let place = root.join(name);
+        fs::create_dir_all(place.join("blobs")).unwrap();
+        fs::write(place.join("rentbook.db"), b"invented copy").unwrap();
+        let before = all_files(&place);
+        let link = profile.outside().join(format!("link-to-{name}"));
+        symlink(&place, &link).unwrap();
+
+        for file in [
+            place.join("export.rentbook"),
+            place.join("blobs").join("export.rentbook"),
+            place.join("rentbook.db"),
+            profile
+                .outside()
+                .join("..")
+                .join(name)
+                .join("export.rentbook"),
+            link.join("export.rentbook"),
+        ] {
+            assert_refused_inside_the_vault(&profile, &file);
+        }
+
+        assert_eq!(all_files(&place), before);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn inv_s26_an_export_never_replaces_a_place_beside_the_vault_by_name() {
+    use std::os::unix::fs::symlink;
+
+    let profile = open_profile();
+    let root = profile.root.path();
+    let lock = root.join("vault.lock");
+    fs::write(&lock, b"").unwrap();
+    let parent_link = profile.outside().join("link-to-parent");
+    symlink(root, &parent_link).unwrap();
+
+    for name in [
+        "vault.staging",
+        "vault.safety-copy",
+        "vault.lock",
+        "VAULT.LOCK",
+        "Vault.Safety-Copy",
+    ] {
+        assert_refused_inside_the_vault(&profile, &root.join(name));
+        assert_refused_inside_the_vault(&profile, &parent_link.join(name));
+        assert_refused_inside_the_vault(&profile, &profile.outside().join("..").join(name));
+    }
+
+    assert_eq!(fs::read(&lock).unwrap(), b"");
+    assert!(!root.join("vault.staging").exists());
+    assert!(!root.join("vault.safety-copy").exists());
+}
+
+#[test]
+fn an_export_beside_the_vault_works_when_no_neighbour_exists() {
+    let profile = open_profile();
+    let file = profile.root.path().join("vault export.rentbook");
+
+    assert_eq!(profile.export(&file).unwrap(), exported(Vec::new()));
+    assert!(file.exists());
+}
+
 #[test]
 fn a_folder_whose_name_only_starts_like_the_vaults_is_accepted() {
     let profile = open_profile();

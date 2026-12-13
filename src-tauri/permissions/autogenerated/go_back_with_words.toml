@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-go-back-with-words"
+description = "Enables the go_back_with_words command without any pre-configured scope."
+commands.allow = ["go_back_with_words"]
+
+[[permission]]
+identifier = "deny-go-back-with-words"
+description = "Denies the go_back_with_words command without any pre-configured scope."
+commands.deny = ["go_back_with_words"]

@@ -42,6 +42,12 @@ const COMMANDS: &[&str] = &[
     "choose_import_file",
     "import_vault_with_password",
     "import_vault_with_words",
+    "restore_vault_with_password",
+    "restore_vault_with_words",
+    "has_safety_copy",
+    "go_back_with_password",
+    "go_back_with_words",
+    "delete_safety_copy",
 ];
 
 fn main() {

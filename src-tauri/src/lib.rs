@@ -24,7 +24,7 @@ pub fn run() {
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
-            let session = Arc::new(Session::new(
+            let session = Arc::new(Session::start(
                 dir,
                 Argon2Params::default(),
                 DEFAULT_INACTIVITY_TIMEOUT,
@@ -78,6 +78,12 @@ pub fn run() {
             commands::backup::choose_import_file,
             commands::backup::import_vault_with_password,
             commands::backup::import_vault_with_words,
+            commands::restore::restore_vault_with_password,
+            commands::restore::restore_vault_with_words,
+            commands::restore::has_safety_copy,
+            commands::restore::go_back_with_password,
+            commands::restore::go_back_with_words,
+            commands::restore::delete_safety_copy,
         ])
         .run(tauri::generate_context!())
         .expect("error while running the Rentbook app");

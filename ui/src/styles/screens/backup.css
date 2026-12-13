@@ -1,3 +1,9 @@
+.backup-page {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
 .backup {
   display: flex;
   flex-direction: column;
@@ -26,6 +32,7 @@
 
 .backup-warning {
   align-self: stretch;
+  margin: 0;
   padding: 0.7rem 0.9rem;
   border-radius: 10px;
   background: var(--warn-soft);
@@ -41,4 +48,37 @@
   margin: 0.5rem 0 0;
   padding-left: 1.2rem;
   overflow-wrap: anywhere;
+}
+
+.backup-form,
+.backup-confirm {
+  display: flex;
+  flex-direction: column;
+  align-self: stretch;
+  gap: 0.85rem;
+}
+
+.backup-form .btn-primary {
+  align-self: flex-start;
+}
+
+.backup-file p {
+  margin: 0.5rem 0 0;
+  overflow-wrap: anywhere;
+}
+
+.backup-warning p + p {
+  margin-top: 0.4rem;
+}
+
+.backup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.backup-confirm .typed-confirmation {
+  align-items: flex-start;
+  max-width: 24rem;
 }

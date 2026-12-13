@@ -138,6 +138,20 @@ impl UnlockedVault {
         LockedVault { dir }
     }
 
+    /// [`lock`](Self::lock), but an error from closing the database is returned, not ignored.
+    pub(crate) fn close(self) -> Result<LockedVault, VaultError> {
+        let Self {
+            dir, master, conn, ..
+        } = self;
+        drop(master);
+        conn.close().map_err(|(_, error)| error)?;
+        Ok(LockedVault { dir })
+    }
+
+    pub(crate) fn dir(&self) -> &Path {
+        &self.dir
+    }
+
     pub fn installation_currency(&self) -> Currency {
         self.currency
     }
@@ -632,7 +646,7 @@ impl Drop for TempDatabase {
     }
 }
 
-fn read_keyfile(dir: &Path) -> Result<Keyfile, VaultError> {
+pub(crate) fn read_keyfile(dir: &Path) -> Result<Keyfile, VaultError> {
     match fs::read(dir.join(KEYFILE_NAME)) {
         Ok(bytes) => Keyfile::parse(&bytes),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(VaultError::NotSetUp),
@@ -640,7 +654,7 @@ fn read_keyfile(dir: &Path) -> Result<Keyfile, VaultError> {
     }
 }
 
-fn open_unlocked(
+pub(crate) fn open_unlocked(
     dir: &Path,
     master: MasterKey,
     extra: &[Migration],

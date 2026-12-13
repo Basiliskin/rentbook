@@ -12,7 +12,10 @@ mod import;
 pub mod keyfile;
 pub mod keys;
 mod migrations;
+mod neighbours;
 pub mod recovery_words;
+mod restore;
+mod safety_copy;
 mod settings;
 mod snapshot;
 pub mod vault;
@@ -27,6 +30,15 @@ pub use keys::{
     DbKey, KeyEncryptionKey, MasterKey, PasswordKek, PasswordSalt, RecoveryKey, WrappedKey,
 };
 pub use migrations::{run_migrations, run_migrations_with, Migration, LATEST_SCHEMA_VERSION};
+pub use neighbours::{places_beside, ProfileLock};
+pub use restore::{
+    remove_leftover_staging, restore_with_password_with, restore_with_recovery_words_with,
+    RestoreResult,
+};
+pub use safety_copy::{
+    delete_safety_copy, go_back_with_password_with, go_back_with_recovery_words_with,
+    has_safety_copy,
+};
 pub use vault::{
     begin_setup, confirm_setup, confirm_setup_with, import_with_password,
     import_with_password_with, import_with_recovery_words, import_with_recovery_words_with,

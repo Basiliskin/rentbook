@@ -420,6 +420,15 @@ export interface Commands {
   // Both import the chosen file. It stays chosen after a failure, so the secret can be retyped.
   import_vault_with_password: { args: { password: string }; result: void };
   import_vault_with_words: { args: { words: string }; result: void };
+  // Both replace the open vault with the chosen file; the vault is then locked. A failure keeps
+  // the vault open and the file chosen.
+  restore_vault_with_password: { args: { password: string }; result: void };
+  restore_vault_with_words: { args: { words: string }; result: void };
+  has_safety_copy: { args: NoArgs; result: boolean };
+  // Both open the safety copy with its own secret and put it in use; the vault is then locked.
+  go_back_with_password: { args: { password: string }; result: void };
+  go_back_with_words: { args: { words: string }; result: void };
+  delete_safety_copy: { args: NoArgs; result: void };
 }
 
 export type CommandName = keyof Commands;
@@ -472,6 +481,12 @@ export const COMMAND_ARG_KEYS: {
   choose_import_file: [],
   import_vault_with_password: ["password"],
   import_vault_with_words: ["words"],
+  restore_vault_with_password: ["password"],
+  restore_vault_with_words: ["words"],
+  has_safety_copy: [],
+  go_back_with_password: ["password"],
+  go_back_with_words: ["words"],
+  delete_safety_copy: [],
 };
 
 export function isCommandError(value: unknown): value is CommandError {

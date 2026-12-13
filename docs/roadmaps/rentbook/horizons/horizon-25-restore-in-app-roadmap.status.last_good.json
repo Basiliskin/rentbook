@@ -1,0 +1,240 @@
+{
+  "roadmapFile": "docs/roadmaps/rentbook/horizons/horizon-25-restore-in-app-roadmap.json",
+  "roadmapTask": "Restore in the app: replace the vault from an export file on the Backup page, and keep one safety copy to go back to",
+  "createdAt": "2026-12-13T06:03:15Z",
+  "updatedAt": "2026-12-13T07:19:02Z",
+  "roadmapRevision": 0,
+  "phases": [
+    {
+      "phaseId": "restore-in-storage",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-13T06:03:15Z",
+      "baseRef": "6dc96752ebe42527de18abf60f6d579662d4291d",
+      "baseDirty": true,
+      "notes": "Already dirty at start (not this phase): docs/roadmaps/rentbook/decisions.md, discoveries.md, state.md, horizon-25 roadmap .json/.md (uncommitted planning output). Changed: Cargo.lock, crates/rentbook-vault/Cargo.toml (rustix =1.1.6 fs, macOS-only), src/neighbours.rs (new: Neighbours, ProfileLock), src/restore.rs (new: restore_with_password_with / restore_with_recovery_words_with / remove_leftover_staging, Disk seam + 9 unit tests inv_s28/s29/s30 incl. crash-after-every-step), src/vault.rs (UnlockedVault::close reporting its error, dir()), src/error.rs (6 variants), src/lib.rs (exports), tests/restore.rs (new, 8 public-API tests), src-tauri/src/error.rs (new variants mapped to WrongState/DamagedVault/Storage; RestoreUndoFailed keeps its own text + test), spec §10, GLOSSARY.md (Restore, Safety copy). decisions.md: INV-S28..S30 + two replacing decisions (listed as unplanned: the phase changes say to record them). Restore returns Result<LockedVault, Box<(UnlockedVault, VaultError)>>. No integrity_check-failure test: a SQLCipher page change fails at open (HMAC) before integrity_check can run.",
+      "unplannedFiles": [
+        "docs/roadmaps/rentbook/decisions.md"
+      ],
+      "completedAt": "2026-12-13T06:19:17Z",
+      "gateRun": "fmt: pass, build: pass, clippy: pass, test: pass, ui-typecheck: pass, ui-test: pass, ui-build: pass",
+      "gradeResult": {
+        "phaseId": "restore-in-storage",
+        "overallPass": true,
+        "dimensionScores": [
+          {
+            "dimensionId": "one-whole-vault-at-every-stop",
+            "score": 9,
+            "pass": true,
+            "evidence": "crash after every step with/without older copy, byte compare, no journals; spec and glossary updated"
+          },
+          {
+            "dimensionId": "on-disk-before-the-switch",
+            "score": 9,
+            "pass": true,
+            "evidence": "three syncs after close, before first move; order, failed-sync-before and failed-sync-after tests"
+          },
+          {
+            "dimensionId": "failed-restore-changes-nothing",
+            "score": 9,
+            "pass": true,
+            "evidence": "each move/sync failure and failed undo tested; vault returned open; RestoreUndoFailed keeps its text in src-tauri"
+          },
+          {
+            "dimensionId": "only-a-checked-vault-is-switched-in",
+            "score": 9,
+            "pass": true,
+            "evidence": "wrong password/words, damaged, newer schema keep vault and older copy unchanged; integrity rows read; close reports error; integrity/close-error paths untested"
+          },
+          {
+            "dimensionId": "lock-and-clean-up-reach",
+            "score": 9,
+            "pass": true,
+            "evidence": "lock exclusivity and file kept; wrong lock refused; clean-up leaves links/files/similar names; link data folder refused; rustix macOS-only"
+          }
+        ]
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "After the last exchange the replaced vault connection stays open until lock(); SQLite finds its journal by path, now the restored folder. Safe only while idle, which nothing enforces.",
+        "answers": {
+          "rightProblem": "Whole-folder exchange removes every mixed state.",
+          "simplest": "Two modules and one Disk seam; the seam is needed for crash tests.",
+          "reliable": "Every move error is undone; crash and failure of each step tested; RestoreUndoFailed drops the io cause.",
+          "fitsRepo": "Reuses import/unlock functions and the step-callback pattern; dir sync duplicates keyfile::sync_dir."
+        },
+        "sizeChecks": [
+          {
+            "what": "vault copies beside the profile",
+            "math": "V x 3 during a restore, 2V after; bounded, next restore replaces the safety copy",
+            "limit": "free disk space",
+            "ok": true
+          }
+        ],
+        "lessonsApplied": [
+          "L1"
+        ],
+        "evidence": [
+          "crates/rentbook-vault/src/restore.rs:139-235",
+          "crates/rentbook-vault/src/neighbours.rs:55-79"
+        ]
+      }
+    },
+    {
+      "phaseId": "go-back-and-delete",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-13T06:30:10Z",
+      "baseRef": "6dc96752ebe42527de18abf60f6d579662d4291d",
+      "baseDirty": true,
+      "notes": "Already dirty at start (not this phase): all of restore-in-storage (uncommitted) plus planning files — Cargo.lock, GLOSSARY.md, crates/rentbook-vault/{Cargo.toml,src/error.rs,src/lib.rs,src/vault.rs,src/neighbours.rs,src/restore.rs,tests/restore.rs}, spec, decisions/discoveries/state.md, src-tauri/src/error.rs, horizon-25 files. Snapshot taken to tell this phase's edits apart. Changed by this phase: src/safety_copy.rs (new: has_safety_copy, go_back_with_password_with / go_back_with_recovery_words_with, delete_safety_copy; open_copy runs integrity_check on an unmigrated connection, then open_unlocked migrates; + 9 unit tests inv_s28/s30/s31 with the Script disk, crash after every step), src/restore.rs (seal() shared by restore and go back: close, journal check, sync db/folder/parent; prepare/remove_staging/check_integrity/Action/Disk/RealDisk/Secret made pub(crate); Secret::open; check_integrity maps SQLITE_CORRUPT/NOTADB to IntegrityCheckFailed; test helpers pub(crate), Script::watching, restored→prepared), src/error.rs (NoSafetyCopy, SafetyCopyIncomplete, SafetyCopyDamaged), src/lib.rs (exports), src/vault.rs (read_keyfile, open_unlocked pub(crate) to avoid a second Argon2 run — unplanned), tests/safety_copy.rs (new, 10 public-API tests), src-tauri/src/error.rs (mapped to WrongState/DamagedVault + test), spec §10 steps 7-8, decisions.md INV-S31 line (unplanned: contract says record INV-S31).",
+      "unplannedFiles": [
+        "crates/rentbook-vault/src/vault.rs",
+        "docs/roadmaps/rentbook/decisions.md"
+      ],
+      "completedAt": "2026-12-13T06:46:31Z",
+      "gateRun": "build: pass, test: pass, clippy: pass, fmt: pass, ui-typecheck: pass, ui-test: pass, ui-build: pass",
+      "gradeResult": {
+        "phaseId": "go-back-and-delete",
+        "overallPass": true,
+        "dimensionScores": [
+          {
+            "dimensionId": "swap-loses-nothing",
+            "score": 9,
+            "pass": true,
+            "evidence": "Go back twice with password then words, record and document added between; crash after every step leaves both vaults whole; no journals; returns LockedVault."
+          },
+          {
+            "dimensionId": "copy-synced-before-the-swap",
+            "score": 9,
+            "pass": true,
+            "evidence": "seal() shared with restore; order test Checked<sync db<folder<parent<Exchange; each sync and the exchange failed: nothing switched, vault open; post-exchange sync failure is Ok."
+          },
+          {
+            "dimensionId": "bad-copy-is-refused",
+            "score": 9,
+            "pass": true,
+            "evidence": "Wrong secrets change no byte; damaged/missing db and keyfile refused, vault in use open; older format migrated; damaged older copy refused unmigrated; missing document still switched in; spec and module doc state the rule."
+          },
+          {
+            "dimensionId": "delete-is-all-or-not-offered",
+            "score": 9,
+            "pass": true,
+            "evidence": "Delete stopped after every step, with and without leftover staging: copy whole or absent; launch clean-up finishes it; unusable copy deleted; vault stays open."
+          }
+        ]
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "A copy with a corrupt or too-new keyfile fails with the generic MalformedKeyfile/UnsupportedKeyfileVersion mapped to DamagedVault, so the UI may suggest the vault in use is damaged.",
+        "answers": {
+          "rightProblem": "Checked whole-folder exchange and rename-before-remove delete keep both vaults reachable.",
+          "simplest": "One new ~150-line file reusing prepare/seal/Disk from restore.rs; no new ErrorKind.",
+          "reliable": "Crash and failure at every step tested for go back and delete; ignored errors only after the point of no return.",
+          "fitsRepo": "Reuses restore helpers and the Script test disk; error mapping follows the exhaustive match."
+        },
+        "sizeChecks": [],
+        "lessonsApplied": [
+          "L1 — not applicable"
+        ],
+        "evidence": [
+          "crates/rentbook-vault/src/safety_copy.rs",
+          "crates/rentbook-vault/src/restore.rs",
+          "crates/rentbook-vault/tests/safety_copy.rs",
+          "src-tauri/src/error.rs"
+        ]
+      }
+    },
+    {
+      "phaseId": "restore-commands",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-13T06:48:10Z",
+      "baseRef": "6dc96752ebe42527de18abf60f6d579662d4291d",
+      "baseDirty": true,
+      "notes": "Already dirty at start (not this phase): the uncommitted restore-in-storage and go-back-and-delete work (Cargo.lock, GLOSSARY.md, crates/rentbook-vault/*, spec, src-tauri/src/error.rs) and horizon-25 planning files. Changed by this phase: src-tauri/src/commands/restore.rs (new: six commands + restore_vault_with_*_in), session.rs (Ownership enum; Session::start takes ProfileLock then runs remove_leftover_staging; ensure_not_in_use on session_state/setup/confirm/unlock/recover/set_new_password/import; restore/go back via switch_vault holding the mutex, Locked on success, same vault Unlocked on failure, activity recorded before/after; has_safety_copy; delete_safety_copy; ensure_outside_vault also refuses staging/safety-copy folders and neighbour names case-insensitively), error.rs (restore_failed/go_back_failed/delete_failed for Io and Sqlite + 3 tests), backup.rs (ImportChoice::import_with pub(crate)), commands/mod.rs, lib.rs (Session::start, 6 handlers), build.rs, capabilities/default.json, 6 permission files, tests/commands.rs (43->49), contract.ts, tests/restore_commands.rs (new, 16 tests inv_s29/inv_s32), tests/backup_commands.rs (3 inv_s26/neighbour tests). Unplanned: crates/rentbook-vault places_beside (one source for neighbour names), rusqlite dev-dependency to build a Sqlite error in a test, spec §10 step 9 + decisions.md INV-S32 (contract says record INV-S32). Lock unusable: has_safety_copy still answers; restore/go back/delete refused with WrongState.",
+      "unplannedFiles": [
+        "src-tauri/Cargo.toml",
+        "Cargo.lock",
+        "crates/rentbook-vault/src/neighbours.rs",
+        "crates/rentbook-vault/src/lib.rs",
+        "docs/Rentbook — Personal Lease & Rent Manager.md",
+        "docs/roadmaps/rentbook/decisions.md"
+      ],
+      "completedAt": "2026-12-13T07:04:34Z",
+      "gateRun": "cargo build: pass; cargo test --workspace: pass; cargo clippy -D warnings: pass; cargo fmt --check: pass; ui typecheck: pass; ui vitest: pass; ui build: pass",
+      "gradeResult": {
+        "phaseId": "restore-commands",
+        "dimensionScores": [
+          {
+            "dimensionId": "commands-end-in-the-right-state",
+            "score": 9,
+            "pass": true,
+            "evidence": "Both secrets restore and go back end Locked, unlock and compare records and documents; delete keeps Unlocked; failures keep Unlocked with the file still chosen; six signatures pinned without paths."
+          },
+          {
+            "dimensionId": "refused-when-not-allowed",
+            "score": 9,
+            "pass": true,
+            "evidence": "All six refused in NeedsSetup/PendingSetup/Locked (Locked) and Recovered (WrongState); inv_s29 second Session::start refused everywhere with no file change; unusable lock file opens vault, keeps staging, refuses switches; run() uses Session::start."
+          },
+          {
+            "dimensionId": "session-held-throughout",
+            "score": 9,
+            "pass": true,
+            "evidence": "switch_vault holds the guard throughout; queued write fails Locked and reaches neither vault; auto-lock waits; clock past timeout during failing restore keeps Unlocked; Zeroizing in all four secret commands."
+          },
+          {
+            "dimensionId": "neighbours-are-protected",
+            "score": 9,
+            "pass": true,
+            "evidence": "Missing neighbour not an error; staging/safety-copy refused directly, via .. and link; neighbour names incl. lock file and case variants refused; vault-backup test unchanged; setup/import leave a safety copy byte-identical; Session::new creates nothing."
+          },
+          {
+            "dimensionId": "failure-texts-are-true",
+            "score": 8,
+            "pass": true,
+            "evidence": "Restore/go back/delete texts for Io and Sqlite say current records unchanged; RestoreUndoFailed kept; missing keyfile says incomplete copy; no path in any of 19 collected errors. Go-back text mentions only free space."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "has_safety_copy answers true in a session whose lock file was unusable, while go back and delete are refused there; the Backup page may offer buttons that can only fail. ImportChoice slot is shared with first-run import.",
+        "answers": {
+          "rightProblem": "Commands wrap storage restore/go-back/delete under one held session mutex and a process lock.",
+          "simplest": "Thin 96-line command file, one switch_vault helper and an Ownership enum; mappers mirror import_failed.",
+          "reliable": "Failure hands the vault back and records activity; success ends Locked; lock errors other than in-use degrade to refusal. Nothing accumulates.",
+          "fitsRepo": "Reuses ImportChoice::import_with, export's hold-state pattern, spawn_blocking command shape and error mapping style."
+        },
+        "sizeChecks": [],
+        "lessonsApplied": [
+          "L1 — not applicable"
+        ],
+        "evidence": [
+          "src-tauri/src/session.rs",
+          "src-tauri/src/commands/restore.rs",
+          "src-tauri/src/error.rs",
+          "src-tauri/tests/restore_commands.rs",
+          "src-tauri/tests/backup_commands.rs",
+          "all g10 gates exit 0"
+        ]
+      }
+    },
+    {
+      "phaseId": "backup-page-restore",
+      "status": "awaiting-verification",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-13T07:11:45Z",
+      "baseRef": "6dc96752ebe42527de18abf60f6d579662d4291d",
+      "baseDirty": true,
+      "notes": "Already dirty at start (earlier phases of this horizon, uncommitted): Cargo.lock GLOSSARY.md crates/rentbook-vault/Cargo.toml crates/rentbook-vault/src/error.rs crates/rentbook-vault/src/lib.rs crates/rentbook-vault/src/vault.rs \"docs/Rentbook docs/roadmaps/rentbook/decisions.md docs/roadmaps/rentbook/discoveries.md docs/roadmaps/rentbook/state.md src-tauri/Cargo.toml src-tauri/build.rs src-tauri/capabilities/default.json src-tauri/src/commands/backup.rs src-tauri/src/commands/mod.rs src-tauri/src/error.rs src-tauri/src/lib.rs src-tauri/src/session.rs src-tauri/tests/backup_commands.rs src-tauri/tests/commands.rs ui/src/ipc/contract.ts crates/rentbook-vault/src/neighbours.rs crates/rentbook-vault/src/restore.rs crates/rentbook-vault/src/safety_copy.rs crates/rentbook-vault/tests/restore.rs crates/rentbook-vault/tests/safety_copy.rs docs/roadmaps/rentbook/horizons/horizon-25-restore-in-app-roadmap.json docs/roadmaps/rentbook/horizons/horizon-25-restore-in-app-roadmap.md docs/roadmaps/rentbook/horizons/horizon-25-restore-in-app-roadmap.status.json docs/roadmaps/rentbook/horizons/horizon-25-restore-in-app-roadmap.status.last_good.json src-tauri/permissions/autogenerated/delete_safety_copy.toml src-tauri/permissions/autogenerated/go_back_with_password.toml src-tauri/permissions/autogenerated/go_back_with_words.toml src-tauri/permissions/autogenerated/has_safety_copy.toml src-tauri/permissions/autogenerated/restore_vault_with_password.toml src-tauri/permissions/autogenerated/restore_vault_with_words.toml src-tauri/src/commands/restore.rs src-tauri/tests/restore_commands.rs  | Changed: ui/src/screens/{BackupScreen,RestoreForm(new),SafetyCopyCard(new),SecretFields(new),TypedConfirmation(new),ImportForm,LeasesScreen,ShellScreen,recoveryWordsMessage}.tsx/.ts, BackupScreen.test.tsx, ShellScreen.test.tsx, ui/src/styles/{index.css,components/typed-confirmation.css(new),components/secret-fields.css(new),screens/backup.css,leases.css,setup.css}, docs/backup-hand-check.md. Change: Backup page gains a two-step restore (file+secret, then warning and typed 'replace my records'), a safety-copy card (go back with secret + on-page confirm, delete with typed phrase); one running action and its failure live in ShellScreen; TypedConfirmation and SecretFields are shared; recoveryWordsMessage names what the words did not open; hand-check guide covers restore on the imported copy and moves neighbour folders. Pre-existing dirty 'docs/Rentbook — …md' is not this phase's. Local gates run during implementation: ui typecheck, npm test (470 pass), build green.",
+      "unplannedFiles": []
+    }
+  ]
+}

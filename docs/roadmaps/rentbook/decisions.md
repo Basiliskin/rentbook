@@ -158,3 +158,15 @@
 - 2026-12-12 | horizon 24 | A missing or damaged stored file never stops an export: it is left out and the Backup page names the document — user-confirmed
 - 2026-12-12 | horizon 24 | A manual export is one file with database and documents; Drive backup may still keep documents separate and reuse the sealed body — user-confirmed
 - 2026-12-12 | horizon 24 | Import is offered only on the first-run screen; the Backup page only exports; changing the password is a later horizon — user-confirmed
+- 2026-12-12 | horizon 25 | Restore on the Backup page replaces the whole vault, only while unlocked; supersedes horizon 24 (Backup page only exports) and horizon 8 (wait for Slice 2); first-run import stays — user-confirmed
+- 2026-12-12 | horizon 25 | Restore exchanges two whole folders in one step (rustix, macOS only); the data folder is always the vault in use — user-confirmed
+- 2026-12-12 | horizon 25 | One safety copy, kept until deleted or replaced by the next restore; going back swaps the two; a crash mid-restore may lose an older copy — user-confirmed
+- 2026-12-12 | horizon 25 | Going back asks for the copy's password or recovery words and checks it before switching; restore and delete need a typed phrase — user-confirmed
+- 2026-12-12 | horizon 25 | Only one running copy of Rentbook may open the vault, guarded by a lock file beside the data folder — user-confirmed
+- 2026-12-13 | horizon 25 | Restore always asks for the export's password or recovery words, also on the installation that made it; the unlocked master key is never reused — replaces spec §10's same-installation shortcut
+- 2026-12-13 | horizon 25 | Documents left out of a local export file do not stop its restore; the every-blob-present check stays for Drive restore — extends the horizon 8 manual-import exemption
+- 2026-12-13 | horizon 25 | INV-S28: wherever a restore stops, the data folder holds exactly the old or the restored vault, complete — because it changes only by one folder exchange
+- 2026-12-13 | horizon 25 | INV-S29: only the ProfileLock holder for that folder may restore or clean up, and the launch clean-up removes only a real folder named <name>.staging
+- 2026-12-13 | horizon 25 | INV-S30: only a vault opened with the typed secret, integrity-checked and closed without error is put in use; an earlier failure changes neither the vault in use nor the safety copy
+- 2026-12-13 | horizon 25 | INV-S31: a safety copy is offered only while its folder is whole — delete first renames it to staging — and going back exchanges the two vaults whole, so neither loses anything
+- 2026-12-13 | horizon 25 | INV-S32: restore, go back, has_safety_copy and delete take and return no path, run only while Unlocked, and end Locked only after a switch; a failure leaves the same vault Unlocked

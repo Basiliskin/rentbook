@@ -70,7 +70,7 @@ impl ImportChoice {
 
     /// Runs `import` on the chosen file and forgets the choice only if it succeeds. The choice is
     /// not held meanwhile.
-    fn import_with(
+    pub(crate) fn import_with(
         &self,
         import: impl FnOnce(&Path) -> Result<(), CommandError>,
     ) -> Result<(), CommandError> {

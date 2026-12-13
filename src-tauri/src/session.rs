@@ -1,5 +1,7 @@
 use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::fs;
+use std::io;
 use std::mem;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -16,8 +18,9 @@ use rentbook_core::leasing::domain::LeasingEvent;
 use rentbook_core::shared::{Clock, Currency, LeaseId};
 use rentbook_store::SqliteUnitOfWork;
 use rentbook_vault::{
-    ActivityClock, Argon2Params, Blobs, LockOutcome, PendingSetup, ProfileState,
-    RecoveredLockOutcome, RecoveredVault, SystemActivityClock, UnlockedVault, VaultError,
+    ActivityClock, Argon2Params, Blobs, LockOutcome, PendingSetup, ProfileLock, ProfileState,
+    RecoveredLockOutcome, RecoveredVault, RestoreResult, SystemActivityClock, UnlockedVault,
+    VaultError,
 };
 use serde::Serialize;
 use time::Date;
@@ -60,6 +63,20 @@ const ACTIVATION_WARNING: &str =
 
 const POSTING_WARNING: &str = "Rent could not be posted; use Post rent on the Leases page.";
 
+/// Whether this session alone may work on the data folder and the places beside it.
+enum Ownership {
+    /// The session was made with [`Session::new`] and never asked.
+    NotAsked,
+    Owned(ProfileLock),
+    /// Another running copy of Rentbook holds the lock.
+    InUse,
+    /// The lock file could not be used, for a reason other than another copy holding it.
+    Unknown,
+}
+
+const NO_PROFILE_LOCK: &str = "restoring and the safety copy are not available because Rentbook \
+    could not lock its data folder; close Rentbook and open it again";
+
 struct SharedClock(Arc<dyn ActivityClock>);
 
 impl ActivityClock for SharedClock {
@@ -76,9 +93,12 @@ pub struct Session {
     timeout: Duration,
     clock: Arc<dyn ActivityClock>,
     date_clock: Box<dyn Clock + Send + Sync>,
+    ownership: Ownership,
 }
 
 impl Session {
+    /// A session that takes no lock and leaves the places beside `dir` alone, so it cannot
+    /// restore or use the safety copy.
     pub fn new(dir: PathBuf, params: Argon2Params, timeout: Duration) -> Self {
         Self {
             state: Mutex::new(SessionState::NoProfile),
@@ -87,6 +107,29 @@ impl Session {
             timeout,
             clock: Arc::new(SystemActivityClock),
             date_clock: Box::new(LocalDateClock::new()),
+            ownership: Ownership::NotAsked,
+        }
+    }
+
+    /// The app's session: takes the lock beside `dir`, then removes what an interrupted restore
+    /// left there. If another running copy holds the lock, every way into the vault is refused.
+    pub fn start(dir: PathBuf, params: Argon2Params, timeout: Duration) -> Self {
+        let ownership = match ProfileLock::acquire(&dir) {
+            Ok(lock) => {
+                if let Err(error) = rentbook_vault::remove_leftover_staging(&dir, &lock) {
+                    eprintln!("rentbook: leftover restore files could not be removed: {error}");
+                }
+                Ownership::Owned(lock)
+            }
+            Err(VaultError::ProfileInUse) => Ownership::InUse,
+            Err(error) => {
+                eprintln!("rentbook: the profile lock could not be taken: {error}");
+                Ownership::Unknown
+            }
+        };
+        Self {
+            ownership,
+            ..Self::new(dir, params, timeout)
         }
     }
 
@@ -103,6 +146,7 @@ impl Session {
     }
 
     pub fn session_state(&self) -> Result<SessionStatus, CommandError> {
+        self.ensure_not_in_use()?;
         match &*self.state() {
             SessionState::PendingSetup(_) => Ok(SessionStatus::PendingSetup),
             SessionState::Recovered(_) => Ok(SessionStatus::Recovered),
@@ -119,6 +163,7 @@ impl Session {
     /// Starts setup and returns the 24 recovery words, the only time they are shown. Nothing is
     /// written until [`Session::confirm_setup`] gets them back.
     pub fn begin_setup(&self, currency: &str, password: &str) -> Result<Vec<String>, CommandError> {
+        self.ensure_not_in_use()?;
         let currency = supported_currency(currency)?;
         let mut state = self.state();
         if matches!(
@@ -137,6 +182,7 @@ impl Session {
 
     /// Activates due leases even on the empty database, so every way into Unlocked activates.
     pub fn confirm_setup(&self, typed_words: &str) -> Result<Opened, CommandError> {
+        self.ensure_not_in_use()?;
         let mut state = self.state();
         let SessionState::PendingSetup(pending) = &*state else {
             return Err(CommandError::wrong_state("setup has not been started"));
@@ -147,6 +193,7 @@ impl Session {
     }
 
     pub fn unlock_with_password(&self, password: &str) -> Result<Opened, CommandError> {
+        self.ensure_not_in_use()?;
         let mut state = self.state();
         ensure_closed(&state)?;
         let vault = rentbook_vault::unlock_with_password_with(
@@ -160,6 +207,7 @@ impl Session {
     /// Opens the vault with the recovery words for someone who forgot the password; the only
     /// thing it then allows is [`Session::set_new_password`] (or locking).
     pub fn recover_with_words(&self, words: &str) -> Result<(), CommandError> {
+        self.ensure_not_in_use()?;
         let mut state = self.state();
         ensure_closed(&state)?;
         let vault = rentbook_vault::recover_with_words_with(
@@ -172,6 +220,7 @@ impl Session {
     }
 
     pub fn set_new_password(&self, new_password: &str) -> Result<Opened, CommandError> {
+        self.ensure_not_in_use()?;
         let mut state = self.state();
         match mem::replace(&mut *state, SessionState::Locked) {
             SessionState::Recovered(vault) => {
@@ -263,6 +312,7 @@ impl Session {
         &self,
         restore: impl FnOnce(&Path) -> Result<(), VaultError>,
     ) -> Result<(), CommandError> {
+        self.ensure_not_in_use()?;
         let state = self.state();
         if matches!(*state, SessionState::PendingSetup(_)) {
             return Err(CommandError::wrong_state(
@@ -271,6 +321,125 @@ impl Session {
         }
         ensure_closed(&state)?;
         restore(&self.dir).map_err(CommandError::import_failed)
+    }
+
+    /// Replaces the open vault with the export `file`, opened with the export's `password`, and
+    /// keeps the replaced vault as the safety copy. On success the vault is Locked; on a failure
+    /// the same vault stays open so the error can be shown.
+    pub fn restore_with_password(&self, file: &Path, password: &str) -> Result<(), CommandError> {
+        self.switch_vault(CommandError::restore_failed, |vault, lock| {
+            rentbook_vault::restore_with_password_with(
+                vault,
+                lock,
+                file,
+                password,
+                rentbook_store::migrations(),
+            )
+        })
+    }
+
+    /// [`Session::restore_with_password`], opening the export with its 24 recovery words.
+    pub fn restore_with_words(&self, file: &Path, words: &str) -> Result<(), CommandError> {
+        self.switch_vault(CommandError::restore_failed, |vault, lock| {
+            rentbook_vault::restore_with_recovery_words_with(
+                vault,
+                lock,
+                file,
+                words,
+                rentbook_store::migrations(),
+            )
+        })
+    }
+
+    pub fn has_safety_copy(&self) -> Result<bool, CommandError> {
+        let mut state = self.state();
+        unlocked(&mut state)?;
+        Ok(rentbook_vault::has_safety_copy(&self.dir)?)
+    }
+
+    /// Puts the safety copy in use, opened with its own `password`, and keeps the open vault as
+    /// the new safety copy. Ends like [`Session::restore_with_password`].
+    pub fn go_back_with_password(&self, password: &str) -> Result<(), CommandError> {
+        self.switch_vault(CommandError::go_back_failed, |vault, lock| {
+            rentbook_vault::go_back_with_password_with(
+                vault,
+                lock,
+                password,
+                rentbook_store::migrations(),
+            )
+        })
+    }
+
+    /// [`Session::go_back_with_password`], opening the safety copy with its 24 recovery words.
+    pub fn go_back_with_words(&self, words: &str) -> Result<(), CommandError> {
+        self.switch_vault(CommandError::go_back_failed, |vault, lock| {
+            rentbook_vault::go_back_with_recovery_words_with(
+                vault,
+                lock,
+                words,
+                rentbook_store::migrations(),
+            )
+        })
+    }
+
+    /// The open vault stays open.
+    pub fn delete_safety_copy(&self) -> Result<(), CommandError> {
+        let mut state = self.state();
+        let vault = unlocked(&mut state)?;
+        vault.record_activity();
+        let lock = self.profile_lock()?;
+        let deleted =
+            rentbook_vault::delete_safety_copy(vault, lock).map_err(CommandError::delete_failed);
+        vault.record_activity();
+        deleted
+    }
+
+    /// Holds the session from the first check until the vault in use is either replaced, leaving
+    /// the session Locked, or handed back with the error, so no other command and no auto-lock
+    /// can reach it in between.
+    fn switch_vault(
+        &self,
+        failed: fn(VaultError) -> CommandError,
+        switch: impl FnOnce(UnlockedVault, &ProfileLock) -> RestoreResult,
+    ) -> Result<(), CommandError> {
+        let mut state = self.state();
+        unlocked(&mut state)?.record_activity();
+        let lock = self.profile_lock()?;
+        let vault = match mem::replace(&mut *state, SessionState::Locked) {
+            SessionState::Unlocked(vault) => vault,
+            other => {
+                *state = other;
+                return Err(CommandError::locked());
+            }
+        };
+        match switch(vault, lock) {
+            Ok(_replaced) => Ok(()),
+            Err(failure) => {
+                let (mut vault, error) = *failure;
+                // A long failed switch counts as activity, so the message is not hidden by an
+                // auto-lock the moment it ends.
+                vault.record_activity();
+                *state = SessionState::Unlocked(vault);
+                Err(failed(error))
+            }
+        }
+    }
+
+    fn ensure_not_in_use(&self) -> Result<(), CommandError> {
+        match self.ownership {
+            Ownership::InUse => Err(VaultError::ProfileInUse.into()),
+            _ => Ok(()),
+        }
+    }
+
+    fn profile_lock(&self) -> Result<&ProfileLock, CommandError> {
+        match &self.ownership {
+            Ownership::Owned(lock) => Ok(lock),
+            Ownership::InUse => Err(VaultError::ProfileInUse.into()),
+            Ownership::NotAsked | Ownership::Unknown => {
+                Err(CommandError::wrong_state(NO_PROFILE_LOCK))
+            }
+        }
     }
 
     pub fn lock(&self) -> Result<(), CommandError> {
@@ -408,12 +577,45 @@ fn ensure_outside_vault(vault_dir: &Path, file: &Path) -> Result<(), CommandErro
     let real = |dir: &Path| {
         fs::canonicalize(dir).map_err(|error| CommandError::export_failed(error.into()))
     };
-    if real(folder)?.starts_with(real(vault_dir)?) {
+    let folder = real(folder)?;
+    if folder.starts_with(real(vault_dir)?) {
         return Err(CommandError::validation(
             "an export cannot be saved inside Rentbook's own data folder; choose another folder",
         ));
     }
+    let places = rentbook_vault::places_beside(vault_dir)
+        .map_err(|error| CommandError::export_failed(error.into()))?;
+    let name = file.file_name().unwrap_or_default();
+    for place in places {
+        let inside = match fs::canonicalize(&place) {
+            Ok(place) => folder.starts_with(place),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+            Err(error) => return Err(CommandError::export_failed(error.into())),
+        };
+        if inside || replaces(&folder, name, &place, &real)? {
+            return Err(CommandError::validation(RESERVED_PLACE));
+        }
+    }
     Ok(())
+}
+
+const RESERVED_PLACE: &str =
+    "Rentbook keeps that place for its own data; choose another folder or file name";
+
+/// Whether `name` in `folder` is `place` itself. Names are compared without regard to capital
+/// letters, as the Mac's disks usually treat them.
+fn replaces(
+    folder: &Path,
+    name: &OsStr,
+    place: &Path,
+    real: &impl Fn(&Path) -> Result<PathBuf, CommandError>,
+) -> Result<bool, CommandError> {
+    let (Some(parent), Some(place_name)) = (place.parent(), place.file_name()) else {
+        return Ok(false);
+    };
+    let same_name =
+        name.to_string_lossy().to_lowercase() == place_name.to_string_lossy().to_lowercase();
+    Ok(same_name && folder == real(parent)?)
 }
 
 fn all_documents(vault: &mut UnlockedVault) -> Result<Vec<Document>, CommandError> {

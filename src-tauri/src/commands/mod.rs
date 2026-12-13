@@ -8,6 +8,7 @@ pub mod overview;
 pub mod profile;
 pub mod properties;
 pub mod recovery;
+pub mod restore;
 pub mod setup;
 pub mod tenants;
 pub mod unlock;

@@ -55,6 +55,24 @@ pub enum VaultError {
     BlobTampered,
     #[error("a document's content address is not valid")]
     InvalidBlobAddress,
+    #[error("another copy of Rentbook is already using this vault")]
+    ProfileInUse,
+    #[error("the profile lock belongs to a different folder")]
+    WrongProfileLock,
+    #[error("restoring over the vault in use is only possible on macOS")]
+    RestoreUnsupported,
+    #[error("a folder Rentbook uses for the vault is a link or a file, not a real folder; nothing was changed")]
+    NotARealFolder,
+    #[error("the database in the export did not pass its integrity check")]
+    IntegrityCheckFailed,
+    #[error("the restore failed and could not be fully taken back: the records in use are unchanged, but the safety copy may now hold the restored export")]
+    RestoreUndoFailed,
+    #[error("there is no safety copy to go back to")]
+    NoSafetyCopy,
+    #[error("the safety copy is incomplete: its keyfile or database is missing; the records in use are unchanged")]
+    SafetyCopyIncomplete,
+    #[error("the safety copy is damaged and was not put in use; the records in use are unchanged")]
+    SafetyCopyDamaged,
     #[error(transparent)]
     Io(#[from] std::io::Error),
     #[error(transparent)]

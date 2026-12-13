@@ -4,11 +4,11 @@ function numberIn(message: string): string | undefined {
   return message.match(/\d+/g)?.at(-1);
 }
 
-export function recoveryWordsMessage(failure: unknown): string {
+export function recoveryWordsMessage(failure: unknown, unopened = "this Rentbook"): string {
   const message = errorMessage(failure);
   switch (errorKind(failure)) {
     case "WrongRecoveryKey":
-      return "These are real recovery words, but they do not open this Rentbook. Check that they are the words you saved for it.";
+      return `These are real recovery words, but they do not open ${unopened}. Check that they are the words you saved for it.`;
     case "WrongWordCount": {
       const count = numberIn(message);
       return `The recovery key is exactly 24 words${count ? `; you typed ${count}` : ""}. Type all 24, in order, separated by spaces.`;

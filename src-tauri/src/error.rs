@@ -76,6 +76,16 @@ const EXPORT_NOT_SAVED: &str = "the export was not saved; check that the chosen 
 const IMPORT_NOT_FINISHED: &str = "nothing was imported; check that the export file can still be \
     read and that this computer has enough free space";
 
+const RESTORE_NOT_FINISHED: &str = "the export was not restored and your current records are \
+    unchanged; check that the export file can still be read and that this computer has enough \
+    free space";
+
+const GO_BACK_NOT_FINISHED: &str = "Rentbook could not go back to the safety copy and your \
+    current records are unchanged; check that this computer has enough free space";
+
+const SAFETY_COPY_NOT_DELETED: &str = "the safety copy could not be deleted; your current records \
+    are unchanged";
+
 const DOCUMENT_FAILED_DURING_EXPORT: &str = "a document's file could not be read while it was \
     being copied, so nothing was saved; export again";
 
@@ -155,6 +165,35 @@ impl CommandError {
         }
     }
 
+    /// A full disk can surface from SQLite as well as from a file write, so both get the text
+    /// that says the records in use are safe.
+    pub fn restore_failed(error: VaultError) -> Self {
+        match error {
+            VaultError::Io(_) | VaultError::Sqlite(_) => {
+                Self::new(ErrorKind::Storage, RESTORE_NOT_FINISHED)
+            }
+            other => other.into(),
+        }
+    }
+
+    pub fn go_back_failed(error: VaultError) -> Self {
+        match error {
+            VaultError::Io(_) | VaultError::Sqlite(_) => {
+                Self::new(ErrorKind::Storage, GO_BACK_NOT_FINISHED)
+            }
+            other => other.into(),
+        }
+    }
+
+    pub fn delete_failed(error: VaultError) -> Self {
+        match error {
+            VaultError::Io(_) | VaultError::Sqlite(_) => {
+                Self::new(ErrorKind::Storage, SAFETY_COPY_NOT_DELETED)
+            }
+            other => other.into(),
+        }
+    }
+
     pub fn import_failed(error: VaultError) -> Self {
         match error {
             VaultError::Io(_) => Self::new(ErrorKind::Storage, IMPORT_NOT_FINISHED),
@@ -190,13 +229,25 @@ impl From<VaultError> for CommandError {
             | VaultError::SnapshotTampered
             | VaultError::SnapshotDigestMismatch
             | VaultError::BlobTampered
-            | VaultError::InvalidBlobAddress => ErrorKind::DamagedVault,
+            | VaultError::InvalidBlobAddress
+            | VaultError::IntegrityCheckFailed
+            | VaultError::SafetyCopyIncomplete
+            | VaultError::SafetyCopyDamaged => ErrorKind::DamagedVault,
             VaultError::BlobMissing => ErrorKind::DocumentFileMissing,
-            VaultError::Io(_) | VaultError::Sqlite(_) => ErrorKind::Storage,
+            VaultError::ProfileInUse
+            | VaultError::WrongProfileLock
+            | VaultError::RestoreUnsupported
+            | VaultError::NotARealFolder
+            | VaultError::NoSafetyCopy => ErrorKind::WrongState,
+            VaultError::Io(_) | VaultError::Sqlite(_) | VaultError::RestoreUndoFailed => {
+                ErrorKind::Storage
+            }
         };
         // I/O and SQLite errors can name file paths, which stay out of the webview.
         match kind {
-            ErrorKind::Storage => Self::storage(),
+            ErrorKind::Storage if !matches!(error, VaultError::RestoreUndoFailed) => {
+                Self::storage()
+            }
             ErrorKind::DocumentFileMissing => Self::new(kind, "file not available in this profile"),
             _ => Self::new(kind, error.to_string()),
         }
@@ -472,5 +523,75 @@ mod tests {
             shown.message,
             "the vault files could not be read or written"
         );
+    }
+
+    #[test]
+    fn a_restore_that_could_not_be_taken_back_keeps_its_own_text() {
+        let shown = CommandError::from(VaultError::RestoreUndoFailed);
+
+        assert_eq!(shown.kind, ErrorKind::Storage);
+        assert!(shown.message.contains("records in use are unchanged"));
+        assert!(shown.message.contains("safety copy may now hold"));
+    }
+
+    #[test]
+    fn a_failed_restore_says_the_current_records_are_unchanged_for_files_and_the_database() {
+        for error in [
+            VaultError::Io(io::Error::new(
+                io::ErrorKind::StorageFull,
+                "/invented/vault.staging",
+            )),
+            VaultError::Sqlite(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(13),
+                Some("database or disk is full: /invented/rentbook.db".into()),
+            )),
+        ] {
+            let shown = CommandError::restore_failed(error);
+
+            assert_eq!(shown.kind, ErrorKind::Storage);
+            assert!(shown.message.contains("current records are unchanged"));
+            assert!(shown.message.contains("free space"));
+            assert!(!shown.message.contains("nothing was imported"));
+            assert!(!shown.message.contains('/'));
+        }
+    }
+
+    #[test]
+    fn a_failed_go_back_and_delete_have_their_own_texts() {
+        let go_back = CommandError::go_back_failed(VaultError::Io(io::Error::other("/invented")));
+        let delete = CommandError::delete_failed(VaultError::Io(io::Error::other("/invented")));
+
+        assert!(go_back
+            .message
+            .contains("could not go back to the safety copy"));
+        assert!(delete.message.contains("safety copy could not be deleted"));
+        for shown in [go_back, delete] {
+            assert!(shown.message.contains("current records are unchanged"));
+            assert!(!shown.message.contains('/'));
+        }
+    }
+
+    #[test]
+    fn an_undo_that_failed_keeps_its_text_through_restore_and_go_back() {
+        for shown in [
+            CommandError::restore_failed(VaultError::RestoreUndoFailed),
+            CommandError::go_back_failed(VaultError::RestoreUndoFailed),
+        ] {
+            assert_eq!(shown, CommandError::from(VaultError::RestoreUndoFailed));
+        }
+    }
+
+    #[test]
+    fn safety_copy_refusals_name_the_safety_copy() {
+        for (error, kind) in [
+            (VaultError::NoSafetyCopy, ErrorKind::WrongState),
+            (VaultError::SafetyCopyIncomplete, ErrorKind::DamagedVault),
+            (VaultError::SafetyCopyDamaged, ErrorKind::DamagedVault),
+        ] {
+            let shown = CommandError::from(error);
+
+            assert_eq!(shown.kind, kind);
+            assert!(shown.message.contains("safety copy"));
+        }
     }
 }

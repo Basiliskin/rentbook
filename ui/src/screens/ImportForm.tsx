@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { errorKind, errorMessage } from "../ipc/contract";
 import type { Call } from "../ipc/invoke";
 import { recoveryWordsMessage } from "./recoveryWordsMessage";
+import { SecretFields, type SecretKind } from "./SecretFields";
 
 interface ImportFormProps {
   call: Call;
@@ -9,12 +10,11 @@ interface ImportFormProps {
   onBack: () => void;
 }
 
-type SecretKind = "password" | "words";
 type Activity = "idle" | "choosing" | "importing";
 
 function importMessage(kind: SecretKind, failure: unknown): string {
   if (kind === "words") {
-    return recoveryWordsMessage(failure);
+    return recoveryWordsMessage(failure, "this file");
   }
   return errorKind(failure) === "WrongPassword"
     ? "That password does not open this file. Type the password Rentbook had when the file was made."
@@ -83,53 +83,16 @@ export function ImportForm({ call, onImported, onBack }: ImportFormProps) {
           </button>
           {fileName !== null && <p>Chosen file: {fileName}</p>}
         </div>
-        <fieldset className="import-secret-kind" disabled={busy}>
-          <legend>Open the file with</legend>
-          <label>
-            <input
-              type="radio"
-              name="secret-kind"
-              checked={kind === "password"}
-              onChange={() => switchTo("password")}
-            />
-            The password
-          </label>
-          <label>
-            <input
-              type="radio"
-              name="secret-kind"
-              checked={kind === "words"}
-              onChange={() => switchTo("words")}
-            />
-            The 24 recovery words
-          </label>
-        </fieldset>
-        {kind === "password" ? (
-          <label>
-            Password from when the file was made
-            <input
-              type="password"
-              autoComplete="current-password"
-              value={secret}
-              onChange={(event) => setSecret(event.target.value)}
-              disabled={busy}
-            />
-          </label>
-        ) : (
-          <label>
-            Recovery words, in order, separated by spaces
-            <textarea
-              rows={4}
-              autoComplete="off"
-              autoCorrect="off"
-              autoCapitalize="off"
-              spellCheck={false}
-              value={secret}
-              onChange={(event) => setSecret(event.target.value)}
-              disabled={busy}
-            />
-          </label>
-        )}
+        <SecretFields
+          name="secret-kind"
+          legend="Open the file with"
+          passwordLabel="Password from when the file was made"
+          kind={kind}
+          secret={secret}
+          disabled={busy}
+          onKindChange={switchTo}
+          onSecretChange={setSecret}
+        />
         <button type="submit" disabled={busy || fileName === null || secret === ""}>
           {activity === "importing" ? "Importing…" : "Import"}
         </button>

@@ -50,3 +50,5 @@
 - 2026-12-12 | horizon 23 | completed | Link existing documents: 6 phases done; not yet hand-checked in the running app (copy the vault folder before the first unlock with migration 0010)
 - 2026-12-12 | horizon 24 | planned | Backup screen with documents: 6 phases, gate pass after direct heal (1 blocker: vault phase split in two with user approval; 1 major)
 - 2026-12-12 | horizon 24 | completed | Backup screen with documents: 6 phases done; export and import not yet hand-checked in the running app (steps in docs/backup-hand-check.md; copy the data folder first)
+- 2026-12-12 | horizon 25 | planned | Restore in the app: 4 phases, gate pass, no blockers; one redirect (pointer file replaced by a folder swap)
+- 2026-12-13 | horizon 25 | completed | Restore in the app: 4 phases done; restore, go back and delete not yet hand-checked in the running app (section 7 of docs/backup-hand-check.md)

@@ -2,12 +2,15 @@ import { useRef, useState } from "react";
 import { errorKind, errorMessage } from "../ipc/contract";
 import type { Call, RawCall } from "../ipc/invoke";
 import { ArrearsScreen } from "./ArrearsScreen";
-import { BackupScreen, type ExportStatus } from "./BackupScreen";
+import { BackupScreen, type BackupActions, type BackupFailure, type BackupTask, type ExportStatus } from "./BackupScreen";
 import { DocumentsScreen } from "./DocumentsScreen";
 import { LeasesScreen } from "./LeasesScreen";
 import { OverviewScreen } from "./OverviewScreen";
 import { PageHeader } from "./PageHeader";
 import { PropertiesScreen } from "./PropertiesScreen";
+import { restoreFailureMessage } from "./RestoreForm";
+import { goBackFailureMessage } from "./SafetyCopyCard";
+import type { SecretKind } from "./SecretFields";
 import { Sidebar, type Page } from "./Sidebar";
 import { TenantsScreen } from "./TenantsScreen";
 
@@ -29,7 +32,10 @@ export function ShellScreen({ call, callRaw, activationWarning, onLocked }: Shel
   const [error, setError] = useState<string | null>(null);
   const [openRequest, setOpenRequest] = useState(0);
   const [exportStatus, setExportStatus] = useState<ExportStatus>({ kind: "idle" });
-  const exporting = useRef(false);
+  const [backupTask, setBackupTask] = useState<BackupTask | null>(null);
+  const [backupFailure, setBackupFailure] = useState<BackupFailure | null>(null);
+  const [restoreFile, setRestoreFile] = useState<string | null>(null);
+  const backupRunning = useRef(false);
 
   const navigate = (next: Page) => {
     setPage(next);
@@ -54,18 +60,84 @@ export function ShellScreen({ call, callRaw, activationWarning, onLocked }: Shel
     }
   };
 
-  const exportVault = async () => {
-    if (exporting.current) return;
-    exporting.current = true;
-    setExportStatus({ kind: "running" });
+  const runBackupTask = async (
+    task: BackupTask,
+    work: () => Promise<void>,
+    describeFailure?: (failure: unknown) => string,
+  ): Promise<boolean> => {
+    if (backupRunning.current) return false;
+    backupRunning.current = true;
+    setBackupTask(task);
+    setBackupFailure(null);
     try {
-      const result = await call("export_vault");
-      setExportStatus(result.kind === "cancelled" ? { kind: "idle" } : result);
+      await work();
+      return true;
     } catch (failure) {
-      setExportStatus({ kind: "failed", message: errorMessage(failure) });
+      if (task !== "export" && describeFailure) {
+        setBackupFailure({ task, message: describeFailure(failure) });
+      }
+      return false;
     } finally {
-      exporting.current = false;
+      backupRunning.current = false;
+      setBackupTask(null);
     }
+  };
+
+  const exportVault = () => {
+    void runBackupTask("export", async () => {
+      setExportStatus({ kind: "idle" });
+      try {
+        const result = await call("export_vault");
+        setExportStatus(result.kind === "cancelled" ? { kind: "idle" } : result);
+      } catch (failure) {
+        setExportStatus({ kind: "failed", message: errorMessage(failure) });
+      }
+    });
+  };
+
+  const restore = (kind: SecretKind, secret: string) => {
+    void runBackupTask(
+      "restore",
+      async () => {
+        if (kind === "password") {
+          await call("restore_vault_with_password", { password: secret });
+        } else {
+          await call("restore_vault_with_words", { words: secret });
+        }
+        onLocked();
+      },
+      (failure) => restoreFailureMessage(kind, failure),
+    );
+  };
+
+  const goBack = (kind: SecretKind, secret: string) => {
+    void runBackupTask(
+      "goBack",
+      async () => {
+        if (kind === "password") {
+          await call("go_back_with_password", { password: secret });
+        } else {
+          await call("go_back_with_words", { words: secret });
+        }
+        onLocked();
+      },
+      (failure) => goBackFailureMessage(kind, failure),
+    );
+  };
+
+  const deleteSafetyCopy = () =>
+    runBackupTask("delete", () => call("delete_safety_copy"), errorMessage);
+
+  const backupActions: BackupActions = {
+    running: backupTask,
+    exportStatus,
+    failure: backupFailure,
+    restoreFile,
+    onRestoreFileChosen: setRestoreFile,
+    onExport: exportVault,
+    onRestore: restore,
+    onGoBack: goBack,
+    onDeleteSafetyCopy: deleteSafetyCopy,
   };
 
   return (
@@ -89,7 +161,7 @@ export function ShellScreen({ call, callRaw, activationWarning, onLocked }: Shel
         {page === "Leases" && <LeasesScreen call={call} callRaw={callRaw} openRequest={openRequest} />}
         {page === "Arrears" && <ArrearsScreen call={call} />}
         {page === "Documents" && <DocumentsScreen call={call} callRaw={callRaw} />}
-        {page === "Backup" && <BackupScreen status={exportStatus} onExport={exportVault} />}
+        {page === "Backup" && <BackupScreen call={call} actions={backupActions} />}
       </div>
     </div>
   );
