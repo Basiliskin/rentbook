@@ -41,6 +41,7 @@
     "allow-browse-documents",
     "allow-view-document",
     "allow-link-document",
+    "allow-bulk-link-documents",
     "allow-unlink-document",
     "allow-delete-document",
     "allow-export-vault",

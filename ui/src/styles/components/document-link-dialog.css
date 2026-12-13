@@ -1,0 +1,105 @@
+.document-link-dialog-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: center;
+  padding: 1.5rem;
+  background: rgb(15 23 42 / 0.35);
+}
+
+.document-link-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+  width: min(30rem, 100%);
+  max-height: calc(100vh - 3rem);
+  padding: 1.25rem 1.5rem;
+  border-radius: var(--radius);
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+
+.document-link-dialog h2 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.document-link-dialog input {
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.9rem;
+}
+
+.document-link-dialog-records {
+  flex: 1;
+  min-height: 0;
+}
+
+.document-link-dialog-records button {
+  justify-content: flex-start;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.document-link-dialog-records small {
+  color: var(--ink-3);
+}
+
+.document-link-dialog-records .document-link-dialog-staged {
+  margin-left: auto;
+  color: var(--accent);
+}
+
+.document-link-dialog-box {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 1rem;
+  height: 1rem;
+  border: 1.5px solid var(--ink-3);
+  border-radius: 4px;
+  color: #fff;
+  font-size: 0.7rem;
+  line-height: 1;
+}
+
+[aria-checked="true"] > .document-link-dialog-box {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+[aria-checked="true"] > .document-link-dialog-box::after {
+  content: "✓";
+}
+
+[aria-checked="mixed"] > .document-link-dialog-box {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+[aria-checked="mixed"] > .document-link-dialog-box::after {
+  content: "–";
+}
+
+.document-link-dialog-error {
+  margin: 0;
+  padding: 0.5rem 0.7rem;
+  border-radius: 8px;
+  background: var(--bad-soft);
+  color: var(--bad);
+  font-size: 0.88rem;
+  overflow-wrap: anywhere;
+}
+
+.document-link-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}

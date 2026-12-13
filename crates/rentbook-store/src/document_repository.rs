@@ -1,11 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rentbook_core::documents::application::{
-    DocumentFilter, DocumentRepository, DocumentRepositoryError,
+    DocumentFilter, DocumentRepository, DocumentRepositoryError, LinkedState,
 };
 use rentbook_core::documents::domain::{
     BlobAddress, Document, DocumentFile, DocumentLink, DocumentParts, DocumentsError, EntityKind,
-    ViewableKind,
+    FileType, ViewableKind,
 };
 use rentbook_core::shared::DocumentId;
 use rusqlite::types::Value;
@@ -98,21 +98,37 @@ fn matching_clause(filter: &DocumentFilter) -> Result<(String, Vec<Value>), Stor
         clause.push_str(" AND d.original_name LIKE '%' || ? || '%' ESCAPE '\\'");
         values.push(Value::Text(like_literal(search)));
     }
-    if filter.unlinked_only {
-        clause.push_str(
+    match filter.linked {
+        LinkedState::All => {}
+        LinkedState::Unlinked => clause.push_str(
             " AND NOT EXISTS (SELECT 1 FROM documents_link m WHERE m.document_id = d.id)",
-        );
+        ),
+        LinkedState::Linked => clause
+            .push_str(" AND EXISTS (SELECT 1 FROM documents_link m WHERE m.document_id = d.id)"),
     }
-    if let Some(links) = &filter.links {
+    for group in &filter.link_groups {
         clause.push_str(
             " AND EXISTS (SELECT 1 FROM documents_link m WHERE m.document_id = d.id AND (0",
         );
-        for link in links {
+        for link in group {
             clause.push_str(" OR (m.entity_kind = ? AND m.entity_id = ?)");
             values.push(Value::Text(link.kind.as_text().to_owned()));
             values.push(Value::Integer(id_to_sql(link.entity_id)?));
         }
         clause.push_str("))");
+    }
+    if let Some(types) = &filter.file_types {
+        clause.push_str(" AND (0");
+        for kind in ViewableKind::ALL {
+            if types.contains(&FileType::of(Some(kind))) {
+                clause.push_str(" OR d.viewable_kind = ?");
+                values.push(Value::Text(viewable_kind_text(kind).to_owned()));
+            }
+        }
+        if types.contains(&FileType::Other) {
+            clause.push_str(" OR d.viewable_kind IS NULL");
+        }
+        clause.push(')');
     }
     Ok((clause, values))
 }
@@ -379,7 +395,7 @@ impl DocumentRepository for SqliteDocumentRepository<'_> {
         entity_id: u64,
     ) -> Result<Vec<Document>, DocumentRepositoryError> {
         let filter = DocumentFilter {
-            links: Some(BTreeSet::from([DocumentLink { kind, entity_id }])),
+            link_groups: vec![BTreeSet::from([DocumentLink { kind, entity_id }])],
             ..DocumentFilter::default()
         };
         Ok(self.matching(&filter)?)

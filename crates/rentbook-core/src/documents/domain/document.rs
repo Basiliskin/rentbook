@@ -77,6 +77,14 @@ pub enum ViewableKind {
 }
 
 impl ViewableKind {
+    pub const ALL: [ViewableKind; 5] = [
+        ViewableKind::Png,
+        ViewableKind::Jpeg,
+        ViewableKind::Gif,
+        ViewableKind::Webp,
+        ViewableKind::Pdf,
+    ];
+
     pub fn sniff(bytes: &[u8]) -> Option<Self> {
         if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
             Some(ViewableKind::Png)
@@ -100,6 +108,27 @@ impl ViewableKind {
             ViewableKind::Gif => "image/gif",
             ViewableKind::Webp => "image/webp",
             ViewableKind::Pdf => "application/pdf",
+        }
+    }
+}
+
+/// How the Documents page groups files. Decided by the kind sniffed when the file was attached, so a
+/// file whose name or claimed type says PDF but whose bytes are not one counts as Other.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum FileType {
+    Image,
+    Pdf,
+    Other,
+}
+
+impl FileType {
+    pub fn of(kind: Option<ViewableKind>) -> Self {
+        match kind {
+            Some(
+                ViewableKind::Png | ViewableKind::Jpeg | ViewableKind::Gif | ViewableKind::Webp,
+            ) => FileType::Image,
+            Some(ViewableKind::Pdf) => FileType::Pdf,
+            None => FileType::Other,
         }
     }
 }
@@ -205,6 +234,10 @@ impl Document {
 
     pub fn viewable_kind(&self) -> Option<ViewableKind> {
         self.file.viewable_kind
+    }
+
+    pub fn file_type(&self) -> FileType {
+        FileType::of(self.file.viewable_kind)
     }
 
     pub fn added_at(&self) -> Date {
@@ -434,5 +467,20 @@ mod tests {
         assert_eq!(ViewableKind::Gif.mime(), "image/gif");
         assert_eq!(ViewableKind::Webp.mime(), "image/webp");
         assert_eq!(ViewableKind::Pdf.mime(), "application/pdf");
+    }
+
+    #[test]
+    fn inv_d15_file_type_comes_from_the_sniffed_kind() {
+        for kind in [
+            ViewableKind::Png,
+            ViewableKind::Jpeg,
+            ViewableKind::Gif,
+            ViewableKind::Webp,
+        ] {
+            assert_eq!(FileType::of(Some(kind)), FileType::Image, "{kind:?}");
+        }
+        assert_eq!(FileType::of(Some(ViewableKind::Pdf)), FileType::Pdf);
+        assert_eq!(FileType::of(None), FileType::Other);
+        assert_eq!(ViewableKind::ALL.len(), 5);
     }
 }

@@ -1,30 +1,32 @@
 import { act, cleanup, createEvent, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { AttachDocumentHeaders, AttachedDocumentDto, BrowseDocumentsDto, CommandError, CommandName, DocumentDto } from "../ipc/contract";
+import type { AttachDocumentHeaders, AttachedDocumentDto, BrowseDocumentsDto, BrowseFilter, CommandError, CommandName, DocumentDto } from "../ipc/contract";
 import type { Call, RawCall } from "../ipc/invoke";
 import { DocumentsScreen } from "./DocumentsScreen";
 
-const SCAN: DocumentDto = { id: 11, originalName: "boiler-scan.png", size: 2048, addedAt: "2026-11-02", viewableMime: "image/png", links: [] };
-const CONTRACT: DocumentDto = { id: 12, originalName: "contract.pdf", size: 4096, addedAt: "2026-11-03", viewableMime: "application/pdf", links: [] };
+const SCAN: DocumentDto = { id: 11, originalName: "boiler-scan.png", size: 2048, addedAt: "2026-11-02", viewableMime: "image/png", fileType: "image", links: [] };
+const CONTRACT: DocumentDto = { id: 12, originalName: "contract.pdf", size: 4096, addedAt: "2026-11-03", viewableMime: "application/pdf", fileType: "pdf", links: [] };
 
 const BROWSED: BrowseDocumentsDto = {
   documents: [SCAN, CONTRACT],
   records: [
-    { kind: "property", id: 1, label: "Elm Row 4, Lakeside", depth: 0, count: 2 },
-    { kind: "tenant", id: 4, label: "Robin Ash", depth: 0, count: 1 },
+    { kind: "property", id: 1, label: "Elm Row 4, Lakeside", depth: 0, count: 2, parentLabel: null },
+    { kind: "property", id: 5, label: "Birch Lane 9, Hillview", depth: 0, count: 0, parentLabel: null },
+    { kind: "tenant", id: 4, label: "Robin Ash", depth: 0, count: 1, parentLabel: null },
   ],
   unlinkedCount: 0,
   totalCount: 2,
+  typeCounts: { image: 1, pdf: 1, other: 0 },
 };
 
 const UNLINKED_EMPTY: BrowseDocumentsDto = { ...BROWSED, documents: [] };
 
-const ALL_ARGS = { search: null, unlinkedOnly: false, recordKind: null, recordId: null };
+const ALL_ARGS = { filter: { search: null, linkedState: "all", records: [], fileTypes: [] } };
 
 function fakeCall() {
   return vi.fn((command: CommandName, args?: unknown) => {
     if (command === "browse_documents") {
-      const unlinked = (args as { unlinkedOnly: boolean }).unlinkedOnly;
+      const unlinked = (args as { filter: BrowseFilter }).filter.linkedState === "unlinked";
       return Promise.resolve(unlinked ? UNLINKED_EMPTY : BROWSED);
     }
     return Promise.resolve(undefined);
@@ -81,8 +83,17 @@ async function drop(target: Element, files: File[]) {
 }
 
 const report = () => screen.findByRole("region", { name: "Upload report" });
-const filterColumn = () => screen.getByRole("complementary", { name: "Filter documents" });
-const filterRow = (label: RegExp) => within(filterColumn()).getByRole("button", { name: label });
+const linkedButton = (label: "All" | "Unlinked") => screen.getByRole("button", { name: new RegExp(`^${label}`) });
+
+function tick(kind: string, name: RegExp) {
+  const button = screen.getByRole("button", { name: new RegExp(`^${kind}`) });
+  if (button.getAttribute("aria-expanded") !== "true") fireEvent.click(button);
+  const group = screen.getByRole("group", { name: new RegExp(`^${kind}`) });
+  fireEvent.click(within(group).getByRole("checkbox", { name }));
+}
+
+const linkHeaders = (callRaw: FakeCallRaw, index: number) =>
+  Object.keys(headersOf(callRaw, index)).filter((key) => key === "entityKind" || key === "entityId");
 
 class NoopIntersectionObserver {
   observe() {}
@@ -103,7 +114,7 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
-test("a drop with no record filter sends no record headers", async () => {
+test("a drop with nothing ticked sends no record headers", async () => {
   const call = fakeCall();
   const callRaw = fakeCallRaw();
   const page = await renderScreen(call, callRaw);
@@ -118,26 +129,25 @@ test("a drop with no record filter sends no record headers", async () => {
   expect(headers.mime).toBe("image/png");
 });
 
-test("a drop with the Unlinked only filter sends no record headers", async () => {
+test("a drop while Unlinked is chosen sends no record headers", async () => {
   const call = fakeCall();
   const callRaw = fakeCallRaw();
   const page = await renderScreen(call, callRaw);
-  fireEvent.click(filterRow(/^Unlinked only/));
+  fireEvent.click(linkedButton("Unlinked"));
   await vi.waitFor(() => expect(callsOf(call, "browse_documents")).toHaveLength(2));
 
   await drop(page, [fakeFile("receipt.png")]);
   await report();
 
-  expect(Object.keys(headersOf(callRaw, 0))).not.toContain("entityKind");
-  expect(Object.keys(headersOf(callRaw, 0))).not.toContain("entityId");
+  expect(linkHeaders(callRaw, 0)).toEqual([]);
 });
 
-test("a drop with a property filter links each file to that property, even while searching", async () => {
+test("a drop with exactly one ticked property links each file to it, even while searching", async () => {
   const call = fakeCall();
   const callRaw = fakeCallRaw();
   const page = await renderScreen(call, callRaw);
-  fireEvent.click(filterRow(/^Elm Row/));
-  fireEvent.change(within(filterColumn()).getByRole("searchbox"), { target: { value: "boiler" } });
+  tick("Property", /^Elm Row/);
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search documents by name" }), { target: { value: "boiler" } });
 
   await drop(page, [fakeFile("a.png"), fakeFile("b.png")]);
   await report();
@@ -146,6 +156,47 @@ test("a drop with a property filter links each file to that property, even while
     expect(headersOf(callRaw, index).entityKind).toBe("property");
     expect(headersOf(callRaw, index).entityId).toBe("1");
   }
+});
+
+test("a drop with exactly one ticked tenant links the file to that tenant", async () => {
+  const call = fakeCall();
+  const callRaw = fakeCallRaw();
+  const page = await renderScreen(call, callRaw);
+  tick("Tenant", /^Robin Ash/);
+
+  await drop(page, [fakeFile("id-card.png")]);
+  await report();
+
+  expect(headersOf(callRaw, 0).entityKind).toBe("tenant");
+  expect(headersOf(callRaw, 0).entityId).toBe("4");
+});
+
+test.each([
+  ["two properties in one drop-down", [["Property", /^Elm Row/], ["Property", /^Birch Lane/]]],
+  ["a property and a tenant", [["Property", /^Elm Row/], ["Tenant", /^Robin Ash/]]],
+  ["only a file type", [["Type", /^Images/]]],
+] as const)("a drop with %s ticked saves the file Unlinked", async (_case, ticks) => {
+  const call = fakeCall();
+  const callRaw = fakeCallRaw();
+  const page = await renderScreen(call, callRaw);
+  for (const [kind, name] of ticks) tick(kind, name);
+
+  await drop(page, [fakeFile("scan.png")]);
+  await report();
+
+  expect(linkHeaders(callRaw, 0)).toEqual([]);
+});
+
+test("a drop with only a search typed saves the file Unlinked", async () => {
+  const call = fakeCall();
+  const callRaw = fakeCallRaw();
+  const page = await renderScreen(call, callRaw);
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search documents by name" }), { target: { value: "boiler" } });
+
+  await drop(page, [fakeFile("scan.png")]);
+  await report();
+
+  expect(linkHeaders(callRaw, 0)).toEqual([]);
 });
 
 test("files are sent one after another, never together", async () => {
@@ -198,7 +249,7 @@ test("saved, linked, already-here and refused files are counted apart, naming th
   };
   const callRaw = fakeCallRaw((_bytes, headers) => answers[headers.fileName]());
   const page = await renderScreen(fakeCall(), callRaw);
-  fireEvent.click(filterRow(/^Elm Row/));
+  tick("Property", /^Elm Row/);
 
   await drop(page, Object.keys(answers).map((name) => fakeFile(name)));
   const shown = await report();
@@ -267,7 +318,7 @@ test("an Unlinked drop of a stored file shows already stored, and See existing f
     Promise.reject(refusal("DocumentAlreadyStored", "this file is already stored", 12)),
   );
   const page = await renderScreen(call, callRaw);
-  fireEvent.click(filterRow(/^Unlinked only/));
+  fireEvent.click(linkedButton("Unlinked"));
   await screen.findByText("No documents match.");
 
   await drop(page, [fakeFile("contract-copy.pdf", 3, "application/pdf")]);
@@ -284,10 +335,10 @@ test("an Unlinked drop of a stored file shows already stored, and See existing f
   expect(callsOf(call, "browse_documents").slice(browsesBefore)).toEqual([["browse_documents", ALL_ARGS]]);
   expect(scrollIntoView).toHaveBeenCalledTimes(1);
   expect(scrollIntoView.mock.contexts[0]).toBe(tile);
-  expect(filterRow(/^All/).getAttribute("aria-pressed")).toBe("true");
+  expect(linkedButton("All").getAttribute("aria-pressed")).toBe("true");
 });
 
-test("dragover is accepted on the whole page and a drop on the filter column uploads", async () => {
+test("dragover is accepted on the whole page and a drop on the filter toolbar uploads", async () => {
   const call = fakeCall();
   const callRaw = fakeCallRaw();
   const page = await renderScreen(call, callRaw);
@@ -296,7 +347,7 @@ test("dragover is accepted on the whole page and a drop on the filter column upl
   fireEvent(page, dragOver);
   expect(dragOver.defaultPrevented).toBe(true);
 
-  await drop(filterColumn(), [fakeFile("from-sidebar.png")]);
+  await drop(page.querySelector(".doc-filter-bar") as HTMLElement, [fakeFile("from-toolbar.png")]);
   await report();
   expect(callRaw).toHaveBeenCalledTimes(1);
 });

@@ -36,6 +36,7 @@ const COMMANDS: &[&str] = &[
     "browse_documents",
     "view_document",
     "link_document",
+    "bulk_link_documents",
     "unlink_document",
     "delete_document",
     "export_vault",

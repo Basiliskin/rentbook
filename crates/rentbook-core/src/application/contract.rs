@@ -8,9 +8,13 @@ use crate::billing::application::LeaseLedgerRepository;
 use crate::billing::domain::{LeaseLedger, LeaseTracking};
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::documents::application::{unlink_document, DocumentFilter, DocumentRepositoryError};
+use crate::documents::application::{
+    browse_documents, bulk_link_documents, unlink_document, DocumentBrowse, DocumentFilter,
+    DocumentQuery, DocumentRepositoryError, LinkChange, LinkedState, RepositoryLinkedEntities,
+};
 use crate::documents::domain::{
-    BlobAddress, Document, DocumentFile, DocumentLink, DocumentParts, EntityKind,
+    BlobAddress, Document, DocumentFile, DocumentLink, DocumentParts, DocumentsError, EntityKind,
+    FileType, ViewableKind,
 };
 use crate::leasing::application::{
     add_tenant, draft_lease, LeaseRepository, LeaseRepositoryError, TenantRepository,
@@ -108,6 +112,11 @@ macro_rules! unit_of_work_contract {
             inv_d11_unlinking_removes_only_the_chosen_link,
             inv_d12_linking_again_leaves_one_link_per_record,
             inv_d13_a_second_document_at_one_address_is_refused,
+            inv_d14_ticks_widen_within_a_kind_and_narrow_across_kinds,
+            inv_d15_file_type_filter_and_counts_follow_the_sniffed_kind,
+            inv_d16_linked_state_combines_with_records_and_types,
+            inv_d17_bulk_linking_applies_every_change_in_one_run,
+            inv_d17_a_failure_inside_the_batch_changes_no_document,
         );
     };
     (@cases $harness:ty; $($case:ident),+ $(,)?) => {
@@ -1090,7 +1099,7 @@ fn committed_document<H: UnitOfWorkHarness>(
                 let documents = tx.documents().0;
                 let unlinked = documents
                     .list_matching(&DocumentFilter {
-                        unlinked_only: true,
+                        linked: LinkedState::Unlinked,
                         ..DocumentFilter::default()
                     })?
                     .iter()
@@ -1265,4 +1274,520 @@ pub fn inv_d13_a_second_document_at_one_address_is_refused<H: UnitOfWorkHarness>
         committed_document(&mut harness, second.id()).0,
         Some(second)
     );
+}
+
+/// Property 1 holds units 1 and 2, property 2 holds unit 3; draft lease 1 (tenant 1) is on unit
+/// 1. Each document is named for where it is filed, and only "lease-only" has no sniffed kind.
+struct Filed {
+    on_property: DocumentId,
+    on_unit: DocumentId,
+    lease_only: DocumentId,
+    on_lease_and_tenant: DocumentId,
+    tenant_only: DocumentId,
+    on_other_property: DocumentId,
+    unlinked: DocumentId,
+    on_sibling_unit: DocumentId,
+}
+
+struct FiledTree<H> {
+    harness: H,
+    property: [DocumentLink; 2],
+    unit: [DocumentLink; 3],
+    tenant: DocumentLink,
+    documents: Filed,
+}
+
+fn typed_document(
+    raw: u64,
+    name: &str,
+    kind: Option<ViewableKind>,
+    links: Vec<DocumentLink>,
+) -> Document {
+    let mut parts = document_on(raw, links).into_parts();
+    parts.file.original_name = name.into();
+    parts.file.viewable_kind = kind;
+    Document::restore(parts)
+}
+
+fn filed_tree<H: UnitOfWorkHarness>() -> FiledTree<H> {
+    let mut harness = H::empty();
+    let (property, unit, lease, tenant) = harness
+        .run(
+            |tx| {
+                let address =
+                    PropertyAddress::new("Invented Lane", Some("9"), "Springfield", None, "ZZ")?;
+                let first = add_property(tx.properties(), address.clone())?;
+                let second = add_property(tx.properties(), address)?;
+                let units = [
+                    add_unit(tx.properties(), first, "Flat 1", UnitSpecs::default())?,
+                    add_unit(tx.properties(), first, "Flat 2", UnitSpecs::default())?,
+                    add_unit(tx.properties(), second, "Flat 3", UnitSpecs::default())?,
+                ];
+                let details = TenantDetails {
+                    display_name: "Invented Tenant".into(),
+                    ..TenantDetails::default()
+                };
+                let tenant = add_tenant(tx.tenants(), details)?;
+                let lease = Lease::draft(NewLease {
+                    id: LeaseRepository::next_id(tx)?,
+                    unit_id: units[0],
+                    tenant_ids: vec![tenant],
+                    term: DateRange::new(day(2026, Month::June, 1), day(2027, Month::May, 31))
+                        .unwrap(),
+                    rent: shekels(450_000),
+                    due_day: 1,
+                    deposit: shekels(0),
+                })?;
+                let lease_id = lease.id();
+                LeaseRepository::insert(tx, lease)?;
+                Ok(((first, second, units, lease_id, tenant), no_events()))
+            },
+            no_handlers(),
+        )
+        .map(|(first, second, units, lease, tenant)| {
+            let to = |kind, entity_id| DocumentLink { kind, entity_id };
+            (
+                [first, second].map(|id| to(EntityKind::Property, id.raw())),
+                units.map(|id| to(EntityKind::Unit, id.raw())),
+                to(EntityKind::Lease, lease.raw()),
+                to(EntityKind::Tenant, tenant.raw()),
+            )
+        })
+        .unwrap();
+
+    let stored = [
+        typed_document(1, "deed.pdf", Some(ViewableKind::Pdf), vec![property[0]]),
+        typed_document(2, "keys.png", Some(ViewableKind::Png), vec![unit[0]]),
+        typed_document(3, "lease-only.pdf", None, vec![lease]),
+        typed_document(
+            4,
+            "signed.jpg",
+            Some(ViewableKind::Jpeg),
+            vec![lease, tenant],
+        ),
+        typed_document(5, "id-card.pdf", Some(ViewableKind::Pdf), vec![tenant]),
+        typed_document(6, "meter.pdf", Some(ViewableKind::Pdf), vec![unit[2]]),
+        typed_document(7, "receipt.gif", Some(ViewableKind::Gif), vec![]),
+        typed_document(8, "hall.webp", Some(ViewableKind::Webp), vec![unit[1]]),
+    ];
+    harness
+        .run(
+            |tx| {
+                for document in &stored {
+                    tx.documents().0.save(document)?;
+                }
+                Ok(((), no_events()))
+            },
+            no_handlers(),
+        )
+        .unwrap();
+    let id = DocumentId::from_raw;
+    FiledTree {
+        harness,
+        property,
+        unit,
+        tenant,
+        documents: Filed {
+            on_property: id(1),
+            on_unit: id(2),
+            lease_only: id(3),
+            on_lease_and_tenant: id(4),
+            tenant_only: id(5),
+            on_other_property: id(6),
+            unlinked: id(7),
+            on_sibling_unit: id(8),
+        },
+    }
+}
+
+fn browsed<H: UnitOfWorkHarness>(
+    harness: &mut H,
+    query: DocumentQuery,
+) -> Result<DocumentBrowse, AppError> {
+    harness.run(
+        |tx| {
+            let (documents, properties, leases, _) = tx.documents();
+            Ok((
+                browse_documents(documents, properties, leases, query)?,
+                no_events(),
+            ))
+        },
+        no_handlers(),
+    )
+}
+
+fn listed_by<H: UnitOfWorkHarness>(harness: &mut H, query: DocumentQuery) -> Vec<DocumentId> {
+    let mut ids: Vec<_> = browsed(harness, query)
+        .unwrap()
+        .documents
+        .iter()
+        .map(Document::id)
+        .collect();
+    ids.sort();
+    ids
+}
+
+fn ticked(records: &[DocumentLink]) -> DocumentQuery {
+    DocumentQuery {
+        records: records.iter().copied().collect(),
+        ..DocumentQuery::default()
+    }
+}
+
+fn sorted(mut ids: Vec<DocumentId>) -> Vec<DocumentId> {
+    ids.sort();
+    ids
+}
+
+pub fn inv_d14_ticks_widen_within_a_kind_and_narrow_across_kinds<H: UnitOfWorkHarness>() {
+    let FiledTree {
+        mut harness,
+        property,
+        unit,
+        tenant,
+        documents: d,
+    } = filed_tree::<H>();
+    let mut listed = |records: &[DocumentLink]| listed_by(&mut harness, ticked(records));
+
+    assert_eq!(
+        listed(&[property[0]]),
+        vec![
+            d.on_property,
+            d.on_unit,
+            d.lease_only,
+            d.on_lease_and_tenant,
+            d.on_sibling_unit
+        ]
+    );
+    assert_eq!(
+        listed(&[unit[0]]),
+        vec![d.on_unit, d.lease_only, d.on_lease_and_tenant]
+    );
+    assert_eq!(
+        listed(&[tenant]),
+        vec![d.on_lease_and_tenant, d.tenant_only],
+        "a tenant covers only what is linked to it directly"
+    );
+    assert_eq!(
+        listed(&[property[0], tenant]),
+        vec![d.on_lease_and_tenant],
+        "kinds narrow, each through its own link"
+    );
+    assert_eq!(
+        listed(&[property[0], property[1]]),
+        vec![
+            d.on_property,
+            d.on_unit,
+            d.lease_only,
+            d.on_lease_and_tenant,
+            d.on_other_property,
+            d.on_sibling_unit
+        ]
+    );
+    assert_eq!(
+        listed(&[unit[0], unit[2]]),
+        vec![
+            d.on_unit,
+            d.lease_only,
+            d.on_lease_and_tenant,
+            d.on_other_property
+        ]
+    );
+    assert_eq!(
+        listed(&[unit[1], tenant]),
+        Vec::<DocumentId>::new(),
+        "no document is on both"
+    );
+    assert_eq!(listed(&[]).len(), 8);
+
+    let every = harness
+        .run(
+            |tx| {
+                Ok((
+                    tx.documents().0.list_matching(&DocumentFilter::default())?,
+                    no_events(),
+                ))
+            },
+            no_handlers(),
+        )
+        .unwrap();
+    assert_eq!(every.len(), 8);
+}
+
+pub fn inv_d15_file_type_filter_and_counts_follow_the_sniffed_kind<H: UnitOfWorkHarness>() {
+    let FiledTree {
+        mut harness,
+        unit,
+        documents: d,
+        ..
+    } = filed_tree::<H>();
+    let mut of_types = |types: &[FileType]| {
+        listed_by(
+            &mut harness,
+            DocumentQuery {
+                file_types: types.iter().copied().collect(),
+                ..DocumentQuery::default()
+            },
+        )
+    };
+
+    assert_eq!(
+        of_types(&[FileType::Other]),
+        vec![d.lease_only],
+        "a file claimed as a PDF but not sniffed as one is Other"
+    );
+    assert_eq!(
+        of_types(&[FileType::Image]),
+        vec![
+            d.on_unit,
+            d.on_lease_and_tenant,
+            d.unlinked,
+            d.on_sibling_unit
+        ]
+    );
+    assert_eq!(
+        of_types(&[FileType::Pdf]),
+        vec![d.on_property, d.tenant_only, d.on_other_property]
+    );
+    assert_eq!(
+        of_types(&[FileType::Image, FileType::Pdf]),
+        sorted(vec![
+            d.on_property,
+            d.on_unit,
+            d.on_lease_and_tenant,
+            d.tenant_only,
+            d.on_other_property,
+            d.unlinked,
+            d.on_sibling_unit
+        ])
+    );
+    assert_eq!(
+        of_types(&[FileType::Pdf, FileType::Other]),
+        vec![
+            d.on_property,
+            d.lease_only,
+            d.tenant_only,
+            d.on_other_property
+        ]
+    );
+
+    let counts = browsed(&mut harness, DocumentQuery::default())
+        .unwrap()
+        .counts;
+    assert_eq!(counts.of_type(FileType::Image), 4);
+    assert_eq!(counts.of_type(FileType::Pdf), 3);
+    assert_eq!(counts.of_type(FileType::Other), 1);
+    let narrowed = browsed(
+        &mut harness,
+        DocumentQuery {
+            search: Some("pdf".into()),
+            records: [unit[0]].into(),
+            file_types: [FileType::Pdf].into(),
+            linked: LinkedState::Linked,
+        },
+    )
+    .unwrap();
+    assert_eq!(narrowed.documents.len(), 0);
+    assert_eq!(narrowed.counts, counts);
+}
+
+pub fn inv_d16_linked_state_combines_with_records_and_types<H: UnitOfWorkHarness>() {
+    let FiledTree {
+        mut harness,
+        unit,
+        tenant,
+        documents: d,
+        ..
+    } = filed_tree::<H>();
+    let in_state = |linked: LinkedState, query: DocumentQuery| DocumentQuery { linked, ..query };
+
+    let linked = listed_by(
+        &mut harness,
+        in_state(LinkedState::Linked, DocumentQuery::default()),
+    );
+    assert_eq!(linked.len(), 7);
+    assert!(!linked.contains(&d.unlinked));
+    assert_eq!(
+        listed_by(
+            &mut harness,
+            in_state(LinkedState::Unlinked, DocumentQuery::default())
+        ),
+        vec![d.unlinked]
+    );
+    assert_eq!(
+        listed_by(
+            &mut harness,
+            in_state(LinkedState::All, DocumentQuery::default())
+        )
+        .len(),
+        8
+    );
+    assert_eq!(
+        listed_by(
+            &mut harness,
+            in_state(LinkedState::Linked, ticked(&[unit[0]]))
+        ),
+        listed_by(&mut harness, ticked(&[unit[0]]))
+    );
+
+    let unlinked_of = |types: &[FileType]| DocumentQuery {
+        linked: LinkedState::Unlinked,
+        file_types: types.iter().copied().collect(),
+        ..DocumentQuery::default()
+    };
+    assert_eq!(
+        listed_by(&mut harness, unlinked_of(&[FileType::Image])),
+        vec![d.unlinked]
+    );
+    assert!(listed_by(&mut harness, unlinked_of(&[FileType::Pdf])).is_empty());
+
+    for record in [tenant, unit[0]] {
+        assert_eq!(
+            browsed(
+                &mut harness,
+                in_state(LinkedState::Unlinked, ticked(&[record]))
+            ),
+            Err(AppError::Documents(DocumentsError::UnlinkedWithRecord)),
+            "{record:?}"
+        );
+    }
+}
+
+fn bulk_linked<H: UnitOfWorkHarness>(
+    harness: &mut H,
+    ids: &[u64],
+    changes: &[LinkChange],
+) -> Result<(), AppError> {
+    let ids: Vec<_> = ids.iter().copied().map(DocumentId::from_raw).collect();
+    harness.run(
+        |tx| {
+            let (documents, properties, leases, tenants) = tx.documents();
+            let linked = RepositoryLinkedEntities {
+                properties,
+                leases,
+                tenants,
+            };
+            bulk_link_documents(documents, &linked, &ids, changes)?;
+            Ok(((), no_events()))
+        },
+        no_handlers(),
+    )
+}
+
+fn every_document<H: UnitOfWorkHarness>(harness: &mut H) -> Vec<Document> {
+    let mut all = harness
+        .run(
+            |tx| {
+                let all = tx.documents().0.list_matching(&DocumentFilter::default())?;
+                Ok((all, no_events()))
+            },
+            no_handlers(),
+        )
+        .unwrap();
+    all.sort_by_key(Document::id);
+    all
+}
+
+fn links_of<H: UnitOfWorkHarness>(harness: &mut H, raw: u64) -> Vec<DocumentLink> {
+    committed_document(harness, DocumentId::from_raw(raw))
+        .0
+        .unwrap()
+        .links()
+        .to_vec()
+}
+
+fn link(link: DocumentLink) -> LinkChange {
+    LinkChange { link, linked: true }
+}
+
+fn unlink(link: DocumentLink) -> LinkChange {
+    LinkChange {
+        link,
+        linked: false,
+    }
+}
+
+pub fn inv_d17_bulk_linking_applies_every_change_in_one_run<H: UnitOfWorkHarness>() {
+    let FiledTree {
+        mut harness,
+        property,
+        unit,
+        tenant,
+        ..
+    } = filed_tree::<H>();
+    let gone = DocumentLink {
+        kind: EntityKind::Unit,
+        entity_id: 999,
+    };
+    harness
+        .run(
+            |tx| {
+                tx.documents().0.save(&document_on(9, vec![gone, tenant]))?;
+                Ok(((), no_events()))
+            },
+            no_handlers(),
+        )
+        .unwrap();
+    let before = every_document(&mut harness);
+
+    bulk_linked(
+        &mut harness,
+        &[1, 2, 7],
+        &[link(tenant), unlink(unit[0]), link(property[0])],
+    )
+    .unwrap();
+    assert_eq!(links_of(&mut harness, 1), vec![property[0], tenant]);
+    assert_eq!(links_of(&mut harness, 2), vec![tenant, property[0]]);
+    assert_eq!(links_of(&mut harness, 7), vec![tenant, property[0]]);
+    let untouched = |all: Vec<Document>| -> Vec<Document> {
+        all.into_iter()
+            .filter(|document| ![1, 2, 7].contains(&document.id().raw()))
+            .collect()
+    };
+    assert_eq!(
+        untouched(every_document(&mut harness)),
+        untouched(before.clone())
+    );
+
+    bulk_linked(&mut harness, &[5], &[link(unit[1]), unlink(unit[1])]).unwrap();
+    assert_eq!(links_of(&mut harness, 5), vec![tenant]);
+
+    bulk_linked(&mut harness, &[9], &[unlink(gone)]).unwrap();
+    assert_eq!(links_of(&mut harness, 9), vec![tenant]);
+
+    let settled = every_document(&mut harness);
+    bulk_linked(&mut harness, &[1, 2, 7], &[]).unwrap();
+    bulk_linked(&mut harness, &[1, 7], &[link(tenant), unlink(unit[2])]).unwrap();
+    assert_eq!(every_document(&mut harness), settled);
+}
+
+pub fn inv_d17_a_failure_inside_the_batch_changes_no_document<H: UnitOfWorkHarness>() {
+    let FiledTree {
+        mut harness,
+        unit,
+        tenant,
+        ..
+    } = filed_tree::<H>();
+    let before = every_document(&mut harness);
+    let changes = [link(tenant), unlink(unit[0])];
+    let missing = DocumentId::from_raw(99);
+
+    for ids in [[1, 99, 2], [1, 2, 99]] {
+        assert_eq!(
+            bulk_linked(&mut harness, &ids, &changes),
+            Err(AppError::DocumentNotFound(missing)),
+            "{ids:?}"
+        );
+        assert_eq!(every_document(&mut harness), before, "{ids:?}");
+    }
+
+    let unknown = DocumentLink {
+        kind: EntityKind::Tenant,
+        entity_id: 999,
+    };
+    assert_eq!(
+        bulk_linked(&mut harness, &[1, 2], &[link(tenant), link(unknown)]),
+        Err(AppError::UnknownLinkedEntity(unknown))
+    );
+    assert_eq!(every_document(&mut harness), before);
 }

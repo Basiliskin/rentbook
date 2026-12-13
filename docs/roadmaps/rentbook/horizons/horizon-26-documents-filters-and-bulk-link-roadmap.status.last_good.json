@@ -1,0 +1,357 @@
+{
+  "roadmapFile": "docs/roadmaps/rentbook/horizons/horizon-26-documents-filters-and-bulk-link-roadmap.json",
+  "roadmapTask": "Build the Documents screens the user picked in the UI prototype (branch prototype/login-documents-preview, VERDICT.md): Rust-computed multi-record/type/linked-state filters with a filter toolbar, multi-select with all-or-nothing bulk Link/Unlink through a tri-state Link dialog, and a wide preview window with prev/next, selection, links and delete. Unlock restyle, bulk delete, rename and note are deferred.",
+  "createdAt": "2026-12-13T10:42:52Z",
+  "updatedAt": "2026-12-13T15:04:43Z",
+  "roadmapRevision": 0,
+  "phases": [
+    {
+      "phaseId": "core-store-document-filtering",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-13T10:42:52Z",
+      "baseRef": "140e2f1b3a88bddfab5c933e58489be0ec0dfb3c",
+      "baseDirty": true,
+      "notes": "Already dirty at start (PLAN output, not this phase): docs/roadmaps/rentbook/{blockers,decisions,discoveries,next-horizon-brief,state}.md and the two horizon-26 roadmap files. Changed: crates/rentbook-core/src/{documents/domain/document.rs,documents/domain/mod.rs,documents/application/{ports,use_cases,mod}.rs,application/{unit_of_work,contract}.rs}, crates/rentbook-store/{src/document_repository.rs,tests/document_repository.rs}, src-tauri/src/commands/documents.rs. Adds FileType (from sniffed viewable_kind) and LinkedState; DocumentQuery takes a record set, file types and linked state; DocumentFilter has ANDed link groups (one per record kind, rolled up in core), optional type set, linked state, and a shared matches(); SQLite emits one EXISTS per group, viewable_kind = ? ... OR IS NULL for Other, EXISTS for Linked; counts gain absolute per-type counts; inv_d14/15/16 contract cases on both adapters. Parent label is a record-row DTO field built in src-tauri record_rows, so it lands with phase 2 (which adds parentLabel); nothing in core needed it. Compensation known: revert the phase change to restore the single-record DocumentFilter.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-13T10:54:50Z",
+      "gateRun": "cargo-build: pass; cargo-test: pass; cargo-clippy: pass; cargo-fmt: pass; ui-typecheck: pass; ui-test: pass; ui-build: pass",
+      "gradeResult": {
+        "phaseId": "core-store-document-filtering",
+        "overallPass": true,
+        "dimensionScores": [
+          {
+            "dimensionId": "and-across-or-within-rollup",
+            "score": 9,
+            "pass": true,
+            "evidence": "inv_d14 on both adapters covers P/U/T roll-up, P+T across separate links, unions within a kind, empty ticks list all; no direct SQL-text assert for empty drop-down (holds by construction)."
+          },
+          {
+            "dimensionId": "file-type-from-sniffed-kind",
+            "score": 9,
+            "pass": true,
+            "evidence": "Unit test maps every ViewableKind and None; inv_d15 on both adapters incl. NULL-kind pdf-named file as Other; counts 4/3/1 unchanged under search+record+type+Linked; viewable_kind IS NULL; no migration."
+          },
+          {
+            "dimensionId": "linked-state-and-refusal",
+            "score": 10,
+            "pass": true,
+            "evidence": "Refusal checked for all four kinds in core and Tenant+Unit on both adapters; Linked+Unit equals Unit; Unlinked+Image allowed; Linked has its own EXISTS, not NOT-unlinked."
+          },
+          {
+            "dimensionId": "core-owns-rules-store-owns-sql",
+            "score": 9,
+            "pass": true,
+            "evidence": "No rusqlite/tauri in core; FileType/LinkedState exported; matching_clause reads only documents tables and derives kinds via FileType::of over ViewableKind::ALL; Default lists all."
+          }
+        ]
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "ViewableKind::ALL is a hand-written list the SQLite type clause iterates; a new ViewableKind variant would break FileType::of at compile time but not ALL, so SQLite could silently miss it while in-memory matches.",
+        "answers": {
+          "rightProblem": "Replaces the single OR link set with ANDed per-kind groups plus type and linked state, shared via DocumentFilter::matches.",
+          "simplest": "No new files or ports; two enums, two struct changes, one shared matches() that removed ~15 in-memory lines.",
+          "reliable": "Read-only queries; empty groups match nothing in both adapters; count_documents loads all document metadata per browse, bounded by vault size, no blobs.",
+          "fitsRepo": "Reuses rolled_up, the contract macro, viewable_kind_text and the EXISTS style; inv_dNN naming with invented fixtures."
+        },
+        "sizeChecks": [],
+        "lessonsApplied": [
+          "L1 — not applicable"
+        ],
+        "evidence": [
+          "git diff 140e2f1 (10 files, +576/-83)",
+          "cargo test --workspace: inv_d14/15/16 ok on both adapters",
+          "grep rusqlite|tauri crates/rentbook-core/src -> empty"
+        ]
+      }
+    },
+    {
+      "phaseId": "browse-documents-command-filters",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-13T10:58:34Z",
+      "baseRef": "140e2f1b3a88bddfab5c933e58489be0ec0dfb3c",
+      "baseDirty": true,
+      "notes": "Already dirty at start (phase 1 + PLAN output, uncommitted): crates/rentbook-core/src/application/contract.rs,crates/rentbook-core/src/application/unit_of_work.rs,crates/rentbook-core/src/documents/application/mod.rs,crates/rentbook-core/src/documents/application/ports.rs,crates/rentbook-core/src/documents/application/use_cases.rs,crates/rentbook-core/src/documents/domain/document.rs,crates/rentbook-core/src/documents/domain/mod.rs,crates/rentbook-store/src/document_repository.rs,crates/rentbook-store/tests/document_repository.rs,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/next-horizon-brief.md,docs/roadmaps/rentbook/state.md,src-tauri/src/commands/documents.rs,docs/roadmaps/rentbook/horizons/horizon-26-documents-filters-and-bulk-link-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-26-documents-filters-and-bulk-link-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-26-documents-filters-and-bulk-link-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-26-documents-filters-and-bulk-link-roadmap.status.last_good.json, Changed: src-tauri/src/commands/documents.rs (already dirty from phase 1), src-tauri/tests/documents_commands.rs, ui/src/ipc/contract.ts, ui/src/screens/{DocumentPicker,DocumentsScreen,DocumentsScreen.test,DocumentsScreen.upload.test,DocumentsPanel.test,ShellScreen.test}.tsx. browse_documents now takes one camelCase filter: BrowseFilterInput {search, linkedState, records[{kind,id}], fileTypes}; strings parsed in the command into LinkedState/FileType/DocumentLink, bad values -> Validation. DocumentDto gains fileType, BrowseDocumentsDto typeCounts {image,pdf,other} copied from core counts, RecordRowDto parentLabel (unit->property address, lease->unit label). New tests: inv_d14/15/16 command-level, camelCase input shape, malformed linkedState/fileType; inv_d8/9/10 kept on the new helper. Callers send the same query as before. Note: all changes, PLAN output included, are staged in the index by something other than this run; nothing committed. Compensation known: revert this change to restore the four-argument browse_documents with contract.ts and callers.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-13T11:08:11Z",
+      "gateRun": "cargo-build: pass; cargo-test: pass; cargo-clippy: pass; cargo-fmt: pass; ui-typecheck: pass; ui-test: pass; ui-build: pass",
+      "gradeResult": {
+        "phaseId": "browse-documents-command-filters",
+        "dimensionScores": [
+          {
+            "dimensionId": "filter-input-parsing",
+            "score": 9,
+            "pass": true,
+            "evidence": "camelCase BrowseFilterInput; inv_d14 OR within kind / AND across; inv_d16 Validation + exact message; malformed kind, id -1, linkedState, fileType refused; inv_d8/9/10 kept. Not 10: a missing JSON field fails at deserialisation, untested."
+          },
+          {
+            "dimensionId": "dto-carries-rust-values",
+            "score": 9,
+            "pass": true,
+            "evidence": "Key tests pin fileType, typeCounts, parentLabel; inv_d15 image/pdf/other and absolute counts; parentLabel pinned per row; contract.ts mirrors. Not 10: label rule only in one combined shape test."
+          },
+          {
+            "dimensionId": "callers-keep-behaviour",
+            "score": 9,
+            "pass": true,
+            "evidence": "COMMAND_ARG_KEYS ['filter']; DocumentPicker all/no records; every old state asserted (all, unlinked, record, search, search+record); DocumentsScreen.tsx diff only browseArgs; fileTypes required."
+          },
+          {
+            "dimensionId": "command-is-a-thin-adapter",
+            "score": 9,
+            "pass": true,
+            "evidence": "One use_cases::browse_documents call, no roll-up; fileType from core FileType; typeCounts copied from counts.of_type. Not 10: string tables for FileType/LinkedState kept in src-tauri."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "FileType and LinkedState text tables live in src-tauri while EntityKind keeps parse/as_text in core; a new FileType variant means editing core plus two tables here.",
+        "answers": {
+          "rightProblem": "Command, DTOs and callers moved to the new shape only; callers send the same query as before.",
+          "simplest": "One input struct, RecordInput, TypeCountsDto; no new files or ports.",
+          "reliable": "Read-only; bad input is Validation and tested; no stored data, no size check applies.",
+          "fitsRepo": "leases.rs input-struct pattern, spawn_blocking, EntityKind::parse reuse, COMMAND_ARG_KEYS rule."
+        },
+        "sizeChecks": [],
+        "lessonsApplied": [
+          "L1 — not applicable"
+        ],
+        "evidence": [
+          "git diff 140e2f1 src-tauri/ ui/",
+          "cargo test 1218 passed; vitest 470 passed"
+        ]
+      }
+    },
+    {
+      "phaseId": "documents-filter-toolbar",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-13T14:28:29Z",
+      "baseRef": "140e2f1b3a88bddfab5c933e58489be0ec0dfb3c",
+      "baseDirty": true,
+      "notes": "Already dirty at start (phases 1-2 + PLAN output, uncommitted): crates/rentbook-core/src/application/contract.rs,crates/rentbook-core/src/application/unit_of_work.rs,crates/rentbook-core/src/documents/application/mod.rs,crates/rentbook-core/src/documents/application/ports.rs,crates/rentbook-core/src/documents/application/use_cases.rs,crates/rentbook-core/src/documents/domain/document.rs,crates/rentbook-core/src/documents/domain/mod.rs,crates/rentbook-store/src/document_repository.rs,crates/rentbook-store/tests/document_repository.rs,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/horizons/horizon-26-documents-filters-and-bulk-link-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-26-documents-filters-and-bulk-link-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-26-documents-filters-and-bulk-link-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-26-documents-filters-and-bulk-link-roadmap.status.last_good.json,docs/roadmaps/rentbook/next-horizon-brief.md,docs/roadmaps/rentbook/state.md,src-tauri/src/commands/documents.rs,src-tauri/tests/documents_commands.rs,ui/src/ipc/contract.ts,ui/src/screens/DocumentPicker.tsx,ui/src/screens/DocumentsPanel.test.tsx,ui/src/screens/DocumentsScreen.test.tsx,ui/src/screens/DocumentsScreen.tsx,ui/src/screens/DocumentsScreen.upload.test.tsx,ui/src/screens/ShellScreen.test.tsx | Changed: ui/src/screens/DocumentFilterBar.tsx (new), ui/src/screens/DocumentFilterColumn.tsx (deleted), ui/src/screens/DocumentsScreen.tsx, ui/src/screens/DocumentsScreen.test.tsx, ui/src/screens/DocumentsScreen.upload.test.tsx, ui/src/styles/components/document-filter-bar.css (new), ui/src/styles/index.css, ui/src/styles/screens/documents.css, docs/roadmaps/rentbook/decisions.md (h26 drop-rule line appended; file was already dirty). Change: left filter column replaced by DocumentFilterBar (name search, All/Unlinked n/Linked switch, Property/Unit/Lease/Tenant/Type multi-tick drop-downs with Rust counts and parentLabel, chips, n of N, Clear all); Unlinked clears record ticks in the same update and disables record drop-downs; drops link only with exactly one ticked record; tile type label from fileType; placeholderText removed. Implementer ran ui typecheck, vitest (all), build: green. | Graded by helper: pass, no 10->9 re-score needed. Compensation known: revert this change to restore the filter column and h22 drop rule, and drop the h26 decisions line.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-13T14:35:46Z",
+      "gateRun": "cd ui && npm run typecheck; cd ui && npm test; cd ui && npm run build; cargo test --workspace",
+      "gradeResult": {
+        "phaseId": "documents-filter-toolbar",
+        "dimensionScores": [
+          {
+            "dimensionId": "ticks-drive-the-query",
+            "score": 10,
+            "pass": true,
+            "evidence": "Exact filter objects asserted for multi-tick, type, Unlinked, chip removal, Clear all; debounce 300 ms and name-only placeholder asserted. 10 not 9: the Unlinked test checks every browse_documents call for the refused unlinked+record combination."
+          },
+          {
+            "dimensionId": "renders-only-rust-values",
+            "score": 9,
+            "pass": true,
+            "evidence": "Counts, parentLabel, typeCounts, unlinkedCount rendered; n of N from documents.length vs totalCount, '3 of 42' asserted; no roll-up, counting or viewableMime classification; tile label from fileType; placeholderText gone. Small formatting helpers remain."
+          },
+          {
+            "dimensionId": "drop-links-only-to-one-tick",
+            "score": 10,
+            "pass": true,
+            "evidence": "dropTarget only when records.length === 1; upload tests cover none, Unlinked, one property, one tenant, two properties, property+tenant, type only, search only. 10 not 9: covers beyond the named cases."
+          },
+          {
+            "dimensionId": "old-column-gone-styles-placed",
+            "score": 9,
+            "pass": true,
+            "evidence": "DocumentFilterColumn.tsx deleted, no references; old doc-filter-* and doc-gallery-body classes gone; document-filter-bar.css 197 lines imported at index.css:14; native checkboxes in labels; Space toggle not tested."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "Custom Dropdown has no focus management: Escape closes the pop-up but focus is not returned to its button, and tabbing out does not close it. A chip for a record missing from browsed.records shows '#id'.",
+        "sizeChecks": []
+      }
+    },
+    {
+      "phaseId": "bulk-link-documents-command",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-13T14:36:24Z",
+      "baseRef": "140e2f1b3a88bddfab5c933e58489be0ec0dfb3c",
+      "baseDirty": true,
+      "notes": "Already dirty at start (earlier h26 phases, uncommitted): crates/rentbook-core/src/application/contract.rs,crates/rentbook-core/src/application/unit_of_work.rs,crates/rentbook-core/src/documents/application/mod.rs,crates/rentbook-core/src/documents/application/ports.rs,crates/rentbook-core/src/documents/application/use_cases.rs,crates/rentbook-core/src/documents/domain/document.rs,crates/rentbook-core/src/documents/domain/mod.rs,crates/rentbook-store/src/document_repository.rs,crates/rentbook-store/tests/document_repository.rs,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/horizons/horizon-26-documents-filters-and-bulk-link-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-26-documents-filters-and-bulk-link-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-26-documents-filters-and-bulk-link-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-26-documents-filters-and-bulk-link-roadmap.status.last_good.json,docs/roadmaps/rentbook/next-horizon-brief.md,docs/roadmaps/rentbook/state.md,src-tauri/src/commands/documents.rs,src-tauri/tests/documents_commands.rs,ui/src/ipc/contract.ts,ui/src/screens/DocumentFilterColumn.tsx,ui/src/screens/DocumentPicker.tsx,ui/src/screens/DocumentsPanel.test.tsx,ui/src/screens/DocumentsScreen.test.tsx,ui/src/screens/DocumentsScreen.tsx,ui/src/screens/DocumentsScreen.upload.test.tsx,ui/src/screens/ShellScreen.test.tsx,ui/src/styles/index.css,ui/src/styles/screens/documents.css,ui/src/screens/DocumentFilterBar.tsx,ui/src/styles/components/document-filter-bar.css || Changed (this phase = unstaged diff on staged earlier work): crates/rentbook-core/src/documents/application/{use_cases.rs,mod.rs}, crates/rentbook-core/src/application/contract.rs, src-tauri/src/commands/documents.rs, src-tauri/build.rs, src-tauri/src/lib.rs, src-tauri/capabilities/default.json, src-tauri/tests/{commands.rs,documents_commands.rs}, ui/src/ipc/contract.ts, + generated src-tauri/permissions/autogenerated/bulk_link_documents.toml. Adds LinkChange + bulk_link_documents use case (link targets checked up front, docs loaded/changed/saved in order, Err aborts the one tx), two INV-D17 contract cases in the macro, command bulk_link_documents (50th) with LinkChangeInput, two inv_d17 command tests, contract.ts mirror. || Compensation known: revert this phase diff (restores count 49); not needed.",
+      "unplannedFiles": [
+        "src-tauri/permissions/autogenerated/bulk_link_documents.toml"
+      ],
+      "completedAt": "2026-12-13T14:48:28Z",
+      "gateRun": "cargo build --workspace; cargo test --workspace; cargo clippy --workspace --all-targets -- -D warnings; cargo fmt --check; cd ui && npm run typecheck && npm test && npm run build",
+      "gradeResult": {
+        "phaseId": "bulk-link-documents-command",
+        "scores": [
+          {
+            "dimensionId": "all-or-nothing",
+            "score": 10,
+            "minScore": 8,
+            "pass": true,
+            "evidence": "Middle, end and unknown-record failures each proven with read-back on in-memory, SQLite and command level; one on_documents call."
+          },
+          {
+            "dimensionId": "change-semantics",
+            "score": 9,
+            "minScore": 8,
+            "pass": true,
+            "evidence": "Mixed starting links, no-op link/unlink, repeated record, deleted-record unlink and empty list tested; no-save on no-op not observed by a test."
+          },
+          {
+            "dimensionId": "use-case-in-core",
+            "score": 10,
+            "minScore": 7,
+            "pass": true,
+            "evidence": "Command body is parsing plus one use-case call; no tauri/rusqlite/serde in core; error.rs unchanged."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "Link targets are checked up front, so a batch that links then unlinks the same deleted record is refused; the tri-state dialog sends one change per record, so unlikely in practice.",
+        "sizeChecks": [
+          {
+            "what": "bulk_link_documents IPC payload",
+            "math": "~1,000 ids x 8 B + ~100 changes x 50 B ~ 13 KB",
+            "limit": "Tauri IPC MBs; one SQLite tx",
+            "ok": true
+          }
+        ],
+        "simplerPath": ""
+      }
+    },
+    {
+      "phaseId": "documents-selection-tray",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-13T14:49:27Z",
+      "baseRef": "140e2f1b3a88bddfab5c933e58489be0ec0dfb3c",
+      "baseDirty": true,
+      "notes": "Already dirty at start (earlier h26 phases, uncommitted): crates/rentbook-core/src/application/contract.rs,crates/rentbook-core/src/application/unit_of_work.rs,crates/rentbook-core/src/documents/application/mod.rs,crates/rentbook-core/src/documents/application/ports.rs,crates/rentbook-core/src/documents/application/use_cases.rs,crates/rentbook-core/src/documents/domain/document.rs,crates/rentbook-core/src/documents/domain/mod.rs,crates/rentbook-store/src/document_repository.rs,crates/rentbook-store/tests/document_repository.rs,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/horizons/horizon-26-documents-filters-and-bulk-link-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-26-documents-filters-and-bulk-link-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-26-documents-filters-and-bulk-link-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-26-documents-filters-and-bulk-link-roadmap.status.last_good.json,docs/roadmaps/rentbook/next-horizon-brief.md,docs/roadmaps/rentbook/state.md,src-tauri/build.rs,src-tauri/capabilities/default.json,src-tauri/src/commands/documents.rs,src-tauri/src/lib.rs,src-tauri/tests/commands.rs,src-tauri/tests/documents_commands.rs,ui/src/ipc/contract.ts,ui/src/screens/DocumentFilterColumn.tsx,ui/src/screens/DocumentPicker.tsx,ui/src/screens/DocumentsPanel.test.tsx,ui/src/screens/DocumentsScreen.test.tsx,ui/src/screens/DocumentsScreen.tsx,ui/src/screens/DocumentsScreen.upload.test.tsx,ui/src/screens/ShellScreen.test.tsx,ui/src/styles/index.css,ui/src/styles/screens/documents.css,src-tauri/permissions/autogenerated/bulk_link_documents.toml,ui/src/screens/DocumentFilterBar.tsx,ui/src/styles/components/document-filter-bar.css || Changed (this phase): ui/src/screens/{DocumentTile.tsx,documentSelection.ts,DocumentSelectionTray.tsx,DocumentsScreen.tsx,DocumentsScreen.selection.test.tsx,documentSelection.test.ts}, ui/src/styles/components/document-selection-tray.css, ui/src/styles/screens/documents.css, ui/src/styles/index.css. DocumentsScreen.tsx/documents.css/index.css were already dirty; this phase's own diff of them is saved at /private/tmp/claude-501/s/133964042845/scratchpad/h26p5/phase-*.diff (pre-phase copies in /private/tmp/claude-501/s/133964042845/scratchpad/h26p5). DocumentTile (with Thumbnail/useInView) moved out of DocumentsScreen and gains a sibling checkbox 'Select <name>' plus selected/selecting props; card click toggles while selecting, Shift = range from last clicked; pure helpers in documentSelection.ts; selection pruned with keepShown inside browse() after every result; tray shows N selected / Select all N shown | Deselect shown / Clear, no Delete. || Compensation known: UI-only, revert this phase diff (scratch phase-*.diff + the 6 new files); not needed.",
+      "unplannedFiles": [
+        "ui/src/screens/documentSelection.test.ts"
+      ],
+      "completedAt": "2026-12-13T14:53:19Z",
+      "gateRun": "cd ui && npm run typecheck && npm test && npm run build (Rust gates not run: phase touches no Rust/src-tauri path)",
+      "gradeResult": {
+        "phaseId": "documents-selection-tray",
+        "scores": [
+          {
+            "dimensionId": "selection-helpers-correct",
+            "score": 10,
+            "minScore": 7,
+            "pass": true,
+            "evidence": "Direct helper tests with shown order differing from id order: forward/backward ranges, additive range, missing anchor, unshown target, keepShown pruning; keepShown in browse() after every result."
+          },
+          {
+            "dimensionId": "click-modes",
+            "score": 10,
+            "minScore": 7,
+            "pass": true,
+            "evidence": "Checkbox is a sibling of the open button; tick opens nothing; click opens vs selects tested incl. non-viewable card; is-selecting class tested; Shift+click tested both ways."
+          },
+          {
+            "dimensionId": "tray-buttons",
+            "score": 10,
+            "minScore": 7,
+            "pass": true,
+            "evidence": "Tray absent when empty; label uses shown count (totalCount 99 vs 'Select all 5 shown'); no Delete; after-narrowing state asserts '1 selected' and 'Select all 3 shown'."
+          },
+          {
+            "dimensionId": "selection-stays-ui-state",
+            "score": 10,
+            "minScore": 7,
+            "pass": true,
+            "evidence": "No new command; selection in useState/useRef only; moved tile markup identical apart from new props; tray css registered; tick rules beside .doc-tile."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "While selecting, the card button keeps aria-label 'Open <name>' but toggles selection, so screen-reader users hear the wrong action; minor, nothing breaks.",
+        "sizeChecks": [],
+        "simplerPath": ""
+      }
+    },
+    {
+      "phaseId": "documents-multi-link-dialog",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-13T14:54:05Z",
+      "baseRef": "140e2f1b3a88bddfab5c933e58489be0ec0dfb3c",
+      "baseDirty": true,
+      "notes": "Already dirty at start (phases 1-5 + PLAN output, uncommitted): crates/rentbook-core/src/application/contract.rs,crates/rentbook-core/src/application/unit_of_work.rs,crates/rentbook-core/src/documents/application/mod.rs,crates/rentbook-core/src/documents/application/ports.rs,crates/rentbook-core/src/documents/application/use_cases.rs,crates/rentbook-core/src/documents/domain/document.rs,crates/rentbook-core/src/documents/domain/mod.rs,crates/rentbook-store/src/document_repository.rs,crates/rentbook-store/tests/document_repository.rs,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/horizons/horizon-26-documents-filters-and-bulk-link-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-26-documents-filters-and-bulk-link-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-26-documents-filters-and-bulk-link-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-26-documents-filters-and-bulk-link-roadmap.status.last_good.json,docs/roadmaps/rentbook/next-horizon-brief.md,docs/roadmaps/rentbook/state.md,src-tauri/build.rs,src-tauri/capabilities/default.json,src-tauri/permissions/autogenerated/bulk_link_documents.toml,src-tauri/src/commands/documents.rs,src-tauri/src/lib.rs,src-tauri/tests/commands.rs,src-tauri/tests/documents_commands.rs,ui/src/ipc/contract.ts,ui/src/screens/DocumentFilterBar.tsx,ui/src/screens/DocumentFilterColumn.tsx,ui/src/screens/DocumentPicker.tsx,ui/src/screens/DocumentSelectionTray.tsx,ui/src/screens/DocumentTile.tsx,ui/src/screens/DocumentsPanel.test.tsx,ui/src/screens/DocumentsScreen.selection.test.tsx,ui/src/screens/DocumentsScreen.test.tsx,ui/src/screens/DocumentsScreen.tsx,ui/src/screens/DocumentsScreen.upload.test.tsx,ui/src/screens/ShellScreen.test.tsx,ui/src/screens/documentSelection.test.ts,ui/src/screens/documentSelection.ts,ui/src/styles/components/document-filter-bar.css,ui/src/styles/components/document-selection-tray.css,ui/src/styles/index.css,ui/src/styles/screens/documents.css, | Changed: ui/src/screens/DocumentLinkDialog.tsx (new), ui/src/screens/DocumentLinkDialog.test.tsx (new), ui/src/styles/components/document-link-dialog.css (new), ui/src/screens/DocumentLinksEditor.tsx (exports keyOf and matchingRecords), ui/src/screens/DocumentSelectionTray.tsx (Link to… button), ui/src/screens/DocumentsScreen.tsx (snapshots the selected DocumentDtos on open, reloads browse_documents after Apply), ui/src/screens/DocumentsScreen.selection.test.tsx (tray Link to… then reload), ui/src/styles/index.css (registers the css), docs/roadmaps/rentbook/decisions.md (h26 line superseding h23 one-at-a-time). Change: in-page Link dialog with tri-state rows tallied from direct links by kind+id, clicks only stage, Apply sends one bulk_link_documents with staged rows, failure keeps dialog and staged rows, Escape stops propagation. Implementer ran ui typecheck, vitest (504), build: green. | Graded by helper: pass, 10s earned, no re-score. Compensation known: revert this change to remove the dialog and tray button, and drop the h26 decisions line.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-13T14:58:25Z",
+      "gateRun": "ui-typecheck: pass; ui-vitest: pass; ui-build: pass; cargo-test-workspace: pass",
+      "gradeResult": {
+        "phaseId": "documents-multi-link-dialog",
+        "dimensionScores": [
+          {
+            "dimensionId": "tri-state-from-direct-links",
+            "score": 10,
+            "pass": true,
+            "evidence": "Tally matches kind and id; Unit 3 / Lease 3 same-id pair tallied apart (on 2 of 3 vs on 1 of 3); Property stays false when only its Unit/Lease linked; matchingRecords and keyOf exported, editor still uses them; search test."
+          },
+          {
+            "dimensionId": "staging-and-single-apply",
+            "score": 10,
+            "pass": true,
+            "evidence": "Every click transition asserted incl. mixed to link, unlink, unchanged; Apply disabled when nothing is staged; exact single-call payload with only staged rows; screen test: one bulk call, no link_document, browse +1, selection kept."
+          },
+          {
+            "dimensionId": "failure-and-escape",
+            "score": 10,
+            "pass": true,
+            "evidence": "UnknownLinkedEntity and DocumentNotFound rejections show message, dialog open, staged rows kept, no reload; Escape onKeyDown stopPropagation with window keydown spy never called; Cancel sends nothing; no window.confirm/alert."
+          },
+          {
+            "dimensionId": "ui-sends-rust-decides",
+            "score": 9,
+            "pass": true,
+            "evidence": "One invoke site; all selected ids sent unfiltered; only guards are empty-staging and applying; css exists (105 lines) and imported at index.css:16."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "Escape is handled only on the dialog element and aria-modal has no focus trap; if focus leaves the dialog, Escape no longer closes it and the page behind is keyboard-reachable. Minor: the scrim covers the page.",
+        "answers": {
+          "rightProblem": "One staged bulk_link_documents call replaces N link_document calls; decisions line supersedes h23.",
+          "simplest": "One component plus pure helpers; reuses matchingRecords/keyOf by export; one tray prop and one snapshot state.",
+          "reliable": "Failure keeps staged map and shows CommandError message; double submit blocked; Rust enforces all-or-nothing; staged bounded by records shown.",
+          "fitsRepo": "Escape pattern from DocumentPicker.tsx:67, errorMessage, depth classes, keepShown prune, components css pattern."
+        },
+        "sizeChecks": [],
+        "lessonsApplied": [
+          "L1 — not applicable"
+        ],
+        "evidence": [
+          "git diff 140e2f1 on the 7 phase files",
+          "vitest 504 passed; cargo test --workspace 1224 passed"
+        ]
+      }
+    },
+    {
+      "phaseId": "documents-preview-window",
+      "status": "awaiting-verification",
+      "attempts": 1,
+      "startedAt": "2026-12-13T15:00:42Z",
+      "baseRef": "140e2f1b3a88bddfab5c933e58489be0ec0dfb3c",
+      "baseDirty": true,
+      "notes": "dirty at start (earlier h26 phases, uncommitted): crates/rentbook-core/src/application/contract.rs,crates/rentbook-core/src/application/unit_of_work.rs,crates/rentbook-core/src/documents/application/mod.rs,crates/rentbook-core/src/documents/application/ports.rs,crates/rentbook-core/src/documents/application/use_cases.rs,crates/rentbook-core/src/documents/domain/document.rs,crates/rentbook-core/src/documents/domain/mod.rs,crates/rentbook-store/src/document_repository.rs,crates/rentbook-store/tests/document_repository.rs,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/horizons/horizon-26-documents-filters-and-bulk-link-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-26-documents-filters-and-bulk-link-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-26-documents-filters-and-bulk-link-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-26-documents-filters-and-bulk-link-roadmap.status.last_good.json,docs/roadmaps/rentbook/next-horizon-brief.md,docs/roadmaps/rentbook/state.md,src-tauri/build.rs,src-tauri/capabilities/default.json,src-tauri/src/commands/documents.rs,src-tauri/src/lib.rs,src-tauri/tests/commands.rs,src-tauri/tests/documents_commands.rs,ui/src/ipc/contract.ts,ui/src/screens/DocumentFilterColumn.tsx,ui/src/screens/DocumentLinksEditor.tsx,ui/src/screens/DocumentPicker.tsx,ui/src/screens/DocumentsPanel.test.tsx,ui/src/screens/DocumentsScreen.test.tsx,ui/src/screens/DocumentsScreen.tsx,ui/src/screens/DocumentsScreen.upload.test.tsx,ui/src/screens/ShellScreen.test.tsx,ui/src/styles/index.css,ui/src/styles/screens/documents.css,src-tauri/permissions/autogenerated/bulk_link_documents.toml,ui/src/screens/DocumentFilterBar.tsx,ui/src/screens/DocumentLinkDialog.test.tsx,ui/src/screens/DocumentLinkDialog.tsx,ui/src/screens/DocumentSelectionTray.tsx,ui/src/screens/DocumentTile.tsx,ui/src/screens/DocumentsScreen.selection.test.tsx,ui/src/screens/documentSelection.test.ts,ui/src/screens/documentSelection.ts,ui/src/styles/components/document-filter-bar.css,ui/src/styles/components/document-link-dialog.css,ui/src/styles/components/document-selection-tray.css || Changed this phase: NEW ui/src/screens/PreviewWindow.tsx, ui/src/screens/PreviewWindow.test.tsx (19 tests), ui/src/styles/components/preview-window.css (188 lines); EDITED (files already dirty from earlier h26 phases, so diff vs baseRef includes their edits) ui/src/screens/DocumentsScreen.tsx (SlideOver+DocumentViewer viewing block -> PreviewWindow; previewId state; reload callback), ui/src/screens/DocumentTile.tsx (card opens every Document, ViewableDocument/isViewable removed), ui/src/screens/DocumentsScreen.test.tsx (viewer tests rewritten for the preview window; tile-delete-closes-viewer test removed), ui/src/screens/DocumentsScreen.selection.test.tsx (Close panel -> Close), ui/src/styles/index.css (import). Keys use a document keydown listener guarded by Link dialog open / delete confirm open / text-field target. Local: typecheck, vitest 523/523, build green.",
+      "unplannedFiles": [
+        "ui/src/screens/DocumentsScreen.selection.test.tsx"
+      ]
+    }
+  ]
+}

@@ -610,25 +610,10 @@ impl DocumentRepository for Stage<'_, DocumentId, Document> {
         &self,
         filter: &DocumentFilter,
     ) -> Result<Vec<Document>, DocumentRepositoryError> {
-        let search = filter.search.as_deref().map(str::to_ascii_lowercase);
         Ok(self
             .values()
             .into_iter()
-            .filter(|document| {
-                search.as_deref().is_none_or(|search| {
-                    document
-                        .original_name()
-                        .to_ascii_lowercase()
-                        .contains(search)
-                })
-            })
-            .filter(|document| !filter.unlinked_only || !document.has_links())
-            .filter(|document| {
-                filter
-                    .links
-                    .as_ref()
-                    .is_none_or(|links| document.links().iter().any(|link| links.contains(link)))
-            })
+            .filter(|document| filter.matches(document))
             .collect())
     }
 

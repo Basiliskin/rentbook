@@ -2,7 +2,7 @@ use rentbook_core::application::AppError;
 use std::collections::BTreeSet;
 
 use rentbook_core::documents::application::{
-    attach_document, DocumentFilter, DocumentRepository, DocumentRepositoryError,
+    attach_document, DocumentFilter, DocumentRepository, DocumentRepositoryError, LinkedState,
     RepositoryLinkedEntities,
 };
 use rentbook_core::documents::domain::{
@@ -341,7 +341,7 @@ fn filtered_lists_match_names_literally_unlinked_and_link_sets() {
     assert_eq!(search(&repo, "pdf"), vec![1, 2]);
 
     let unlinked_only = DocumentFilter {
-        unlinked_only: true,
+        linked: LinkedState::Unlinked,
         ..DocumentFilter::default()
     };
     assert_eq!(
@@ -350,16 +350,16 @@ fn filtered_lists_match_names_literally_unlinked_and_link_sets() {
     );
 
     let tree = DocumentFilter {
-        links: Some(BTreeSet::from([
+        link_groups: vec![BTreeSet::from([
             link(EntityKind::Unit, 1),
             link(EntityKind::Lease, 4),
             link(EntityKind::Tenant, 9),
-        ])),
+        ])],
         ..DocumentFilter::default()
     };
     assert_eq!(repo.list_matching(&tree), Ok(vec![shared.clone()]));
     let nothing = DocumentFilter {
-        links: Some(BTreeSet::new()),
+        link_groups: vec![BTreeSet::new()],
         ..DocumentFilter::default()
     };
     assert_eq!(repo.list_matching(&nothing), Ok(vec![]));

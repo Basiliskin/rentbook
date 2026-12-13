@@ -35,10 +35,7 @@ export function DocumentPicker({ call, alreadyHere, onPick, onClose }: DocumentP
   useEffect(() => {
     const requestNumber = ++latestRequest.current;
     call("browse_documents", {
-      search: search === "" ? null : search,
-      unlinkedOnly: false,
-      recordKind: null,
-      recordId: null,
+      filter: { search: search === "" ? null : search, linkedState: "all", records: [], fileTypes: [] },
     }).then(
       ({ documents }) => {
         if (requestNumber !== latestRequest.current) return;

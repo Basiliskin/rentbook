@@ -1,26 +1,28 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import type { BrowseDocumentsDto, CommandName, DocumentDto, DocumentLinkDto } from "../ipc/contract";
+import type { BrowseDocumentsDto, BrowseFilter, CommandName, DocumentDto, DocumentLinkDto } from "../ipc/contract";
 import type { Call, RawCall } from "../ipc/invoke";
 import { DocumentsScreen } from "./DocumentsScreen";
 
-const SCAN: DocumentDto = { id: 11, originalName: "boiler-scan.png", size: 2048, addedAt: "2026-11-02", viewableMime: "image/png", links: [] };
-const CONTRACT: DocumentDto = { id: 12, originalName: "contract.pdf", size: 4096, addedAt: "2026-11-03", viewableMime: "application/pdf", links: [] };
-const SHEET: DocumentDto = { id: 13, originalName: "inventory.ods", size: 512, addedAt: "2026-11-04", viewableMime: null, links: [] };
+const SCAN: DocumentDto = { id: 11, originalName: "boiler-scan.png", size: 2048, addedAt: "2026-11-02", viewableMime: "image/png", fileType: "image", links: [] };
+const CONTRACT: DocumentDto = { id: 12, originalName: "contract.pdf", size: 4096, addedAt: "2026-11-03", viewableMime: "application/pdf", fileType: "pdf", links: [] };
+const SHEET: DocumentDto = { id: 13, originalName: "inventory.ods", size: 512, addedAt: "2026-11-04", viewableMime: null, fileType: "other", links: [] };
 
 const BROWSED: BrowseDocumentsDto = {
   documents: [SCAN, CONTRACT, SHEET],
   records: [
-    { kind: "property", id: 1, label: "Elm Row 4, Lakeside", depth: 0, count: 5 },
-    { kind: "unit", id: 2, label: "Flat B", depth: 1, count: 3 },
-    { kind: "lease", id: 3, label: "Flat B · Robin Ash", depth: 2, count: 1 },
-    { kind: "tenant", id: 4, label: "Robin Ash", depth: 0, count: 2 },
+    { kind: "property", id: 1, label: "Elm Row 4, Lakeside", depth: 0, count: 5, parentLabel: null },
+    { kind: "unit", id: 2, label: "Flat B", depth: 1, count: 3, parentLabel: "Elm Row 4, Lakeside" },
+    { kind: "lease", id: 3, label: "Flat B · Robin Ash", depth: 2, count: 1, parentLabel: "Flat B" },
+    { kind: "tenant", id: 4, label: "Robin Ash", depth: 0, count: 2, parentLabel: null },
   ],
   unlinkedCount: 6,
   totalCount: 42,
+  typeCounts: { image: 1, pdf: 1, other: 1 },
 };
 
-const ALL_ARGS = { search: null, unlinkedOnly: false, recordKind: null, recordId: null };
+const ALL_FILTER = { search: null, linkedState: "all", records: [], fileTypes: [] };
+const ALL_ARGS = { filter: ALL_FILTER };
 
 type Answer = (args: unknown) => Promise<unknown>;
 
@@ -90,8 +92,20 @@ async function setInView(element: Element, isIntersecting: boolean) {
 
 const tileOf = async (name: string) =>
   (await screen.findByRole("button", { name: `Open ${name}` })).closest("li") as HTMLElement;
-const filterRow = (label: RegExp) =>
-  within(screen.getByRole("complementary", { name: "Filter documents" })).getByRole("button", { name: label });
+const searchBox = () => screen.getByRole("searchbox", { name: "Search documents by name" });
+const linkedButton = (label: "All" | "Unlinked" | "Linked") =>
+  screen.getByRole("button", { name: new RegExp(`^${label}`) }) as HTMLButtonElement;
+const dropdown = (kind: string) => screen.getByRole("button", { name: new RegExp(`^${kind}`) }) as HTMLButtonElement;
+
+function openDropdown(kind: string) {
+  if (dropdown(kind).getAttribute("aria-expanded") !== "true") fireEvent.click(dropdown(kind));
+  return screen.getByRole("group", { name: new RegExp(`^${kind}`) });
+}
+
+const option = (kind: string, name: RegExp) =>
+  within(openDropdown(kind)).getByRole("checkbox", { name }) as HTMLInputElement;
+const tick = (kind: string, name: RegExp) => fireEvent.click(option(kind, name));
+const lastFilter = (call: FakeCall) => (callsOf(call, "browse_documents").at(-1)?.[1] as { filter: BrowseFilter }).filter;
 
 let urlCount = 0;
 const createObjectURL = vi.fn((_blob: Blob) => `blob:rentbook/${++urlCount}`);
@@ -112,54 +126,153 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-test("filter rows and counts come from the browse_documents answer", async () => {
+test("the toolbar shows the counts and parent labels from the browse_documents answer", async () => {
   const call = fakeCall();
   renderScreen(call);
+  await screen.findByText("boiler-scan.png");
 
-  expect((await screen.findByRole("button", { name: /^All/ })).textContent).toBe("All42");
-  expect(filterRow(/^Unlinked only/).textContent).toBe("Unlinked only6");
-  expect(filterRow(/^Flat B ·/).textContent).toBe("Flat B · Robin Ash1");
-  expect(filterRow(/^Elm Row/).className).toContain("doc-filter-depth-0");
-  expect(filterRow(/^Flat B\d/).className).toContain("doc-filter-depth-1");
-  expect(filterRow(/^Flat B ·/).className).toContain("doc-filter-depth-2");
-  expect(filterRow(/^All/).getAttribute("aria-pressed")).toBe("true");
   expect(call).toHaveBeenCalledWith("browse_documents", ALL_ARGS);
+  expect(linkedButton("Unlinked").textContent).toBe("Unlinked6");
+  expect(linkedButton("All").getAttribute("aria-pressed")).toBe("true");
+  expect(option("Unit", /^Flat B/).closest("label")?.textContent).toBe("Flat BElm Row 4, Lakeside3");
+  expect(option("Lease", /^Flat B ·/).closest("label")?.textContent).toBe("Flat B · Robin AshFlat B1");
+  expect(option("Tenant", /^Robin Ash/).closest("label")?.textContent).toBe("Robin Ash2");
+  expect(option("Type", /^PDFs/).closest("label")?.textContent).toBe("PDFs1");
+  expect(screen.queryByText(/ of 42$/)).toBeNull();
+  expect(screen.queryByRole("button", { name: "Clear all" })).toBeNull();
 });
 
-test("clicking a record asks for that record's documents", async () => {
+const SPREAD: BrowseDocumentsDto = {
+  ...BROWSED,
+  records: [
+    { kind: "property", id: 1, label: "Elm Row 4, Lakeside", depth: 0, count: 5, parentLabel: null },
+    { kind: "property", id: 7, label: "Birch Lane 9, Hillview", depth: 0, count: 2, parentLabel: null },
+    { kind: "tenant", id: 4, label: "Robin Ash", depth: 0, count: 2, parentLabel: null },
+  ],
+};
+
+test("two ticked properties and a ticked tenant are sent as exactly those three records", async () => {
+  const call = fakeCall({ browse_documents: () => Promise.resolve(SPREAD) });
+  renderScreen(call);
+  await screen.findByText("boiler-scan.png");
+
+  tick("Property", /^Elm Row/);
+  tick("Property", /^Birch Lane/);
+  tick("Tenant", /^Robin Ash/);
+
+  await vi.waitFor(() =>
+    expect(lastFilter(call)).toEqual({
+      ...ALL_FILTER,
+      records: [
+        { kind: "property", id: 1 },
+        { kind: "property", id: 7 },
+        { kind: "tenant", id: 4 },
+      ],
+    }),
+  );
+  expect(dropdown("Property").textContent).toBe("Property: Elm Row 4, Lakeside +1");
+  expect(dropdown("Tenant").textContent).toBe("Tenant: Robin Ash");
+  for (const label of ["Elm Row 4, Lakeside", "Birch Lane 9, Hillview", "Robin Ash"]) {
+    expect(screen.getByRole("button", { name: `Remove ${label}` })).not.toBeNull();
+  }
+});
+
+test("ticking a file type sends it, and the type drop-down names the pick", async () => {
   const call = fakeCall();
   renderScreen(call);
   await screen.findByText("boiler-scan.png");
 
-  fireEvent.click(filterRow(/^Flat B\d/));
+  tick("Type", /^PDFs/);
+  tick("Type", /^Images/);
 
-  await vi.waitFor(() =>
-    expect(call).toHaveBeenLastCalledWith("browse_documents", {
-      search: null,
-      unlinkedOnly: false,
-      recordKind: "unit",
-      recordId: 2,
-    }),
-  );
-  expect(filterRow(/^Flat B\d/).getAttribute("aria-pressed")).toBe("true");
+  await vi.waitFor(() => expect(lastFilter(call)).toEqual({ ...ALL_FILTER, fileTypes: ["pdf", "image"] }));
+  expect(dropdown("Type").textContent).toBe("Type: PDFs +1");
 });
 
-test("Unlinked only drops the selected record from the request", async () => {
+test("choosing Unlinked clears and disables the record drop-downs and never sends a record with it", async () => {
+  const call = fakeCall();
+  renderScreen(call);
+  await screen.findByText("boiler-scan.png");
+  tick("Tenant", /^Robin Ash/);
+  tick("Type", /^Images/);
+  await vi.waitFor(() => expect(lastFilter(call).records).toEqual([{ kind: "tenant", id: 4 }]));
+
+  fireEvent.click(linkedButton("Unlinked"));
+
+  await vi.waitFor(() =>
+    expect(lastFilter(call)).toEqual({ ...ALL_FILTER, linkedState: "unlinked", fileTypes: ["image"] }),
+  );
+  for (const kind of ["Property", "Unit", "Lease", "Tenant"]) expect(dropdown(kind).disabled).toBe(true);
+  expect(dropdown("Type").disabled).toBe(false);
+  expect(screen.queryByRole("button", { name: "Remove Robin Ash" })).toBeNull();
+  const refused = callsOf(call, "browse_documents").filter(([, args]) => {
+    const { filter } = args as { filter: BrowseFilter };
+    return filter.linkedState === "unlinked" && filter.records.length > 0;
+  });
+  expect(refused).toEqual([]);
+
+  fireEvent.click(linkedButton("All"));
+  expect(dropdown("Tenant").disabled).toBe(false);
+  expect(option("Tenant", /^Robin Ash/).checked).toBe(false);
+});
+
+test("removing a chip unticks that option and asks again", async () => {
+  const call = fakeCall();
+  renderScreen(call);
+  await screen.findByText("boiler-scan.png");
+  tick("Tenant", /^Robin Ash/);
+  tick("Unit", /^Flat B/);
+  await vi.waitFor(() => expect(lastFilter(call).records).toHaveLength(2));
+
+  fireEvent.click(screen.getByRole("button", { name: "Remove Robin Ash" }));
+
+  await vi.waitFor(() => expect(lastFilter(call)).toEqual({ ...ALL_FILTER, records: [{ kind: "unit", id: 2 }] }));
+  expect(option("Tenant", /^Robin Ash/).checked).toBe(false);
+  expect(option("Unit", /^Flat B/).checked).toBe(true);
+  expect(dropdown("Tenant").textContent).toBe("Tenant");
+});
+
+test("n of N shows the length of the returned list against the total", async () => {
   const call = fakeCall();
   renderScreen(call);
   await screen.findByText("boiler-scan.png");
 
-  fireEvent.click(filterRow(/^Robin Ash/));
-  fireEvent.click(filterRow(/^Unlinked only/));
+  tick("Tenant", /^Robin Ash/);
 
-  await vi.waitFor(() =>
-    expect(call).toHaveBeenLastCalledWith("browse_documents", {
-      search: null,
-      unlinkedOnly: true,
-      recordKind: null,
-      recordId: null,
-    }),
-  );
+  expect(await screen.findByText("3 of 42")).not.toBeNull();
+});
+
+test("Clear all resets the search, the linked state, the records and the types", async () => {
+  const call = fakeCall();
+  renderScreen(call);
+  await screen.findByText("boiler-scan.png");
+  fireEvent.change(searchBox(), { target: { value: "boiler" } });
+  tick("Tenant", /^Robin Ash/);
+  tick("Type", /^Images/);
+  fireEvent.click(linkedButton("Linked"));
+  await vi.waitFor(() => expect(lastFilter(call).search).toBe("boiler"));
+
+  fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
+
+  await vi.waitFor(() => expect(call).toHaveBeenLastCalledWith("browse_documents", ALL_ARGS));
+  expect((searchBox() as HTMLInputElement).value).toBe("");
+  expect(linkedButton("All").getAttribute("aria-pressed")).toBe("true");
+  expect(option("Tenant", /^Robin Ash/).checked).toBe(false);
+  expect(option("Type", /^Images/).checked).toBe(false);
+  expect(screen.queryByRole("button", { name: "Clear all" })).toBeNull();
+});
+
+test("each record option is a checkbox named after its record", async () => {
+  const call = fakeCall();
+  renderScreen(call);
+  await screen.findByText("boiler-scan.png");
+
+  const property = option("Property", /^Elm Row 4, Lakeside/);
+  expect(property.type).toBe("checkbox");
+  expect(property.tabIndex).not.toBe(-1);
+  expect(dropdown("Property").getAttribute("aria-expanded")).toBe("true");
+  fireEvent.keyDown(property, { key: "Escape" });
+  expect(dropdown("Property").getAttribute("aria-expanded")).toBe("false");
 });
 
 test("typing quickly sends one search with the full text", async () => {
@@ -167,7 +280,9 @@ test("typing quickly sends one search with the full text", async () => {
   const call = fakeCall();
   renderScreen(call);
   await act(async () => {});
-  const search = screen.getByRole("searchbox", { name: "Search documents" });
+  const search = searchBox() as HTMLInputElement;
+  expect(search.placeholder).toBe("Search by name");
+  expect(search.placeholder).not.toMatch(/note/i);
 
   fireEvent.change(search, { target: { value: "l" } });
   fireEvent.change(search, { target: { value: "le" } });
@@ -181,7 +296,7 @@ test("typing quickly sends one search with the full text", async () => {
     vi.advanceTimersByTime(1);
   });
   expect(callsOf(call, "browse_documents")).toHaveLength(2);
-  expect(call).toHaveBeenLastCalledWith("browse_documents", { ...ALL_ARGS, search: "lea" });
+  expect(call).toHaveBeenLastCalledWith("browse_documents", { filter: { ...ALL_FILTER, search: "lea" } });
 });
 
 test("a late reply to an older request does not replace the newer one", async () => {
@@ -192,8 +307,8 @@ test("a late reply to an older request does not replace the newer one", async ()
   renderScreen(call);
   await screen.findByText("boiler-scan.png");
 
-  fireEvent.click(filterRow(/^Unlinked only/));
-  fireEvent.click(filterRow(/^Robin Ash/));
+  fireEvent.click(linkedButton("Unlinked"));
+  tick("Type", /^PDFs/);
   await act(async () => newer.resolve({ ...BROWSED, documents: [CONTRACT] }));
   await act(async () => older.resolve({ ...BROWSED, documents: [SHEET] }));
 
@@ -260,15 +375,40 @@ test("a tile that leaves the view frees its thumbnail", async () => {
   expect(tile.querySelector("img")).toBeNull();
 });
 
-test("opening an image tile shows it in the document viewer", async () => {
+test("opening a tile shows it in the preview window at its place in the shown order", async () => {
   const call = fakeCall();
   renderScreen(call);
 
   fireEvent.click(await screen.findByRole("button", { name: "Open boiler-scan.png" }));
 
-  expect(await screen.findByRole("dialog", { name: "boiler-scan.png" })).not.toBeNull();
-  expect(screen.getByRole("region", { name: "Viewing boiler-scan.png" })).not.toBeNull();
-  expect((screen.getByRole("button", { name: "Open inventory.ods" }) as HTMLButtonElement).disabled).toBe(true);
+  const preview = await screen.findByRole("dialog", { name: "boiler-scan.png" });
+  expect(within(preview).getByText("1 of 3")).not.toBeNull();
+  expect(await within(preview).findByRole("img", { name: "boiler-scan.png" })).not.toBeNull();
+  expect(screen.queryByRole("region", { name: "Viewing boiler-scan.png" })).toBeNull();
+});
+
+test("an unviewable tile opens the preview window without fetching its bytes", async () => {
+  const call = fakeCall();
+  renderScreen(call);
+
+  fireEvent.click(await screen.findByRole("button", { name: "Open inventory.ods" }));
+
+  const preview = await screen.findByRole("dialog", { name: "inventory.ods" });
+  expect(within(preview).getByText("3 of 3")).not.toBeNull();
+  expect(within(preview).getByText("This file can't be previewed here")).not.toBeNull();
+  expect(callsOf(call, "view_document")).toHaveLength(0);
+});
+
+test("selecting in the preview window selects the tile and Escape returns to the page", async () => {
+  renderScreen(fakeCall());
+  fireEvent.click(await screen.findByRole("button", { name: "Open contract.pdf" }));
+  await screen.findByRole("dialog", { name: "contract.pdf" });
+
+  fireEvent.keyDown(document.body, { key: " " });
+  fireEvent.keyDown(document.body, { key: "Escape" });
+
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect((screen.getByRole("checkbox", { name: "Select contract.pdf" }) as HTMLInputElement).checked).toBe(true);
 });
 
 test("Delete asks first and cancelling deletes nothing", async () => {
@@ -288,8 +428,8 @@ test("confirming Delete deletes the document and reloads the same filter", async
   const call = fakeCall();
   renderScreen(call);
   await screen.findByText("contract.pdf");
-  fireEvent.click(filterRow(/^Robin Ash/));
-  const recordArgs = { ...ALL_ARGS, recordKind: "tenant", recordId: 4 };
+  tick("Tenant", /^Robin Ash/);
+  const recordArgs = { filter: { ...ALL_FILTER, records: [{ kind: "tenant", id: 4 }] } };
   await vi.waitFor(() => expect(call).toHaveBeenLastCalledWith("browse_documents", recordArgs));
 
   const tile = await tileOf("contract.pdf");
@@ -316,20 +456,6 @@ test("a refused delete is shown as an alert", async () => {
   expect(callsOf(call, "browse_documents")).toHaveLength(1);
 });
 
-test("deleting the document being viewed closes the viewer", async () => {
-  const call = fakeCall();
-  renderScreen(call);
-  fireEvent.click(await screen.findByRole("button", { name: "Open boiler-scan.png" }));
-  await screen.findByRole("dialog", { name: "boiler-scan.png" });
-
-  const tile = await tileOf("boiler-scan.png");
-  fireEvent.click(within(tile).getByRole("button", { name: "Delete" }));
-  fireEvent.click(within(tile).getByRole("button", { name: "Yes, delete" }));
-
-  await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  expect(call).toHaveBeenCalledWith("delete_document", { documentId: SCAN.id });
-});
-
 const ELM: DocumentLinkDto = { kind: "property", id: 1, label: "Elm Row 4, Lakeside" };
 const ELM_FLAT: DocumentLinkDto = { kind: "unit", id: 2, label: "Elm Row 4, Lakeside — Flat 1" };
 const ELM_LEASE: DocumentLinkDto = { kind: "lease", id: 3, label: "Elm Row 4, Lakeside — Flat 1 — Robin Ash — from 2026-06-01" };
@@ -338,13 +464,13 @@ const ROBIN: DocumentLinkDto = { kind: "tenant", id: 2, label: "Robin Ash" };
 const TWO_PROPERTIES: BrowseDocumentsDto = {
   ...BROWSED,
   records: [
-    { kind: "property", id: 1, label: "Elm Row 4, Lakeside", depth: 0, count: 5 },
-    { kind: "unit", id: 2, label: "Flat 1", depth: 1, count: 3 },
-    { kind: "lease", id: 3, label: "Flat 1 — Robin Ash — from 2026-06-01", depth: 2, count: 1 },
-    { kind: "unit", id: 5, label: "Attic", depth: 1, count: 0 },
-    { kind: "property", id: 6, label: "Oak Lane 9, Hillview", depth: 0, count: 0 },
-    { kind: "unit", id: 7, label: "Flat 1", depth: 1, count: 0 },
-    { kind: "tenant", id: 2, label: "Robin Ash", depth: 0, count: 2 },
+    { kind: "property", id: 1, label: "Elm Row 4, Lakeside", depth: 0, count: 5, parentLabel: null },
+    { kind: "unit", id: 2, label: "Flat 1", depth: 1, count: 3, parentLabel: "Elm Row 4, Lakeside" },
+    { kind: "lease", id: 3, label: "Flat 1 — Robin Ash — from 2026-06-01", depth: 2, count: 1, parentLabel: "Flat 1" },
+    { kind: "unit", id: 5, label: "Attic", depth: 1, count: 0, parentLabel: "Elm Row 4, Lakeside" },
+    { kind: "property", id: 6, label: "Oak Lane 9, Hillview", depth: 0, count: 0, parentLabel: null },
+    { kind: "unit", id: 7, label: "Flat 1", depth: 1, count: 0, parentLabel: "Oak Lane 9, Hillview" },
+    { kind: "tenant", id: 2, label: "Robin Ash", depth: 0, count: 2, parentLabel: null },
   ],
 };
 
@@ -448,7 +574,7 @@ test("unlinking the filtered record drops the tile but keeps the surface open", 
   let unlinked = false;
   const call = fakeCall({
     browse_documents: (args) => {
-      const filtered = (args as { recordKind: string | null }).recordKind !== null;
+      const filtered = (args as { filter: BrowseFilter }).filter.records.length > 0;
       return unlinked && filtered
         ? Promise.resolve({
             ...TWO_PROPERTIES,
@@ -464,9 +590,9 @@ test("unlinking the filtered record drops the tile but keeps the surface open", 
   });
   renderScreen(call);
   await tileOf("contract.pdf");
-  fireEvent.change(screen.getByRole("searchbox", { name: "Search documents" }), { target: { value: "contract" } });
-  fireEvent.click(filterRow(/^Robin Ash/));
-  const pageArgs = { search: "contract", unlinkedOnly: false, recordKind: "tenant", recordId: 2 };
+  fireEvent.change(searchBox(), { target: { value: "contract" } });
+  tick("Tenant", /^Robin Ash/);
+  const pageArgs = { filter: { ...ALL_FILTER, search: "contract", records: [{ kind: "tenant", id: 2 }] } };
   await vi.waitFor(() => expect(call).toHaveBeenLastCalledWith("browse_documents", pageArgs));
   const before = callsOf(call, "browse_documents").length;
   const dialog = await openLinks();
@@ -477,7 +603,7 @@ test("unlinking the filtered record drops the tile but keeps the surface open", 
   expect(callsOf(call, "browse_documents")).toHaveLength(before + 1);
   expect(call).toHaveBeenLastCalledWith("browse_documents", pageArgs);
   expect(currentLinks(screen.getByRole("dialog"))).toEqual([ELM.label]);
-  expect(filterRow(/^Robin Ash/).textContent).toBe("Robin Ash1");
+  expect(option("Tenant", /^Robin Ash/).closest("label")?.textContent).toBe("Robin Ash1");
 });
 
 test("linking while only Unlinked documents are shown keeps the surface open with the new link", async () => {
@@ -496,23 +622,23 @@ test("linking while only Unlinked documents are shown keeps the surface open wit
   });
   renderScreen(call);
   await tileOf("contract.pdf");
-  fireEvent.click(filterRow(/^Unlinked only/));
+  fireEvent.click(linkedButton("Unlinked"));
   const dialog = await openLinks();
 
   fireEvent.click(recordButtons(dialog)[0]);
 
-  await vi.waitFor(() => expect(filterRow(/^Unlinked only/).textContent).toBe("Unlinked only5"));
-  expect(filterRow(/^All/).textContent).toBe("All42");
-  expect(call).toHaveBeenLastCalledWith("browse_documents", { ...ALL_ARGS, unlinkedOnly: true });
+  await vi.waitFor(() => expect(linkedButton("Unlinked").textContent).toBe("Unlinked5"));
+  expect(screen.getByText("0 of 42")).not.toBeNull();
+  expect(call).toHaveBeenLastCalledWith("browse_documents", { filter: { ...ALL_FILTER, linkedState: "unlinked" } });
   expect(screen.getByText("No documents match.")).not.toBeNull();
   expect(currentLinks(screen.getByRole("dialog"))).toEqual([ELM.label]);
 });
 
-test("removing the last link lists the document under Unlinked only", async () => {
+test("removing the last link lists the document under Unlinked", async () => {
   let unlinked = false;
   const call = fakeCall({
     browse_documents: (args) => {
-      const { unlinkedOnly } = args as { unlinkedOnly: boolean };
+      const unlinkedOnly = (args as { filter: BrowseFilter }).filter.linkedState === "unlinked";
       const document = unlinked ? CONTRACT : linkedTo(ELM);
       return Promise.resolve({
         ...TWO_PROPERTIES,
@@ -531,11 +657,11 @@ test("removing the last link lists the document under Unlinked only", async () =
   fireEvent.click(within(dialog).getByRole("button", { name: `Unlink from ${ELM.label}` }));
 
   expect(await within(dialog).findByText("Not linked to any record.")).not.toBeNull();
-  await vi.waitFor(() => expect(filterRow(/^Unlinked only/).textContent).toBe("Unlinked only1"));
+  await vi.waitFor(() => expect(linkedButton("Unlinked").textContent).toBe("Unlinked1"));
   fireEvent.keyDown(window, { key: "Escape" });
-  fireEvent.click(filterRow(/^Unlinked only/));
+  fireEvent.click(linkedButton("Unlinked"));
   await vi.waitFor(() =>
-    expect(call).toHaveBeenLastCalledWith("browse_documents", { ...ALL_ARGS, unlinkedOnly: true }),
+    expect(call).toHaveBeenLastCalledWith("browse_documents", { filter: { ...ALL_FILTER, linkedState: "unlinked" } }),
   );
   expect(await tileOf("contract.pdf")).not.toBeNull();
 });

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-bulk-link-documents"
+description = "Enables the bulk_link_documents command without any pre-configured scope."
+commands.allow = ["bulk_link_documents"]
+
+[[permission]]
+identifier = "deny-bulk-link-documents"
+description = "Denies the bulk_link_documents command without any pre-configured scope."
+commands.deny = ["bulk_link_documents"]

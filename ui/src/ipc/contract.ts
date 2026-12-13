@@ -250,23 +250,36 @@ export interface DocumentLinkDto {
   label: string;
 }
 
+// fileType comes from the kind sniffed when the file was attached, not from its name.
+export type DocumentFileType = "image" | "pdf" | "other";
+
 export interface DocumentDto {
   id: number;
   originalName: string;
   size: number;
   addedAt: string;
   viewableMime: string | null;
+  fileType: DocumentFileType;
   links: DocumentLinkDto[];
 }
 
 // records come in display order: each property (depth 0), its units (1), each unit's leases (2),
 // then tenants (0). A record's count is how many documents choosing it lists, ignoring the search.
+// parentLabel names a unit's property and a lease's unit; it is null on properties and tenants.
 export interface RecordRowDto {
   kind: DocumentEntityKind;
   id: number;
   label: string;
   depth: number;
   count: number;
+  parentLabel: string | null;
+}
+
+// Counts of each type ignore the search and every filter.
+export interface TypeCountsDto {
+  image: number;
+  pdf: number;
+  other: number;
 }
 
 export interface BrowseDocumentsDto {
@@ -274,6 +287,25 @@ export interface BrowseDocumentsDto {
   records: RecordRowDto[];
   unlinkedCount: number;
   totalCount: number;
+  typeCounts: TypeCountsDto;
+}
+
+export type LinkedState = "all" | "linked" | "unlinked";
+
+// Records of one kind widen the list, different kinds narrow it; no file type lists every type.
+// Unlinked together with a record is refused as Validation.
+export interface BrowseFilter {
+  search: string | null;
+  linkedState: LinkedState;
+  records: { kind: DocumentEntityKind; id: number }[];
+  fileTypes: DocumentFileType[];
+}
+
+// link: true puts every document on the record, false takes them off it.
+export interface LinkChangeInput {
+  kind: DocumentEntityKind;
+  entityId: number;
+  link: boolean;
 }
 
 export type AttachOutcome = "saved" | "linked" | "alreadyOnRecord";
@@ -395,19 +427,16 @@ export interface Commands {
     args: { kind: DocumentEntityKind; entityId: number };
     result: DocumentDto[];
   };
-  browse_documents: {
-    args: {
-      search: string | null;
-      unlinkedOnly: boolean;
-      recordKind: DocumentEntityKind | null;
-      recordId: number | null;
-    };
-    result: BrowseDocumentsDto;
-  };
+  browse_documents: { args: { filter: BrowseFilter }; result: BrowseDocumentsDto };
   view_document: { args: { documentId: number }; result: ArrayBuffer };
   link_document: {
     args: { documentId: number; kind: DocumentEntityKind; entityId: number };
     result: DocumentDto;
+  };
+  // All or nothing: on any refusal no document changes.
+  bulk_link_documents: {
+    args: { documentIds: number[]; changes: LinkChangeInput[] };
+    result: void;
   };
   unlink_document: {
     args: { documentId: number; kind: DocumentEntityKind; entityId: number };
@@ -472,9 +501,10 @@ export const COMMAND_ARG_KEYS: {
   write_off_lease_debt: ["leaseId", "amount", "reason"],
   attach_document: [],
   list_documents: ["kind", "entityId"],
-  browse_documents: ["search", "unlinkedOnly", "recordKind", "recordId"],
+  browse_documents: ["filter"],
   view_document: ["documentId"],
   link_document: ["documentId", "kind", "entityId"],
+  bulk_link_documents: ["documentIds", "changes"],
   unlink_document: ["documentId", "kind", "entityId"],
   delete_document: ["documentId"],
   export_vault: [],

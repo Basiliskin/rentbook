@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use thiserror::Error;
 
-use crate::documents::domain::{BlobAddress, Document, DocumentLink, EntityKind};
+use crate::documents::domain::{BlobAddress, Document, DocumentLink, EntityKind, FileType};
 use crate::shared::DocumentId;
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -15,14 +15,49 @@ pub enum DocumentRepositoryError {
     Storage(String),
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum LinkedState {
+    #[default]
+    All,
+    Unlinked,
+    Linked,
+}
+
 /// Which documents to list. Every condition that is set must hold; the default lists them all.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DocumentFilter {
     /// Matched against the original file name anywhere in it, ignoring ASCII case.
     pub search: Option<String>,
-    pub unlinked_only: bool,
-    /// Keeps documents linked to at least one of these records.
-    pub links: Option<BTreeSet<DocumentLink>>,
+    pub linked: LinkedState,
+    /// A document must be linked to at least one record of every group. Its links may meet the
+    /// groups through different records, and an empty group matches nothing.
+    pub link_groups: Vec<BTreeSet<DocumentLink>>,
+    pub file_types: Option<BTreeSet<FileType>>,
+}
+
+impl DocumentFilter {
+    pub fn matches(&self, document: &Document) -> bool {
+        let named = self.search.as_deref().is_none_or(|search| {
+            document
+                .original_name()
+                .to_ascii_lowercase()
+                .contains(&search.to_ascii_lowercase())
+        });
+        let in_state = match self.linked {
+            LinkedState::All => true,
+            LinkedState::Unlinked => !document.has_links(),
+            LinkedState::Linked => document.has_links(),
+        };
+        let in_groups = self
+            .link_groups
+            .iter()
+            .all(|group| document.links().iter().any(|link| group.contains(link)));
+        let of_type = self
+            .file_types
+            .as_ref()
+            .is_none_or(|types| types.contains(&document.file_type()));
+        named && in_state && in_groups && of_type
+    }
 }
 
 pub trait DocumentRepository {

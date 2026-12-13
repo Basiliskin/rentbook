@@ -5,6 +5,7 @@ import type {
   AttachedDocumentDto,
   AttachOutcome,
   BrowseDocumentsDto,
+  BrowseFilter,
   CommandError,
   CommandName,
   DocumentDto,
@@ -15,9 +16,9 @@ import { SlideOver } from "./SlideOver";
 
 const OBJECT_URL = "blob:rentbook/scan-1";
 
-const SCAN: DocumentDto = { id: 11, originalName: "boiler-scan.png", size: 2048, addedAt: "2026-11-02", viewableMime: "image/png", links: [] };
-const CONTRACT: DocumentDto = { id: 12, originalName: "contract.pdf", size: 3 * 1024 * 1024, addedAt: "2026-11-03", viewableMime: "application/pdf", links: [] };
-const SHEET: DocumentDto = { id: 13, originalName: "inventory.pdf", size: 512, addedAt: "2026-11-04", viewableMime: null, links: [] };
+const SCAN: DocumentDto = { id: 11, originalName: "boiler-scan.png", size: 2048, addedAt: "2026-11-02", viewableMime: "image/png", fileType: "image", links: [] };
+const CONTRACT: DocumentDto = { id: 12, originalName: "contract.pdf", size: 3 * 1024 * 1024, addedAt: "2026-11-03", viewableMime: "application/pdf", fileType: "pdf", links: [] };
+const SHEET: DocumentDto = { id: 13, originalName: "inventory.pdf", size: 512, addedAt: "2026-11-04", viewableMime: null, fileType: "other", links: [] };
 
 type Answer = (args: unknown) => Promise<unknown>;
 
@@ -325,6 +326,7 @@ const browsed = (documents: DocumentDto[]): BrowseDocumentsDto => ({
   records: [],
   unlinkedCount: 0,
   totalCount: documents.length,
+  typeCounts: { image: 0, pdf: 0, other: documents.length },
 });
 
 const storedFiles = (...documents: DocumentDto[]) => ({
@@ -351,8 +353,8 @@ test("the picker searches every stored document through Rust", async () => {
 
   await waitFor(() => expect(callsOf(call, "browse_documents")).toHaveLength(2));
   expect(callsOf(call, "browse_documents").map(([, args]) => args)).toEqual([
-    { search: null, unlinkedOnly: false, recordKind: null, recordId: null },
-    { search: "contr", unlinkedOnly: false, recordKind: null, recordId: null },
+    { filter: { search: null, linkedState: "all", records: [], fileTypes: [] } },
+    { filter: { search: "contr", linkedState: "all", records: [], fileTypes: [] } },
   ]);
 });
 
@@ -385,7 +387,7 @@ test("a slow answer to an earlier search does not replace the newer one", async 
   const finish: Record<string, (result: BrowseDocumentsDto) => void> = {};
   const call = fakeCall([[]], {
     browse_documents: (args) =>
-      new Promise((resolve) => (finish[String((args as { search: string | null }).search)] = resolve)),
+      new Promise((resolve) => (finish[String((args as { filter: BrowseFilter }).filter.search)] = resolve)),
   });
   renderPanel(call);
   await openPicker();

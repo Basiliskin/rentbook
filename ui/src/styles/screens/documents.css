@@ -25,88 +25,6 @@
   font-size: 0.9rem;
 }
 
-.doc-gallery-body {
-  display: grid;
-  grid-template-columns: 240px 1fr;
-  align-items: start;
-  gap: 1.5rem;
-}
-
-.doc-filter {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-  position: sticky;
-  top: 1rem;
-}
-
-.doc-filter-search {
-  width: 100%;
-  padding: 0.5rem 0.7rem;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--card);
-  font: inherit;
-  font-size: 0.9rem;
-}
-
-.doc-filter-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.1rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.doc-filter-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  width: 100%;
-  padding: 0.4rem 0.6rem;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--ink-2);
-  font: inherit;
-  font-size: 0.88rem;
-  text-align: left;
-  cursor: pointer;
-}
-
-.doc-filter-row:hover {
-  background: var(--bg);
-  color: var(--ink);
-}
-
-.doc-filter-row[aria-pressed="true"] {
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 500;
-}
-
-.doc-filter-depth-1 {
-  padding-left: 1.4rem;
-}
-
-.doc-filter-depth-2 {
-  padding-left: 2.2rem;
-}
-
-.doc-filter-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.doc-filter-count {
-  color: var(--ink-3);
-  font-size: 0.8rem;
-  font-variant-numeric: tabular-nums;
-}
-
 .doc-gallery-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
@@ -117,6 +35,7 @@
 }
 
 .doc-tile {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 0.4rem;
@@ -125,6 +44,30 @@
   border-radius: var(--radius);
   background: var(--card);
   box-shadow: var(--shadow);
+}
+
+.doc-tile-check {
+  position: absolute;
+  top: 0.9rem;
+  left: 0.9rem;
+  z-index: 1;
+  width: 1.1rem;
+  height: 1.1rem;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+  opacity: 0;
+}
+
+.doc-tile:hover .doc-tile-check,
+.doc-tile-check:focus-visible,
+.doc-gallery-grid.is-selecting .doc-tile-check {
+  opacity: 1;
+}
+
+.doc-tile-selected {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent), var(--shadow);
 }
 
 .doc-tile-open {

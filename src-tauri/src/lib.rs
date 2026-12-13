@@ -72,6 +72,7 @@ pub fn run() {
             commands::documents::browse_documents,
             commands::documents::view_document,
             commands::documents::link_document,
+            commands::documents::bulk_link_documents,
             commands::documents::unlink_document,
             commands::documents::delete_document,
             commands::backup::export_vault,

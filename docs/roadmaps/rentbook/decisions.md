@@ -170,3 +170,14 @@
 - 2026-12-13 | horizon 25 | INV-S30: only a vault opened with the typed secret, integrity-checked and closed without error is put in use; an earlier failure changes neither the vault in use nor the safety copy
 - 2026-12-13 | horizon 25 | INV-S31: a safety copy is offered only while its folder is whole — delete first renames it to staging — and going back exchanges the two vaults whole, so neither loses anything
 - 2026-12-13 | horizon 25 | INV-S32: restore, go back, has_safety_copy and delete take and return no path, run only while Unlocked, and end Locked only after a switch; a failure leaves the same vault Unlocked
+- 2026-12-13 | horizon 26 | Documents drop-down counts stay absolute: they ignore other active filters and search (as inv_d10) — user-confirmed
+- 2026-12-13 | horizon 26 | Choosing Unlinked disables and clears the Property/Unit/Lease/Tenant drop-downs; Rust keeps refusing unlinked + records (UnlinkedWithRecord) — user-confirmed
+- 2026-12-13 | horizon 26 | Record filters: OR within one drop-down, AND across drop-downs, roll-up computed in Rust (Property→Units+Leases, Unit→Leases, Tenant none) — user-confirmed
+- 2026-12-13 | horizon 26 | File type (Images/PDFs/Other) comes from the sniffed viewable_kind, computed in Rust as DocumentDto.fileType; no migration
+- 2026-12-13 | horizon 26 | Link dialog 'on k of n' is tallied in the UI from the selected DocumentDtos' direct links; filter roll-up, counts and search stay in Rust — user-confirmed
+- 2026-12-13 | horizon 26 | Bulk link/unlink and (next horizon) bulk delete are all or nothing in one transaction — user-confirmed
+- 2026-12-13 | horizon 26 | No 'Open in default app': an unviewable file shows 'This file can't be previewed here' only — user-confirmed
+- 2026-12-13 | horizon 26 | Document rename and note are deferred to the next horizon; search matches the name only until then — user-confirmed
+- 2026-12-13 | horizon 26 | Unlock split restyle and bulk delete deferred to horizon 27 after the candid Rethink; user chose the simpler path
+- 2026-12-13 | horizon 26 | A drop or Add files links only when exactly one record is ticked across all drop-downs, else saved Unlinked; supersedes the h22 active-filter drop rule — because several ticks name no one record
+- 2026-12-13 | horizon 26 | Bulk linking allowed: Link to… applies staged changes to all selected Documents, all or nothing; still at most one Link per record — supersedes h23 'Linking acts on one Document at a time'

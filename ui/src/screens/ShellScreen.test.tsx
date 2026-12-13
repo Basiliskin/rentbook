@@ -38,10 +38,11 @@ const ARREARS: ArrearsViewDto = {
 };
 
 const BROWSED: BrowseDocumentsDto = {
-  documents: [{ id: 5, originalName: "gas-safety.pdf", size: 900, addedAt: "2026-10-01", viewableMime: "application/pdf", links: [] }],
+  documents: [{ id: 5, originalName: "gas-safety.pdf", size: 900, addedAt: "2026-10-01", viewableMime: "application/pdf", fileType: "pdf", links: [] }],
   records: [],
   unlinkedCount: 1,
   totalCount: 1,
+  typeCounts: { image: 0, pdf: 1, other: 0 },
 };
 
 function callAnswering(lock: () => Promise<void>, exportVault: () => Promise<ExportVaultDto>) {
@@ -193,10 +194,7 @@ test("the Documents nav item switches to the Documents page", async () => {
   expect(await screenHeading("Documents")).not.toBeNull();
   expect(await screen.findByText("gas-safety.pdf")).not.toBeNull();
   expect(call).toHaveBeenCalledWith("browse_documents", {
-    search: null,
-    unlinkedOnly: false,
-    recordKind: null,
-    recordId: null,
+    filter: { search: null, linkedState: "all", records: [], fileTypes: [] },
   });
 });
 

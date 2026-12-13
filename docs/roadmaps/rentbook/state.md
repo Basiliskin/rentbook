@@ -52,3 +52,5 @@
 - 2026-12-12 | horizon 24 | completed | Backup screen with documents: 6 phases done; export and import not yet hand-checked in the running app (steps in docs/backup-hand-check.md; copy the data folder first)
 - 2026-12-12 | horizon 25 | planned | Restore in the app: 4 phases, gate pass, no blockers; one redirect (pointer file replaced by a folder swap)
 - 2026-12-13 | horizon 25 | completed | Restore in the app: 4 phases done; restore, go back and delete not yet hand-checked in the running app (section 7 of docs/backup-hand-check.md)
+- 2026-12-13 | horizon 26 | planned | Documents filters, bulk link and preview: 7 phases, gate pass (2 major healed), one redirect (Rethink: Unlock and bulk delete moved to next horizon)
+- 2026-12-13 | horizon 26 | completed | 7 phases: Rust record/type/linked filters + toolbar, multi-select tray, bulk Link dialog (bulk_link_documents), wide preview window

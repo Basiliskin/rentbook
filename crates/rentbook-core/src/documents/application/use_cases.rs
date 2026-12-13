@@ -4,7 +4,7 @@ use time::Date;
 
 use crate::application::AppError;
 use crate::documents::domain::{
-    BlobAddress, Document, DocumentFile, DocumentLink, DocumentsError, EntityKind,
+    BlobAddress, Document, DocumentFile, DocumentLink, DocumentsError, EntityKind, FileType,
 };
 use crate::leasing::application::LeaseRepository;
 use crate::properties::application::PropertyRepository;
@@ -12,7 +12,7 @@ use crate::properties::domain::Property;
 use crate::shared::{DocumentId, LeaseId, PropertyId, UnitId};
 
 use super::linked_entities::LinkedEntityLookup;
-use super::ports::{DocumentFilter, DocumentRepository};
+use super::ports::{DocumentFilter, DocumentRepository, LinkedState};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AttachOutcome {
@@ -116,14 +116,17 @@ pub fn list_documents(
     Ok(documents.list_for(kind, entity_id)?)
 }
 
-/// A search over file names, narrowed to Unlinked documents or to one record. A property record
-/// also covers its units and every lease on them, a unit its leases; a lease or tenant covers only
-/// what is linked to it directly.
+/// A search over file names, narrowed by linked state, file type and ticked records. Records of one
+/// kind widen the list and different kinds narrow it. A property record also covers its units and
+/// every lease on them, a unit its leases; a lease or tenant covers only what is linked to it
+/// directly.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DocumentQuery {
     pub search: Option<String>,
-    pub unlinked_only: bool,
-    pub record: Option<DocumentLink>,
+    pub linked: LinkedState,
+    pub records: BTreeSet<DocumentLink>,
+    /// No type ticked lists every type.
+    pub file_types: BTreeSet<FileType>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -132,17 +135,23 @@ pub struct DocumentBrowse {
     pub counts: DocumentCounts,
 }
 
-/// Counts ignore the search: a record's count is how many documents choosing that record lists.
+/// Counts ignore the search and every filter: a record's count is how many documents ticking only
+/// that record lists, a type's how many documents of that type there are.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DocumentCounts {
     pub total: usize,
     pub unlinked: usize,
     per_record: BTreeMap<DocumentLink, usize>,
+    per_type: BTreeMap<FileType, usize>,
 }
 
 impl DocumentCounts {
     pub fn of(&self, record: DocumentLink) -> usize {
         self.per_record.get(&record).copied().unwrap_or(0)
+    }
+
+    pub fn of_type(&self, file_type: FileType) -> usize {
+        self.per_type.get(&file_type).copied().unwrap_or(0)
     }
 }
 
@@ -152,17 +161,19 @@ pub fn browse_documents(
     leases: &dyn LeaseRepository,
     query: DocumentQuery,
 ) -> Result<DocumentBrowse, AppError> {
-    if query.unlinked_only && query.record.is_some() {
+    if query.linked == LinkedState::Unlinked && !query.records.is_empty() {
         return Err(DocumentsError::UnlinkedWithRecord.into());
     }
-    let links = query
-        .record
-        .map(|record| rolled_up(record, properties, leases))
-        .transpose()?;
+    let mut groups: BTreeMap<EntityKind, Records> = BTreeMap::new();
+    for record in query.records {
+        let rolled = rolled_up(record, properties, leases)?;
+        groups.entry(record.kind).or_default().extend(rolled);
+    }
     let filter = DocumentFilter {
         search: query.search,
-        unlinked_only: query.unlinked_only,
-        links,
+        linked: query.linked,
+        link_groups: groups.into_values().collect(),
+        file_types: (!query.file_types.is_empty()).then_some(query.file_types),
     };
     Ok(DocumentBrowse {
         documents: documents.list_matching(&filter)?,
@@ -206,17 +217,16 @@ fn count_documents(
         }
     }
 
-    let unlinked = documents
-        .list_matching(&DocumentFilter {
-            unlinked_only: true,
-            ..DocumentFilter::default()
-        })?
-        .len();
-    let linked_somewhere = linked.values().flatten().collect::<BTreeSet<_>>().len();
+    let every = documents.list_matching(&DocumentFilter::default())?;
+    let mut per_type = BTreeMap::new();
+    for document in &every {
+        *per_type.entry(document.file_type()).or_default() += 1;
+    }
     Ok(DocumentCounts {
-        total: linked_somewhere + unlinked,
-        unlinked,
+        total: every.len(),
+        unlinked: every.iter().filter(|d| !d.has_links()).count(),
         per_record,
+        per_type,
     })
 }
 
@@ -276,6 +286,44 @@ pub fn unlink_document(
     document.remove_links_to(link.kind, link.entity_id);
     documents.save(&document)?;
     Ok(document)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LinkChange {
+    pub link: DocumentLink,
+    pub linked: bool,
+}
+
+/// Puts every document on, or takes it off, each record named in `changes`, applied in order. Any
+/// error leaves the run's earlier changes to the caller's transaction to roll back.
+pub fn bulk_link_documents(
+    documents: &mut dyn DocumentRepository,
+    linked: &dyn LinkedEntityLookup,
+    ids: &[DocumentId],
+    changes: &[LinkChange],
+) -> Result<(), AppError> {
+    for change in changes.iter().filter(|change| change.linked) {
+        if !linked.exists(change.link)? {
+            return Err(AppError::UnknownLinkedEntity(change.link));
+        }
+    }
+    for &id in ids {
+        let mut document = documents.get(id)?.ok_or(AppError::DocumentNotFound(id))?;
+        let mut changed = false;
+        for change in changes {
+            let link = change.link;
+            if change.linked {
+                changed |= document.link_to(link);
+            } else if document.is_linked_to(link.kind, link.entity_id) {
+                document.remove_links_to(link.kind, link.entity_id);
+                changed = true;
+            }
+        }
+        if changed {
+            documents.save(&document)?;
+        }
+    }
+    Ok(())
 }
 
 /// Returns the blob address once no remaining document uses it, so the caller can remove the
@@ -806,7 +854,7 @@ mod tests {
 
     fn browse_record(uow: &mut InMemoryUnitOfWork, record: DocumentLink) -> Vec<DocumentId> {
         let query = DocumentQuery {
-            record: Some(record),
+            records: BTreeSet::from([record]),
             ..DocumentQuery::default()
         };
         ids(&browse(uow, query).unwrap().documents)
@@ -970,7 +1018,7 @@ mod tests {
         let unlinked = browse(
             &mut tree.uow,
             DocumentQuery {
-                unlinked_only: true,
+                linked: LinkedState::Unlinked,
                 ..DocumentQuery::default()
             },
         )
@@ -996,10 +1044,10 @@ mod tests {
     #[test]
     fn search_ignores_case_and_matches_wildcards_literally() {
         let mut tree = on_tree();
-        let searched = |uow: &mut InMemoryUnitOfWork, text: &str, record| {
+        let searched = |uow: &mut InMemoryUnitOfWork, text: &str, record: Option<DocumentLink>| {
             let query = DocumentQuery {
                 search: Some(text.into()),
-                record,
+                records: record.into_iter().collect(),
                 ..DocumentQuery::default()
             };
             ids(&browse(uow, query).unwrap().documents)
@@ -1026,20 +1074,28 @@ mod tests {
     }
 
     #[test]
-    fn unlinked_only_with_a_record_is_refused() {
+    fn inv_d16_unlinked_with_a_record_of_any_kind_is_refused() {
         let mut tree = on_tree();
-        let refused = browse(
-            &mut tree.uow,
-            DocumentQuery {
-                unlinked_only: true,
-                record: Some(link(EntityKind::Unit, 1)),
-                ..DocumentQuery::default()
-            },
-        );
-        assert_eq!(
-            refused,
-            Err(AppError::Documents(DocumentsError::UnlinkedWithRecord))
-        );
+        for kind in [
+            EntityKind::Property,
+            EntityKind::Unit,
+            EntityKind::Lease,
+            EntityKind::Tenant,
+        ] {
+            let refused = browse(
+                &mut tree.uow,
+                DocumentQuery {
+                    linked: LinkedState::Unlinked,
+                    records: BTreeSet::from([link(kind, 1)]),
+                    ..DocumentQuery::default()
+                },
+            );
+            assert_eq!(
+                refused,
+                Err(AppError::Documents(DocumentsError::UnlinkedWithRecord)),
+                "{kind:?}"
+            );
+        }
     }
 
     #[test]

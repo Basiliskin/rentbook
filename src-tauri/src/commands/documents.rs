@@ -4,11 +4,11 @@ use std::collections::BTreeMap;
 
 use rentbook_core::application::{address_label, AppError, UnitOfWorkTransaction};
 use rentbook_core::documents::application::{
-    self as use_cases, AttachOutcome, AttachedDocument, DocumentBrowse, DocumentQuery,
-    LinkedEntityLookup, RepositoryLinkedEntities,
+    self as use_cases, AttachOutcome, AttachedDocument, DocumentBrowse, DocumentQuery, LinkChange,
+    LinkedEntityLookup, LinkedState, RepositoryLinkedEntities,
 };
 use rentbook_core::documents::domain::{
-    Document, DocumentFile, DocumentLink, DocumentsError, EntityKind, ViewableKind,
+    Document, DocumentFile, DocumentLink, DocumentsError, EntityKind, FileType, ViewableKind,
     MAX_DOCUMENT_BYTES,
 };
 use rentbook_core::leasing::application::{LeaseRepository, TenantRepository};
@@ -17,7 +17,7 @@ use rentbook_core::properties::application::PropertyRepository;
 use rentbook_core::properties::domain::Property;
 use rentbook_core::shared::{DocumentId, TenantId, UnitId};
 use rentbook_store::SqliteUnitOfWork;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::async_runtime::spawn_blocking;
 use tauri::http::HeaderMap;
 use tauri::ipc::{InvokeBody, Request, Response};
@@ -36,6 +36,8 @@ pub struct DocumentDto {
     pub size: u64,
     pub added_at: String,
     pub viewable_mime: Option<&'static str>,
+    /// `image`, `pdf` or `other`, from the kind sniffed when the file was attached.
+    pub file_type: &'static str,
     pub links: Vec<DocumentLinkDto>,
 }
 
@@ -65,10 +67,21 @@ pub struct BrowseDocumentsDto {
     pub records: Vec<RecordRowDto>,
     pub unlinked_count: usize,
     pub total_count: usize,
+    pub type_counts: TypeCountsDto,
+}
+
+/// How many documents there are of each type, ignoring the search and every filter.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TypeCountsDto {
+    pub image: usize,
+    pub pdf: usize,
+    pub other: usize,
 }
 
 /// One row of the record filter. `depth` nests units under their property and leases under
-/// their unit; `count` is how many documents choosing this row lists.
+/// their unit; `count` is how many documents choosing this row lists. `parent_label` names the
+/// property a unit is in and the unit a lease is on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecordRowDto {
@@ -77,6 +90,35 @@ pub struct RecordRowDto {
     pub label: String,
     pub depth: u8,
     pub count: usize,
+    pub parent_label: Option<String>,
+}
+
+/// Which documents the Documents page lists. Ticked records of one kind widen the list and
+/// different kinds narrow it; no file type ticked lists every type. `linked_state` is `all`,
+/// `linked` or `unlinked`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BrowseFilterInput {
+    pub search: Option<String>,
+    pub linked_state: String,
+    pub records: Vec<RecordInput>,
+    pub file_types: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordInput {
+    pub kind: String,
+    pub id: i64,
+}
+
+/// Puts the documents on the record (`link`) or takes them off it.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkChangeInput {
+    pub kind: String,
+    pub entity_id: u64,
+    pub link: bool,
 }
 
 /// A file as it arrived over IPC: the raw bytes and the headers describing them. Without a
@@ -116,17 +158,12 @@ pub async fn list_documents(
 #[tauri::command]
 pub async fn browse_documents(
     session: State<'_, Arc<Session>>,
-    search: Option<String>,
-    unlinked_only: bool,
-    record_kind: Option<String>,
-    record_id: Option<i64>,
+    filter: BrowseFilterInput,
 ) -> Result<BrowseDocumentsDto, CommandError> {
     let session = Arc::clone(&session);
-    spawn_blocking(move || {
-        browse_documents_in(&session, search, unlinked_only, record_kind, record_id)
-    })
-    .await
-    .map_err(join_failed)?
+    spawn_blocking(move || browse_documents_in(&session, filter))
+        .await
+        .map_err(join_failed)?
 }
 
 #[tauri::command]
@@ -150,6 +187,18 @@ pub async fn link_document(
 ) -> Result<DocumentDto, CommandError> {
     let session = Arc::clone(&session);
     spawn_blocking(move || link_document_in(&session, document_id, &kind, entity_id))
+        .await
+        .map_err(join_failed)?
+}
+
+#[tauri::command]
+pub async fn bulk_link_documents(
+    session: State<'_, Arc<Session>>,
+    document_ids: Vec<u64>,
+    changes: Vec<LinkChangeInput>,
+) -> Result<(), CommandError> {
+    let session = Arc::clone(&session);
+    spawn_blocking(move || bulk_link_documents_in(&session, &document_ids, &changes))
         .await
         .map_err(join_failed)?
 }
@@ -291,16 +340,9 @@ pub fn list_documents_in(
 
 pub fn browse_documents_in(
     session: &Session,
-    search: Option<String>,
-    unlinked_only: bool,
-    record_kind: Option<String>,
-    record_id: Option<i64>,
+    filter: BrowseFilterInput,
 ) -> Result<BrowseDocumentsDto, CommandError> {
-    let query = DocumentQuery {
-        search,
-        unlinked_only,
-        record: record_filter(record_kind.as_deref(), record_id)?,
-    };
+    let query = document_query(filter)?;
     session.with_store(|store, _| {
         on_documents(store, |tx| {
             let (documents, properties, leases, tenants) = tx.documents();
@@ -316,26 +358,69 @@ pub fn browse_documents_in(
                 records: record_rows(&browse, &records),
                 unlinked_count: browse.counts.unlinked,
                 total_count: browse.counts.total,
+                type_counts: TypeCountsDto {
+                    image: browse.counts.of_type(FileType::Image),
+                    pdf: browse.counts.of_type(FileType::Pdf),
+                    other: browse.counts.of_type(FileType::Other),
+                },
             })
         })
     })
 }
 
-fn record_filter(
-    kind: Option<&str>,
-    id: Option<i64>,
-) -> Result<Option<DocumentLink>, CommandError> {
-    match (kind, id) {
-        (None, None) => Ok(None),
-        (Some(kind), Some(id)) => Ok(Some(DocumentLink {
-            kind: EntityKind::parse(kind).map_err(AppError::from)?,
-            entity_id: u64::try_from(id)
-                .map_err(|_| CommandError::validation("that record id is not valid"))?,
-        })),
+fn document_query(filter: BrowseFilterInput) -> Result<DocumentQuery, CommandError> {
+    Ok(DocumentQuery {
+        search: filter.search,
+        linked: linked_state(&filter.linked_state)?,
+        records: filter
+            .records
+            .iter()
+            .map(record_link)
+            .collect::<Result<_, _>>()?,
+        file_types: filter
+            .file_types
+            .iter()
+            .map(|text| file_type(text))
+            .collect::<Result<_, _>>()?,
+    })
+}
+
+fn linked_state(text: &str) -> Result<LinkedState, CommandError> {
+    match text {
+        "all" => Ok(LinkedState::All),
+        "linked" => Ok(LinkedState::Linked),
+        "unlinked" => Ok(LinkedState::Unlinked),
         _ => Err(CommandError::validation(
-            "a record filter needs both its kind and its id",
+            "choose all, linked or unlinked files",
         )),
     }
+}
+
+fn file_type(text: &str) -> Result<FileType, CommandError> {
+    match text {
+        "image" => Ok(FileType::Image),
+        "pdf" => Ok(FileType::Pdf),
+        "other" => Ok(FileType::Other),
+        _ => Err(CommandError::validation(
+            "that file type is not one the app knows",
+        )),
+    }
+}
+
+fn file_type_text(file_type: FileType) -> &'static str {
+    match file_type {
+        FileType::Image => "image",
+        FileType::Pdf => "pdf",
+        FileType::Other => "other",
+    }
+}
+
+fn record_link(record: &RecordInput) -> Result<DocumentLink, CommandError> {
+    Ok(DocumentLink {
+        kind: EntityKind::parse(&record.kind).map_err(AppError::from)?,
+        entity_id: u64::try_from(record.id)
+            .map_err(|_| CommandError::validation("that record id is not valid"))?,
+    })
 }
 
 /// Every record a document can be filed against, in display order: properties by id, leases
@@ -413,37 +498,53 @@ impl Records {
 /// tenant.
 fn record_rows(browse: &DocumentBrowse, records: &Records) -> Vec<RecordRowDto> {
     let names = records.tenant_names();
-    let row = |kind: EntityKind, id: u64, label: String, depth: u8| RecordRowDto {
-        kind: kind.as_text(),
-        id,
-        label,
-        depth,
-        count: browse.counts.of(DocumentLink {
-            kind,
-            entity_id: id,
-        }),
+    let row = |kind: EntityKind, id: u64, label: String, depth: u8, parent_label: Option<&str>| {
+        RecordRowDto {
+            kind: kind.as_text(),
+            id,
+            label,
+            depth,
+            count: browse.counts.of(DocumentLink {
+                kind,
+                entity_id: id,
+            }),
+            parent_label: parent_label.map(str::to_owned),
+        }
     };
 
     let mut rows = Vec::new();
     for property in &records.properties {
         let address = address_label(property.address());
-        rows.push(row(EntityKind::Property, property.id().raw(), address, 0));
+        rows.push(row(
+            EntityKind::Property,
+            property.id().raw(),
+            address.clone(),
+            0,
+            None,
+        ));
         for unit in property.units() {
             rows.push(row(
                 EntityKind::Unit,
                 unit.id().raw(),
                 unit.label().to_owned(),
                 1,
+                Some(&address),
             ));
             for lease in records.leases_on(unit.id()) {
                 let label = lease_label(unit.label(), lease, &names);
-                rows.push(row(EntityKind::Lease, lease.id().raw(), label, 2));
+                rows.push(row(
+                    EntityKind::Lease,
+                    lease.id().raw(),
+                    label,
+                    2,
+                    Some(unit.label()),
+                ));
             }
         }
     }
     for tenant in &records.tenants {
         let label = tenant.display_name().to_owned();
-        rows.push(row(EntityKind::Tenant, tenant.id().raw(), label, 0));
+        rows.push(row(EntityKind::Tenant, tenant.id().raw(), label, 0, None));
     }
     rows
 }
@@ -505,6 +606,43 @@ pub fn link_document_in(
     })
 }
 
+/// Either every change lands or, on the first refusal, none does.
+pub fn bulk_link_documents_in(
+    session: &Session,
+    document_ids: &[u64],
+    changes: &[LinkChangeInput],
+) -> Result<(), CommandError> {
+    let ids: Vec<_> = document_ids
+        .iter()
+        .copied()
+        .map(DocumentId::from_raw)
+        .collect();
+    let changes = changes
+        .iter()
+        .map(|change| {
+            Ok(LinkChange {
+                link: DocumentLink {
+                    kind: EntityKind::parse(&change.kind)?,
+                    entity_id: change.entity_id,
+                },
+                linked: change.link,
+            })
+        })
+        .collect::<Result<Vec<_>, DocumentsError>>()
+        .map_err(AppError::from)?;
+    session.with_store(|store, _| {
+        on_documents(store, |tx| {
+            let (documents, properties, leases, tenants) = tx.documents();
+            let linked = RepositoryLinkedEntities {
+                properties,
+                leases,
+                tenants,
+            };
+            use_cases::bulk_link_documents(documents, &linked, &ids, &changes)
+        })
+    })
+}
+
 pub fn unlink_document_in(
     session: &Session,
     document_id: u64,
@@ -557,6 +695,7 @@ fn document_row(document: &Document, labels: &BTreeMap<DocumentLink, String>) ->
         size: document.size(),
         added_at: iso_date(document.added_at()),
         viewable_mime: document.viewable_kind().map(ViewableKind::mime),
+        file_type: file_type_text(document.file_type()),
         links: links
             .into_iter()
             .map(|link| DocumentLinkDto {

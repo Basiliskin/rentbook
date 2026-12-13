@@ -3,9 +3,10 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use rentbook_app_lib::commands::documents::{
-    attach_document_in, browse_documents_in, delete_document_in, link_document_in,
-    list_documents_in, read_upload, unlink_document_in, view_document_in, AttachedDocumentDto,
-    BrowseDocumentsDto, DocumentDto, Upload,
+    attach_document_in, browse_documents_in, bulk_link_documents_in, delete_document_in,
+    link_document_in, list_documents_in, read_upload, unlink_document_in, view_document_in,
+    AttachedDocumentDto, BrowseDocumentsDto, BrowseFilterInput, DocumentDto, LinkChangeInput,
+    RecordInput, Upload,
 };
 use rentbook_app_lib::commands::leases::{
     discard_lease_in, draft_lease_in, sign_lease_in, LeaseTerms,
@@ -382,6 +383,7 @@ fn the_list_has_the_keys_the_ui_reads() {
         keys,
         [
             "addedAt",
+            "fileType",
             "id",
             "links",
             "originalName",
@@ -395,6 +397,8 @@ fn the_list_has_the_keys_the_ui_reads() {
     );
     assert_eq!(rows[0]["viewableMime"], json!(null));
     assert_eq!(rows[1]["viewableMime"], json!("application/pdf"));
+    assert_eq!(rows[0]["fileType"], json!("other"));
+    assert_eq!(rows[1]["fileType"], json!("pdf"));
 }
 
 #[test]
@@ -408,7 +412,7 @@ fn inv_s19_the_same_file_attached_twice_is_stored_once() {
     assert_eq!(listed(&profile, "tenant", tenant), vec![first]);
     assert_eq!(listed(&profile, "property", property), vec![first]);
     assert_eq!(
-        ids_of(&browse(&profile, None, false, None).unwrap()),
+        ids_of(&browse(&profile, every_file()).unwrap()),
         vec![first]
     );
     assert_eq!(profile.blob_files().len(), 1);
@@ -579,7 +583,7 @@ fn a_record_upload_of_already_stored_bytes_still_succeeds() {
         .unwrap()
         .document_id;
     assert_eq!(
-        ids_of(&browse(&profile, None, true, None).unwrap()),
+        ids_of(&browse(&profile, unlinked_files()).unwrap()),
         vec![first]
     );
 
@@ -587,7 +591,7 @@ fn a_record_upload_of_already_stored_bytes_still_succeeds() {
 
     assert_eq!(filed, attached(first, "lease.pdf", "linked"));
     assert_eq!(listed(&profile, "tenant", tenant), vec![first]);
-    assert!(browse(&profile, None, true, None)
+    assert!(browse(&profile, unlinked_files())
         .unwrap()
         .documents
         .is_empty());
@@ -657,7 +661,7 @@ fn inv_d12_one_stored_document_is_linked_to_every_kind_of_record_without_a_copy(
     let document = attach_document_in(&profile.session, unlinked("insurance.pdf", PDF))
         .unwrap()
         .document_id;
-    let before = browse(&profile, None, false, None).unwrap();
+    let before = browse(&profile, every_file()).unwrap();
     let records = [
         ("property", r.empty_property),
         ("unit", r.flat_one),
@@ -674,7 +678,7 @@ fn inv_d12_one_stored_document_is_linked_to_every_kind_of_record_without_a_copy(
         }
     }
 
-    let after = browse(&profile, None, false, None).unwrap();
+    let after = browse(&profile, every_file()).unwrap();
     assert_eq!(after.total_count, before.total_count);
     assert_eq!(after.unlinked_count, before.unlinked_count - 1);
     assert_eq!(profile.blob_files().len(), files + 1);
@@ -753,7 +757,7 @@ fn inv_d11_unlinking_the_last_record_leaves_an_unlinked_document() {
 
     unlink_document_in(&profile.session, id, "tenant", tenant).unwrap();
 
-    let unlinked = browse(&profile, None, true, None).unwrap();
+    let unlinked = browse(&profile, unlinked_files()).unwrap();
     assert_eq!(ids_of(&unlinked), vec![id]);
     assert_eq!(profile.blob_files().len(), 1);
     assert_eq!(view_document_in(&profile.session, id).unwrap(), PDF);
@@ -837,7 +841,7 @@ fn inv_d5_discarding_a_draft_lease_keeps_its_documents_unlinked_and_readable() {
     discard_lease_in(&profile.session, lease).unwrap();
 
     assert!(listed(&profile, "lease", lease).is_empty());
-    let unlinked = browse(&profile, None, true, None).unwrap();
+    let unlinked = browse(&profile, unlinked_files()).unwrap();
     assert_eq!(ids_of(&unlinked), vec![contract]);
     assert_eq!(profile.blob_files().len(), 1);
     assert_eq!(view_document_in(&profile.session, contract).unwrap(), PDF);
@@ -855,7 +859,7 @@ fn inv_d5_a_later_lease_reusing_the_id_starts_without_documents() {
 
     assert_eq!(next, lease);
     assert!(listed(&profile, "lease", next).is_empty());
-    let unlinked = browse(&profile, None, true, None).unwrap();
+    let unlinked = browse(&profile, unlinked_files()).unwrap();
     assert_eq!(ids_of(&unlinked), sorted(vec![contract, photo]));
     assert_eq!(view_document_in(&profile.session, contract).unwrap(), PDF);
     assert_eq!(view_document_in(&profile.session, photo).unwrap(), PNG);
@@ -959,6 +963,7 @@ struct Records {
     flat_one: u64,
     first_lease: u64,
     renewal: u64,
+    second_property: u64,
     empty_property: u64,
     ana: u64,
     deed: u64,
@@ -1053,6 +1058,7 @@ fn filed_records(profile: &Profile) -> Records {
         flat_one,
         first_lease,
         renewal,
+        second_property,
         empty_property,
         ana,
         deed: file_on(profile, EntityKind::Property, first_property, "deed.pdf"),
@@ -1068,17 +1074,46 @@ fn filed_records(profile: &Profile) -> Records {
 
 fn browse(
     profile: &Profile,
-    search: Option<&str>,
-    unlinked_only: bool,
-    record: Option<(&str, i64)>,
+    filter: BrowseFilterInput,
 ) -> Result<BrowseDocumentsDto, CommandError> {
-    browse_documents_in(
-        &profile.session,
-        search.map(str::to_owned),
-        unlinked_only,
-        record.map(|(kind, _)| kind.to_owned()),
-        record.map(|(_, id)| id),
-    )
+    browse_documents_in(&profile.session, filter)
+}
+
+fn every_file() -> BrowseFilterInput {
+    BrowseFilterInput {
+        search: None,
+        linked_state: "all".to_owned(),
+        records: Vec::new(),
+        file_types: Vec::new(),
+    }
+}
+
+fn unlinked_files() -> BrowseFilterInput {
+    BrowseFilterInput {
+        linked_state: "unlinked".to_owned(),
+        ..every_file()
+    }
+}
+
+fn searching(text: &str) -> BrowseFilterInput {
+    BrowseFilterInput {
+        search: Some(text.to_owned()),
+        ..every_file()
+    }
+}
+
+fn record(kind: &str, id: u64) -> RecordInput {
+    RecordInput {
+        kind: kind.to_owned(),
+        id: i64::try_from(id).unwrap(),
+    }
+}
+
+fn ticking(records: Vec<RecordInput>) -> BrowseFilterInput {
+    BrowseFilterInput {
+        records,
+        ..every_file()
+    }
 }
 
 fn ids_of(browse: &BrowseDocumentsDto) -> Vec<u64> {
@@ -1096,8 +1131,8 @@ fn sorted(mut ids: Vec<u64>) -> Vec<u64> {
     ids
 }
 
-fn on(kind: &str, id: u64) -> Option<(&str, i64)> {
-    Some((kind, i64::try_from(id).unwrap()))
+fn on(kind: &str, id: u64) -> BrowseFilterInput {
+    ticking(vec![record(kind, id)])
 }
 
 #[test]
@@ -1105,7 +1140,7 @@ fn inv_d8_browsing_a_property_lists_its_units_and_leases_documents() {
     let profile = open_profile();
     let r = filed_records(&profile);
 
-    let found = browse(&profile, None, false, on("property", r.first_property)).unwrap();
+    let found = browse(&profile, on("property", r.first_property)).unwrap();
 
     assert_eq!(
         ids_of(&found),
@@ -1118,7 +1153,7 @@ fn inv_d9_browsing_a_unit_lists_its_leases_documents_but_not_its_property() {
     let profile = open_profile();
     let r = filed_records(&profile);
 
-    let found = browse(&profile, None, false, on("unit", r.flat_one)).unwrap();
+    let found = browse(&profile, on("unit", r.flat_one)).unwrap();
 
     assert_eq!(ids_of(&found), sorted(vec![r.manual, r.signed_lease]));
 }
@@ -1128,7 +1163,7 @@ fn inv_d9_browsing_a_tenant_lists_only_documents_filed_on_the_tenant() {
     let profile = open_profile();
     let r = filed_records(&profile);
 
-    let found = browse(&profile, None, false, on("tenant", r.ana)).unwrap();
+    let found = browse(&profile, on("tenant", r.ana)).unwrap();
 
     assert_eq!(ids_of(&found), vec![r.id_scan]);
 }
@@ -1138,14 +1173,15 @@ fn the_search_matches_file_names_ignoring_case() {
     let profile = open_profile();
     let r = filed_records(&profile);
 
-    let found = browse(&profile, Some("lease"), false, None).unwrap();
+    let found = browse(&profile, searching("lease")).unwrap();
     assert_eq!(ids_of(&found), sorted(vec![r.signed_lease, r.other_lease]));
 
     let within = browse(
         &profile,
-        Some("MANUAL"),
-        false,
-        on("property", r.first_property),
+        BrowseFilterInput {
+            search: Some("MANUAL".to_owned()),
+            ..on("property", r.first_property)
+        },
     )
     .unwrap();
     assert_eq!(ids_of(&within), vec![r.manual]);
@@ -1156,7 +1192,7 @@ fn unlinked_only_lists_documents_on_no_record() {
     let profile = open_profile();
     let r = filed_records(&profile);
 
-    let found = browse(&profile, None, true, None).unwrap();
+    let found = browse(&profile, unlinked_files()).unwrap();
 
     assert_eq!(ids_of(&found), vec![r.receipt]);
     assert_eq!(found.unlinked_count, 1);
@@ -1168,18 +1204,18 @@ fn inv_d10_every_count_is_what_choosing_that_record_lists() {
     let profile = open_profile();
     let r = filed_records(&profile);
 
-    let all = browse(&profile, Some("nothing matches this"), false, None).unwrap();
+    let all = browse(&profile, searching("nothing matches this")).unwrap();
     assert!(all.documents.is_empty());
     assert_eq!(
         all.total_count,
-        browse(&profile, None, false, None).unwrap().documents.len()
+        browse(&profile, every_file()).unwrap().documents.len()
     );
     assert_eq!(
         all.unlinked_count,
-        browse(&profile, None, true, None).unwrap().documents.len()
+        browse(&profile, unlinked_files()).unwrap().documents.len()
     );
     for row in &all.records {
-        let chosen = browse(&profile, None, false, on(row.kind, row.id)).unwrap();
+        let chosen = browse(&profile, on(row.kind, row.id)).unwrap();
         assert_eq!(row.count, chosen.documents.len(), "{} {}", row.kind, row.id);
     }
 
@@ -1201,27 +1237,50 @@ fn records_nest_units_under_properties_and_leases_under_units_then_tenants() {
     let profile = open_profile();
     filed_records(&profile);
 
-    let found = browse(&profile, None, false, None).unwrap();
-    let shape: Vec<(&str, u8, &str)> = found
+    let found = browse(&profile, every_file()).unwrap();
+    let shape: Vec<(&str, u8, &str, Option<&str>)> = found
         .records
         .iter()
-        .map(|row| (row.kind, row.depth, row.label.as_str()))
+        .map(|row| {
+            (
+                row.kind,
+                row.depth,
+                row.label.as_str(),
+                row.parent_label.as_deref(),
+            )
+        })
         .collect();
 
+    let alder = Some("Alder Invented Rd 4, Haifa");
     assert_eq!(
         shape,
         [
-            ("property", 0, "Alder Invented Rd 4, Haifa"),
-            ("unit", 1, "Flat 1"),
-            ("lease", 2, "Flat 1 — Ana Invented — from 2026-06-01"),
-            ("lease", 2, "Flat 1 — Ana Invented — from 2027-06-01"),
-            ("unit", 1, "Flat 2"),
-            ("property", 0, "Birch Invented Rd 4, Haifa"),
-            ("unit", 1, "Flat A"),
-            ("lease", 2, "Flat A — Ben Invented — from 2026-07-01"),
-            ("property", 0, "Cedar Invented Rd 4, Haifa"),
-            ("tenant", 0, "Ana Invented"),
-            ("tenant", 0, "Ben Invented"),
+            ("property", 0, "Alder Invented Rd 4, Haifa", None),
+            ("unit", 1, "Flat 1", alder),
+            (
+                "lease",
+                2,
+                "Flat 1 — Ana Invented — from 2026-06-01",
+                Some("Flat 1")
+            ),
+            (
+                "lease",
+                2,
+                "Flat 1 — Ana Invented — from 2027-06-01",
+                Some("Flat 1")
+            ),
+            ("unit", 1, "Flat 2", alder),
+            ("property", 0, "Birch Invented Rd 4, Haifa", None),
+            ("unit", 1, "Flat A", Some("Birch Invented Rd 4, Haifa")),
+            (
+                "lease",
+                2,
+                "Flat A — Ben Invented — from 2026-07-01",
+                Some("Flat A")
+            ),
+            ("property", 0, "Cedar Invented Rd 4, Haifa", None),
+            ("tenant", 0, "Ana Invented", None),
+            ("tenant", 0, "Ben Invented", None),
         ]
     );
 }
@@ -1230,40 +1289,186 @@ fn records_nest_units_under_properties_and_leases_under_units_then_tenants() {
 fn a_record_filter_that_cannot_be_followed_is_refused_as_validation() {
     let profile = open_profile();
     let r = filed_records(&profile);
-    let id = i64::try_from(r.first_property).unwrap();
-    let refused = |result| kind(result);
+    let refused = |filter| kind(browse(&profile, filter));
 
     assert_eq!(
-        refused(browse(&profile, None, true, Some(("property", id)))),
+        refused(on("vendor", r.first_property)),
         ErrorKind::Validation
     );
     assert_eq!(
-        refused(browse_documents_in(
-            &profile.session,
-            None,
-            false,
-            Some("property".into()),
-            None
-        )),
+        refused(ticking(vec![RecordInput {
+            kind: "property".to_owned(),
+            id: -1,
+        }])),
         ErrorKind::Validation
     );
     assert_eq!(
-        refused(browse_documents_in(
-            &profile.session,
-            None,
-            false,
-            None,
-            Some(id)
-        )),
+        refused(BrowseFilterInput {
+            linked_state: "some".to_owned(),
+            ..every_file()
+        }),
         ErrorKind::Validation
     );
     assert_eq!(
-        refused(browse(&profile, None, false, Some(("vendor", id)))),
+        refused(BrowseFilterInput {
+            file_types: vec!["video".to_owned()],
+            ..every_file()
+        }),
         ErrorKind::Validation
     );
+}
+
+#[test]
+fn the_filter_arrives_as_one_camel_case_object() {
+    let filter: BrowseFilterInput = serde_json::from_value(json!({
+        "search": null,
+        "linkedState": "linked",
+        "records": [{ "kind": "unit", "id": 3 }],
+        "fileTypes": ["pdf", "image"],
+    }))
+    .unwrap();
+
     assert_eq!(
-        refused(browse(&profile, None, false, Some(("property", -1)))),
-        ErrorKind::Validation
+        filter,
+        BrowseFilterInput {
+            linked_state: "linked".to_owned(),
+            records: vec![record("unit", 3)],
+            file_types: vec!["pdf".to_owned(), "image".to_owned()],
+            ..every_file()
+        }
+    );
+}
+
+#[test]
+fn inv_d14_records_of_one_kind_widen_the_list_and_different_kinds_narrow_it() {
+    let profile = open_profile();
+    let r = filed_records(&profile);
+    link_document_in(&profile.session, r.manual, "tenant", r.ana).unwrap();
+
+    let both_properties = browse(
+        &profile,
+        ticking(vec![
+            record("property", r.first_property),
+            record("property", r.second_property),
+        ]),
+    )
+    .unwrap();
+    assert_eq!(
+        ids_of(&both_properties),
+        sorted(vec![r.deed, r.manual, r.signed_lease, r.other_lease])
+    );
+
+    let property_and_tenant = browse(
+        &profile,
+        ticking(vec![
+            record("property", r.first_property),
+            record("tenant", r.ana),
+        ]),
+    )
+    .unwrap();
+    assert_eq!(ids_of(&property_and_tenant), vec![r.manual]);
+
+    let unit_and_lease = browse(
+        &profile,
+        ticking(vec![
+            record("unit", r.flat_one),
+            record("lease", r.first_lease),
+        ]),
+    )
+    .unwrap();
+    assert_eq!(ids_of(&unit_and_lease), vec![r.signed_lease]);
+}
+
+#[test]
+fn inv_d15_the_type_filter_lists_only_ticked_types_and_counts_every_type() {
+    let profile = open_profile();
+    let r = filed_records(&profile);
+    let photo = attach_document_in(&profile.session, unlinked("meter.png", PNG))
+        .unwrap()
+        .document_id;
+    let scan = attach_document_in(
+        &profile.session,
+        upload(EntityKind::Property, r.first_property, "survey.pdf", PDF),
+    )
+    .unwrap()
+    .document_id;
+    let of_types = |types: &[&str]| BrowseFilterInput {
+        file_types: types.iter().map(|text| (*text).to_owned()).collect(),
+        ..every_file()
+    };
+
+    let images = browse(&profile, of_types(&["image"])).unwrap();
+    assert_eq!(ids_of(&images), vec![photo]);
+    let images_and_pdfs = browse(&profile, of_types(&["image", "pdf"])).unwrap();
+    assert_eq!(ids_of(&images_and_pdfs), sorted(vec![photo, scan]));
+    let others = browse(&profile, of_types(&["other"])).unwrap();
+    assert_eq!(
+        ids_of(&others),
+        sorted(vec![
+            r.deed,
+            r.manual,
+            r.signed_lease,
+            r.other_lease,
+            r.id_scan,
+            r.receipt
+        ])
+    );
+
+    for result in [&images, &images_and_pdfs, &others] {
+        assert_eq!(result.type_counts.image, 1);
+        assert_eq!(result.type_counts.pdf, 1);
+        assert_eq!(result.type_counts.other, 6);
+    }
+    let type_of = |id: u64| {
+        images_and_pdfs
+            .documents
+            .iter()
+            .chain(&others.documents)
+            .find(|document| document.id == id)
+            .unwrap()
+            .file_type
+    };
+    assert_eq!(type_of(photo), "image");
+    assert_eq!(type_of(scan), "pdf");
+    assert_eq!(type_of(r.deed), "other");
+}
+
+#[test]
+fn inv_d16_linked_only_lists_filed_documents_and_unlinked_refuses_a_record() {
+    let profile = open_profile();
+    let r = filed_records(&profile);
+
+    let linked = browse(
+        &profile,
+        BrowseFilterInput {
+            linked_state: "linked".to_owned(),
+            ..every_file()
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        ids_of(&linked),
+        sorted(vec![
+            r.deed,
+            r.manual,
+            r.signed_lease,
+            r.other_lease,
+            r.id_scan
+        ])
+    );
+
+    let refusal = browse(
+        &profile,
+        BrowseFilterInput {
+            records: vec![record("property", r.first_property)],
+            ..unlinked_files()
+        },
+    )
+    .unwrap_err();
+    assert_eq!(refusal.kind, ErrorKind::Validation);
+    assert_eq!(
+        refusal.message,
+        "choose either unlinked files or a record, not both"
     );
 }
 
@@ -1273,7 +1478,7 @@ fn a_record_that_is_not_on_file_lists_nothing() {
     filed_records(&profile);
 
     for kind in ["property", "unit", "lease", "tenant"] {
-        let found = browse(&profile, None, false, Some((kind, 999))).unwrap();
+        let found = browse(&profile, on(kind, 999)).unwrap();
         assert!(found.documents.is_empty(), "{kind}");
         assert!(!found.records.iter().any(|row| row.id == 999));
     }
@@ -1285,8 +1490,7 @@ fn the_browse_result_has_the_keys_the_ui_reads() {
     let r = filed_records(&profile);
 
     let found =
-        serde_json::to_value(browse(&profile, None, false, on("lease", r.first_lease)).unwrap())
-            .unwrap();
+        serde_json::to_value(browse(&profile, on("lease", r.first_lease)).unwrap()).unwrap();
     let keys = |value: &serde_json::Value| {
         let mut keys: Vec<String> = value.as_object().unwrap().keys().cloned().collect();
         keys.sort_unstable();
@@ -1295,16 +1499,24 @@ fn the_browse_result_has_the_keys_the_ui_reads() {
 
     assert_eq!(
         keys(&found),
-        ["documents", "records", "totalCount", "unlinkedCount"]
+        [
+            "documents",
+            "records",
+            "totalCount",
+            "typeCounts",
+            "unlinkedCount"
+        ]
     );
+    assert_eq!(keys(&found["typeCounts"]), ["image", "other", "pdf"]);
     assert_eq!(
         keys(&found["records"][0]),
-        ["count", "depth", "id", "kind", "label"]
+        ["count", "depth", "id", "kind", "label", "parentLabel"]
     );
     assert_eq!(
         keys(&found["documents"][0]),
         [
             "addedAt",
+            "fileType",
             "id",
             "links",
             "originalName",
@@ -1312,6 +1524,7 @@ fn the_browse_result_has_the_keys_the_ui_reads() {
             "viewableMime"
         ]
     );
+    assert_eq!(found["documents"][0]["fileType"], json!("other"));
     assert_eq!(
         keys(&found["documents"][0]["links"][0]),
         ["id", "kind", "label"]
@@ -1357,7 +1570,7 @@ fn unit_and_lease_links_are_named_with_their_property_address() {
         link_document_in(session, id, kind, record).unwrap();
     }
 
-    let found = browse(&profile, None, false, None).unwrap();
+    let found = browse(&profile, every_file()).unwrap();
     assert_eq!(
         link_labels(&found.documents[0]),
         [
@@ -1394,7 +1607,7 @@ fn every_command_returns_the_same_links_for_a_document() {
         with_id(list_documents_in(session, "tenant", r.ana).unwrap()),
         linked
     );
-    let filtered = browse(&profile, None, false, on("property", r.empty_property)).unwrap();
+    let filtered = browse(&profile, on("property", r.empty_property)).unwrap();
     assert_eq!(with_id(filtered.documents), linked);
 
     let unlinked = unlink_document_in(session, r.id_scan, "tenant", r.ana).unwrap();
@@ -1403,7 +1616,7 @@ fn every_command_returns_the_same_links_for_a_document() {
         with_id(list_documents_in(session, "unit", r.flat_one).unwrap()),
         unlinked
     );
-    let all = browse(&profile, None, false, None).unwrap();
+    let all = browse(&profile, every_file()).unwrap();
     assert_eq!(with_id(all.documents), unlinked);
 }
 
@@ -1419,7 +1632,7 @@ fn a_link_to_a_missing_record_is_named_plainly_and_the_list_still_loads() {
     also_file_under(&profile, id, EntityKind::Tenant, 404);
 
     let listed = list_documents_in(&profile.session, "tenant", tenant).unwrap();
-    let found = browse(&profile, None, false, None).unwrap();
+    let found = browse(&profile, every_file()).unwrap();
 
     for documents in [&listed, &found.documents] {
         assert_eq!(documents.len(), 2);
@@ -1436,4 +1649,119 @@ fn a_link_to_a_missing_record_is_named_plainly_and_the_list_still_loads() {
         );
         assert!(documents.iter().any(|document| document.id == other));
     }
+}
+
+fn change(kind: &str, entity_id: u64, link: bool) -> LinkChangeInput {
+    LinkChangeInput {
+        kind: kind.to_owned(),
+        entity_id,
+        link,
+    }
+}
+
+fn sorted_listing(profile: &Profile, kind: &str, id: u64) -> Vec<u64> {
+    let mut ids = listed(profile, kind, id);
+    ids.sort_unstable();
+    ids
+}
+
+#[test]
+fn inv_d17_bulk_linking_links_and_unlinks_every_document_at_once() {
+    let profile = open_profile();
+    let tenant = tenant(&profile.session);
+    let property = property(&profile.session);
+    let on_tenant = attach(&profile, EntityKind::Tenant, tenant, PDF);
+    let on_property = attach(&profile, EntityKind::Property, property, PNG);
+    let loose = attach_document_in(&profile.session, unlinked("notes.txt", TEXT))
+        .unwrap()
+        .document_id;
+    let everything = [on_tenant, on_property, loose];
+
+    bulk_link_documents_in(
+        &profile.session,
+        &everything,
+        &[
+            change("property", property, true),
+            change("tenant", tenant, false),
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        sorted_listing(&profile, "property", property),
+        everything.to_vec()
+    );
+    assert!(listed(&profile, "tenant", tenant).is_empty());
+    assert_eq!(link_count(&profile), 3);
+
+    let before = browse(&profile, every_file()).unwrap().documents;
+    bulk_link_documents_in(
+        &profile.session,
+        &everything,
+        &[
+            change("property", property, true),
+            change("tenant", tenant, false),
+        ],
+    )
+    .unwrap();
+    assert_eq!(browse(&profile, every_file()).unwrap().documents, before);
+    assert_eq!(link_count(&profile), 3);
+}
+
+#[test]
+fn inv_d17_a_refused_batch_changes_no_document() {
+    let profile = open_profile();
+    let tenant = tenant(&profile.session);
+    let property = property(&profile.session);
+    let first = attach(&profile, EntityKind::Tenant, tenant, PDF);
+    let second = attach(&profile, EntityKind::Property, property, PNG);
+    let before = (
+        browse(&profile, every_file()).unwrap().documents,
+        listed(&profile, "tenant", tenant),
+        listed(&profile, "property", property),
+    );
+    let bulk = |ids: &[u64], changes: &[LinkChangeInput]| {
+        bulk_link_documents_in(&profile.session, ids, changes)
+    };
+    let link_both = [
+        change("property", property, true),
+        change("tenant", tenant, true),
+    ];
+
+    assert_eq!(
+        kind(bulk(&[first, 404, second], &link_both)),
+        ErrorKind::DocumentNotFound
+    );
+    assert_eq!(
+        kind(bulk(&[first, second, 404], &link_both)),
+        ErrorKind::DocumentNotFound
+    );
+    assert_eq!(
+        kind(bulk(
+            &[first, second],
+            &[
+                change("tenant", tenant, true),
+                change("property", 404, true)
+            ]
+        )),
+        ErrorKind::UnknownLinkedEntity
+    );
+    assert_eq!(
+        kind(bulk(
+            &[first, second],
+            &[
+                change("tenant", tenant, true),
+                change("vendor", tenant, true)
+            ]
+        )),
+        ErrorKind::Validation
+    );
+
+    assert_eq!(
+        (
+            browse(&profile, every_file()).unwrap().documents,
+            listed(&profile, "tenant", tenant),
+            listed(&profile, "property", property),
+        ),
+        before
+    );
 }
