@@ -89,6 +89,42 @@ fn unpinned_dependencies_fail_whatever_the_heading_spelling() {
             "[ dev_dependencies . x ]\nversion = \"^1\"\n",
             2,
         ),
+        ("dotted key at the top", "dependencies.x = \"1\"\n", 1),
+        (
+            "dotted key under [package]",
+            "[package]\nname = \"a\"\ndependencies.x = \"1\"\n",
+            3,
+        ),
+        (
+            "dotted target key under [target]",
+            "[target]\n'cfg(unix)'.dependencies.x = \"1\"\n",
+            2,
+        ),
+        (
+            "dotted key under a target heading",
+            "[target.'cfg(unix)']\ndev_dependencies.x = { version = \"^1\" }\n",
+            2,
+        ),
+        (
+            "dotted key under [workspace] after an array",
+            "[workspace]\nmembers = [\n  \"a\",\n]\ndependencies.x = \"1\"\n",
+            5,
+        ),
+        (
+            "dotted version key",
+            " dependencies . x . version = \"1\"\n",
+            1,
+        ),
+        (
+            "dotted keys with no version",
+            "dependencies.x.features = [\"a\"]\n",
+            1,
+        ),
+        (
+            "a whole dependency table inline",
+            "[target.'cfg(unix)']\ndependencies = { x = \"1\" }\n",
+            2,
+        ),
         (
             "workspace table",
             "[ workspace . dependencies ]\nx = \"1\"\n",
@@ -137,6 +173,12 @@ tempfile = \"=3.27.0\"
 
 [ target . 'cfg(any(unix, windows))' . dependencies ]
 libc = \"=0.2.191\"
+
+[target]
+'cfg(unix)'.dependencies.rustix = \"=1.1.4\"
+'cfg(windows)' . dev-dependencies . local = { path = \"../local\" }
+'cfg(macos)'.dependencies.extra.version = \"=0.1.0\"
+'cfg(macos)'.dependencies.extra.features = [\"a\"]
 
 [ \"build-dependencies\" . tauri-build ]
 version = \"=2.8.0\"

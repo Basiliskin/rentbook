@@ -66,8 +66,11 @@ Architecture rules:
   `src-tauri/tests/no_path_commands.rs` checks the source of every `#[tauri::command]` in
   `src/commands/*.rs`: no parameter, result or field in them (followed through the structs and
   enums of `src-tauri/src` and rentbook-core) has a path type (`Path`, `PathBuf`, `OsStr`,
-  `OsString`, `FilePath`, `Url`) or a path-like name (`path`, `dir`, `folder`). It cannot see a
-  path hidden in a plain `String` with another name, so review those by hand.
+  `OsString`, `FilePath`, `Url`) or a name holding `path`, `dir` or `folder` anywhere, ignoring
+  case and separators (`pathname`, `filePath`, `outdir`). It checks the Rust name and every name
+  the webview sees (serde `rename`, `alias`, `rename_all`, `rename_all_fields`, and Tauri's
+  camelCase parameters). It cannot see a path hidden in a plain `String` with another name, so
+  review those by hand.
   Errors are redacted and carry no ids.
 - **CSP** is pinned by `src-tauri/tests/csp.rs` (g4). `blob:` goes only in img-src and frame-src.
   Style with `className`. Don't use inline `style` except for data-driven widths.
