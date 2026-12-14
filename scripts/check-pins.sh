@@ -7,24 +7,62 @@ cd "$(dirname "$0")/.."
 status=0
 
 for manifest in Cargo.toml crates/*/Cargo.toml src-tauri/Cargo.toml; do
+  # Two kinds of dependency section:
+  #   table:  [dependencies], [dev-dependencies], [target.'cfg(..)'.dependencies], ...
+  #           every key line is one dependency.
+  #   single: [dependencies.serde], [dev-dependencies.x], [target.'..'.dependencies.y]
+  #           one dependency whose keys follow; it needs an exact version or a path.
   awk -v file="$manifest" '
-    /^\[/ { in_deps = ($0 ~ /dependencies\]$/) ; next }
-    !in_deps || /^[[:space:]]*(#|$)/ { next }
+    function fail(n, msg, text) { printf "%s:%d: %s: %s\n", file, n, msg, text; bad = 1 }
+    function exact(v) { return v ~ /^=[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$/ }
+    function close_single() {
+      if (mode == "single" && !single_ok) fail(single_line, "no exact version", single_head)
+      mode = ""
+    }
+    /^[[:space:]]*\[/ {
+      close_single()
+      in_array = 0
+      head = $0; sub(/^[[:space:]]*\[/, "", head); sub(/\][[:space:]]*(#.*)?$/, "", head)
+      if (head ~ /(^|\.)([a-z]+-)?dependencies$/) { mode = "table" }
+      else if (head ~ /(^|\.)([a-z]+-)?dependencies\.[^.]+$/) {
+        mode = "single"; single_ok = 0; single_line = NR; single_head = $0
+      }
+      next
+    }
+    mode == "" || /^[[:space:]]*(#|$)/ { next }
+    # Continuation of a multi-line array such as features = [ ... ].
+    in_array { if ($0 ~ /\]/) in_array = 0; next }
     {
       line = $0
-      version = ""
-      if (match(line, /^[A-Za-z0-9_-]+[[:space:]]*=[[:space:]]*"[^"]*"/)) {
-        version = line; sub(/^[^"]*"/, "", version); sub(/".*/, "", version)
+      opens_array = (line ~ /=[[:space:]]*\[[^\]]*$/)
+      if (mode == "single") {
+        if (match(line, /^[[:space:]]*version[[:space:]]*=[[:space:]]*"[^"]*"/)) {
+          v = substr(line, RSTART, RLENGTH); sub(/^[^"]*"/, "", v); sub(/"$/, "", v)
+          if (exact(v)) single_ok = 1; else { fail(NR, "not pinned as =x.y.z", line); single_ok = 1 }
+        } else if (line ~ /^[[:space:]]*(path[[:space:]]*=|workspace[[:space:]]*=[[:space:]]*true)/) {
+          single_ok = 1
+        }
+        if (opens_array) in_array = 1
+        next
+      }
+      # table mode: one dependency per key line
+      v = ""
+      if (match(line, /^[[:space:]]*[A-Za-z0-9_-]+[[:space:]]*=[[:space:]]*"[^"]*"/)) {
+        v = substr(line, RSTART, RLENGTH); sub(/^[^"]*"/, "", v); sub(/"$/, "", v)
       } else if (match(line, /version[[:space:]]*=[[:space:]]*"[^"]*"/)) {
-        version = substr(line, RSTART, RLENGTH); sub(/^[^"]*"/, "", version); sub(/"$/, "", version)
-      } else if (line ~ /path[[:space:]]*=/) {
+        v = substr(line, RSTART, RLENGTH); sub(/^[^"]*"/, "", v); sub(/"$/, "", v)
+      } else if (line ~ /(path[[:space:]]*=|workspace[[:space:]]*=[[:space:]]*true)/) {
+        if (opens_array) in_array = 1
         next
       } else {
-        printf "%s:%d: no exact version: %s\n", file, NR, line; bad = 1; next
+        fail(NR, "no exact version", line)
+        if (opens_array) in_array = 1
+        next
       }
-      if (version !~ /^=[0-9]/) { printf "%s:%d: not pinned with =: %s\n", file, NR, line; bad = 1 }
+      if (!exact(v)) fail(NR, "not pinned as =x.y.z", line)
+      if (opens_array) in_array = 1
     }
-    END { exit bad }
+    END { close_single(); exit bad }
   ' "$manifest" || status=1
 done
 

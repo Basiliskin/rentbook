@@ -28,8 +28,11 @@ deny = [
   { crate = "reqwest" },
   { crate = "hyper" },
   { crate = "ureq" },
-  # Decision h24: the only Tauri plugin is tauri-plugin-dialog.
+  # Decision h24: the only Tauri plugin is tauri-plugin-dialog. This list is a backstop for
+  # plugins reaching us transitively; src-tauri/tests/plugins.rs is the complete check
+  # (exactly one plugin dependency and one .plugin( call).
   # tauri-plugin-fs comes in only as dialog's own dependency, never registered by us.
+  { crate = "tauri-plugin-localhost" },
   { crate = "tauri-plugin-fs", wrappers = ["tauri-plugin-dialog"] },
   { crate = "tauri-plugin-shell" },
   { crate = "tauri-plugin-http" },
