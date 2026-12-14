@@ -78,6 +78,17 @@ fn unpinned_dependencies_fail_whatever_the_heading_spelling() {
             "[target.\"cfg(target_env = \\\"a.b\\\")\".dependencies]\nx = \"1\"\n",
             2,
         ),
+        ("underscore dev table", "[dev_dependencies]\nx = \"1\"\n", 2),
+        (
+            "underscore build table under a target",
+            "[target.'cfg(unix)'.build_dependencies]\nx = \"1\"\n",
+            2,
+        ),
+        (
+            "underscore single dependency",
+            "[ dev_dependencies . x ]\nversion = \"^1\"\n",
+            2,
+        ),
         (
             "workspace table",
             "[ workspace . dependencies ]\nx = \"1\"\n",

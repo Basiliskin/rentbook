@@ -124,28 +124,61 @@ fn commands_in(source: &str) -> Vec<Command> {
         .split("#[tauri::command")
         .skip(1)
         .map(|rest| {
-            let function = rest.split_once('\n').unwrap().1;
-            let signature = function.split_once('{').unwrap().0;
-            let (head, result) = signature.split_once("->").unwrap();
-            let (name, parameters) = head
+            // Put the split-off attribute back, then drop it and any attribute after it
+            // (`#[allow(..)]`), so only the function itself is parsed.
+            let function = code_only(&format!("#[tauri::command{rest}"));
+            let after_fn = &function[function.find("fn ").expect("a command fn") + 3..];
+            let open = after_fn.find('(').unwrap();
+            let name = after_fn[..open].trim().to_owned();
+            let parameters = enclosed(&after_fn[open..], '(', ')');
+            let tail = &after_fn[open + parameters.len() + 2..];
+            let result = tail
+                .split_once('{')
+                .unwrap()
+                .0
                 .trim()
-                .trim_start_matches("pub async fn ")
-                .split_once('(')
-                .unwrap();
-            let parameters = code_only(parameters.trim_end().trim_end_matches(')'));
+                .trim_start_matches("->")
+                .trim()
+                .to_owned();
             Command {
-                name: name.trim().to_owned(),
+                name,
                 parameters: split_top_level(&parameters)
                     .into_iter()
                     .filter_map(|parameter| {
                         let (name, ty) = parameter.split_once(':')?;
-                        Some((name.trim().to_owned(), ty.trim().to_owned()))
+                        Some((binding_name(name), ty.trim().to_owned()))
                     })
                     .collect(),
-                result: result.trim().to_owned(),
+                result,
             }
         })
         .collect()
+}
+
+/// The name a parameter or field binds: the last word, so `mut path` and `ref path` give `path`.
+fn binding_name(text: &str) -> String {
+    text.split_whitespace().last().unwrap_or("").to_owned()
+}
+
+/// Drops a leading visibility: `pub`, `pub(crate)`, `pub(super)`, `pub(in a::b)`.
+fn without_visibility(text: &str) -> &str {
+    let Some(rest) = text.strip_prefix("pub") else {
+        return text;
+    };
+    let rest = rest.trim_start();
+    if rest.starts_with('(') {
+        let inside = enclosed(rest, '(', ')');
+        rest[inside.len() + 2..].trim_start()
+    } else if text
+        .as_bytes()
+        .get(3)
+        .is_some_and(|c| c.is_ascii_whitespace())
+    {
+        rest
+    } else {
+        // A name that only starts with "pub", such as `public_id`.
+        text
+    }
 }
 
 /// Splits on commas that are not inside `<>`, `()` or `[]`.
@@ -278,14 +311,10 @@ fn members(is_enum: bool, body: &str) -> Vec<(String, String)> {
             .collect();
     }
     for part in parts {
-        let part = part.trim();
-        let part = part
-            .strip_prefix("pub(crate) ")
-            .or_else(|| part.strip_prefix("pub "))
-            .unwrap_or(part);
+        let part = without_visibility(part.trim());
         match part.split_once(':') {
             Some((name, ty)) if !name.contains('<') => {
-                items.push((name.trim().to_owned(), ty.trim().to_owned()))
+                items.push((binding_name(name), ty.trim().to_owned()))
             }
             _ => items.push((String::new(), part.trim().to_owned())),
         }
@@ -421,6 +450,22 @@ fn g3_the_check_catches_a_path_in_a_parameter_a_result_or_a_nested_field() {
         (
             "a type this test does not know",
             "#[tauri::command]\npub async fn info(\n) -> Result<Mystery, CommandError> {\n}",
+        ),
+        (
+            "another attribute between the command attribute and fn",
+            "#[tauri::command]\n#[allow(clippy::too_many_arguments)]\npub async fn info(\n    path: String,\n) -> Result<(), CommandError> {\n}",
+        ),
+        (
+            "a mut parameter named like a path",
+            "#[tauri::command]\npub async fn info(\n    mut path: String,\n) -> Result<(), CommandError> {\n}",
+        ),
+        (
+            "a pub(super) field named like a path",
+            "#[tauri::command]\npub async fn info(\n) -> Result<InfoDto, CommandError> {\n}\npub struct InfoDto {\n    pub(super) path: String,\n}",
+        ),
+        (
+            "a pub(in ..) field named like a path",
+            "#[tauri::command]\npub async fn info(\n) -> Result<InfoDto, CommandError> {\n}\npub struct InfoDto {\n    pub(in crate::commands) folder: String,\n}",
         ),
         (
             "a multi-line attribute before a path-named field",

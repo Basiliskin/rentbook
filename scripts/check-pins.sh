@@ -44,8 +44,8 @@ for manifest in Cargo.toml crates/*/Cargo.toml src-tauri/Cargo.toml; do
       in_array = 0
       head = $0; sub(/^[[:space:]]*\[/, "", head); sub(/\][[:space:]]*(#.*)?$/, "", head)
       head = key_of(head)
-      if (head ~ /(^|\.)([a-z]+-)?dependencies$/) { mode = "table" }
-      else if (head ~ /(^|\.)([a-z]+-)?dependencies\.[^.]+$/) {
+      if (head ~ /(^|\.)([a-z]+[-_])?dependencies$/) { mode = "table" }
+      else if (head ~ /(^|\.)([a-z]+[-_])?dependencies\.[^.]+$/) {
         mode = "single"; single_ok = 0; single_line = NR; single_head = $0
       }
       next
