@@ -1,0 +1,128 @@
+# Runs the repo's own gate (g10) and its security and dependency scanners.
+# The repo is private and pushed only when the user asks (decision h2), so this
+# runs only after a push; .githooks/pre-push runs the same gate locally.
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  gate:
+    name: Gate (fmt, clippy, tests, ui)
+    # macOS: the app ships there and restore uses rustix only on macOS.
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain from rust-toolchain.toml
+        run: |
+          rustup toolchain install || rustup show
+          rustc --version
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            ui/package-lock.json
+
+      - name: Dependencies are pinned exactly (decision h6)
+        run: scripts/check-pins.sh
+
+      - name: rentbook-core depends only on thiserror and time (g9)
+        run: |
+          deps=$(cargo tree -p rentbook-core -e normal --depth 1 --prefix none --locked | tail -n +2 | awk '{print $1}' | sort | tr '\n' ' ')
+          echo "rentbook-core deps: $deps"
+          test "$deps" = "thiserror time "
+
+      - name: cargo fmt
+        run: cargo fmt --all --check
+
+      - name: cargo clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: cargo test
+        run: cargo test --workspace --locked
+
+      - name: ui install (lockfile only, no install scripts)
+        working-directory: ui
+        run: npm ci --ignore-scripts
+
+      - name: ui typecheck
+        working-directory: ui
+        run: npm run typecheck
+
+      - name: ui test
+        working-directory: ui
+        run: npm test
+
+      - name: ui build
+        working-directory: ui
+        run: npm run build
+
+  security:
+    name: Security and dependency scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # gitleaks scans the whole history
+          persist-credentials: false
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-deny
+          key: cargo-deny-0.22.3-${{ runner.os }}
+
+      - name: Install cargo-deny 0.22.3
+        run: command -v cargo-deny || cargo install cargo-deny --version =0.22.3 --locked
+
+      - name: cargo deny (advisories, bans, licenses, sources)
+        run: cargo deny --locked check advisories bans licenses sources
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: npm audit (root, Tauri CLI)
+        run: npm audit --audit-level=moderate
+
+      - name: npm audit (ui)
+        working-directory: ui
+        run: npm audit --audit-level=moderate
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "stable"
+          cache: false
+
+      - name: gitleaks (secrets and real-looking personal data)
+        run: |
+          go install github.com/zricethezav/gitleaks/v8@v8.21.2
+          "$(go env GOPATH)/bin/gitleaks" git --config .gitleaks.toml --redact --verbose .

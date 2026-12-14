@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Runs the g10 gate before a push, the same checks as the CI "gate" job.
+# Turn on once per clone:  git config core.hooksPath .githooks
+# Needs ui/node_modules (npm ci --ignore-scripts --prefix ui).
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+step() { printf '\n== %s\n' "$1"; }
+
+step "pins";      scripts/check-pins.sh
+step "fmt";       cargo fmt --all --check
+step "clippy";    cargo clippy --workspace --all-targets --locked -- -D warnings
+step "test";      cargo test --workspace --locked
+step "ui typecheck"; npm --prefix ui run typecheck
+step "ui test";   npm --prefix ui test
+step "ui build";  npm --prefix ui run build
+
+printf '\npre-push: gate passed\n'
