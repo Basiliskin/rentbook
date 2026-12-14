@@ -1,10 +1,14 @@
 # Runs the repo's own gate (g10) and its security and dependency scanners.
 # The repo is private and pushed only when the user asks (decision h2), so this
 # runs only after a push; .githooks/pre-push runs the same gate locally.
+# A push runs CI only on main: a branch with a pull request is already checked by
+# the pull_request event, and running both would double the macOS gate for one commit.
+# Run it by hand (workflow_dispatch) for a branch that has no pull request.
 name: CI
 
 on:
   push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
