@@ -14,3 +14,4 @@ time = { version = "=0.3.55", default-features = false }
 [dev-dependencies]
 rentbook-core = { path = "../rentbook-core", features = ["test-support"] }
 tempfile = "=3.27.0"
+time = { version = "=0.3.55", default-features = false, features = ["macros"] }

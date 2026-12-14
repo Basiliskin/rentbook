@@ -288,6 +288,28 @@ pub fn unlink_document(
     Ok(document)
 }
 
+pub fn rename_document(
+    documents: &mut dyn DocumentRepository,
+    id: DocumentId,
+    name: &str,
+) -> Result<Document, AppError> {
+    let mut document = documents.get(id)?.ok_or(AppError::DocumentNotFound(id))?;
+    document.rename(name)?;
+    documents.save(&document)?;
+    Ok(document)
+}
+
+pub fn set_document_note(
+    documents: &mut dyn DocumentRepository,
+    id: DocumentId,
+    note: Option<&str>,
+) -> Result<Document, AppError> {
+    let mut document = documents.get(id)?.ok_or(AppError::DocumentNotFound(id))?;
+    document.set_note(note)?;
+    documents.save(&document)?;
+    Ok(document)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LinkChange {
     pub link: DocumentLink,
@@ -336,6 +358,20 @@ pub fn delete_document(
     documents.delete(id)?;
     let address = document.blob_address().clone();
     Ok((!documents.address_in_use(&address)?).then_some(address))
+}
+
+/// Deletes each listed document once, ignoring repeated ids. An unknown id is refused, leaving
+/// the earlier deletes to the caller's transaction to roll back.
+pub fn bulk_delete_documents(
+    documents: &mut dyn DocumentRepository,
+    ids: &[DocumentId],
+) -> Result<Vec<BlobAddress>, AppError> {
+    let mut seen = BTreeSet::new();
+    let mut released = Vec::new();
+    for &id in ids.iter().filter(|&&id| seen.insert(id)) {
+        released.extend(delete_document(documents, id)?);
+    }
+    Ok(released)
 }
 
 /// Run beside discarding a draft lease: every document filed under it is kept and only its links

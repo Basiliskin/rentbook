@@ -19,7 +19,7 @@ const RECORDS: RecordRowDto[] = [
 ];
 
 function doc(id: number, links: DocumentLinkDto[]): DocumentDto {
-  return { id, originalName: `scan-${id}.pdf`, size: 10, addedAt: "2026-10-02", viewableMime: null, fileType: "other", links };
+  return { id, originalName: `scan-${id}.pdf`, size: 10, addedAt: "2026-10-02", viewableMime: null, fileType: "other", links, note: null };
 }
 
 const SELECTED = [doc(21, [UNIT, TENANT]), doc(22, [UNIT, TENANT]), doc(23, [LEASE, TENANT])];
@@ -172,4 +172,29 @@ test("Cancel closes without calling anything", () => {
 
   expect(onClose).toHaveBeenCalledTimes(1);
   expect(call).not.toHaveBeenCalled();
+});
+
+test("the record search ignores case and spaces, keeps same-named units under their own property, and says when nothing matches", () => {
+  const records: RecordRowDto[] = [
+    { kind: "property", id: 1, label: "Elm Row 4, Lakeside", depth: 0, count: 0, parentLabel: null },
+    { kind: "unit", id: 2, label: "Flat 1", depth: 1, count: 0, parentLabel: "Elm Row 4, Lakeside" },
+    { kind: "lease", id: 3, label: "Flat 1 — Robin Ash", depth: 2, count: 0, parentLabel: "Flat 1" },
+    { kind: "unit", id: 5, label: "Attic", depth: 1, count: 0, parentLabel: "Elm Row 4, Lakeside" },
+    { kind: "property", id: 6, label: "Oak Lane 9, Hillview", depth: 0, count: 0, parentLabel: null },
+    { kind: "unit", id: 7, label: "Flat 1", depth: 1, count: 0, parentLabel: "Oak Lane 9, Hillview" },
+  ];
+  render(<DocumentLinkDialog call={vi.fn() as unknown as Call} documents={SELECTED} records={records} onApplied={vi.fn()} onClose={vi.fn()} />);
+  const search = (text: string) =>
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search records" }), { target: { value: text } });
+  const labels = () => screen.getAllByRole("checkbox").map(labelOf);
+
+  search(" FLAT 1 ");
+  expect(labels()).toEqual(["Elm Row 4, Lakeside", "Flat 1", "Flat 1 — Robin Ash", "Oak Lane 9, Hillview", "Flat 1"]);
+
+  search("oak");
+  expect(labels()).toEqual(["Oak Lane 9, Hillview", "Flat 1"]);
+
+  search("birch");
+  expect(screen.getByRole("status").textContent).toBe("No record matches “birch”.");
+  expect(screen.queryByRole("list", { name: "Records" })).toBeNull();
 });

@@ -79,6 +79,7 @@ fn document_from(row: DocumentRow, links: Vec<DocumentLink>) -> Result<Document,
         },
         added_at: date_from_sql(&row.added_at)?,
         links,
+        note: row.note,
     }))
 }
 
@@ -95,8 +96,13 @@ fn matching_clause(filter: &DocumentFilter) -> Result<(String, Vec<Value>), Stor
     let mut clause = String::from("1");
     let mut values = Vec::new();
     if let Some(search) = &filter.search {
-        clause.push_str(" AND d.original_name LIKE '%' || ? || '%' ESCAPE '\\'");
-        values.push(Value::Text(like_literal(search)));
+        clause.push_str(
+            " AND (d.original_name LIKE '%' || ? || '%' ESCAPE '\\' \
+             OR COALESCE(d.note, '') LIKE '%' || ? || '%' ESCAPE '\\')",
+        );
+        let term = like_literal(search);
+        values.push(Value::Text(term.clone()));
+        values.push(Value::Text(term));
     }
     match filter.linked {
         LinkedState::All => {}
@@ -158,6 +164,7 @@ struct DocumentRow {
     original_name: String,
     added_at: String,
     viewable_kind: Option<String>,
+    note: Option<String>,
 }
 
 impl DocumentRow {
@@ -170,6 +177,7 @@ impl DocumentRow {
             original_name: row.get(4)?,
             added_at: row.get(5)?,
             viewable_kind: row.get(6)?,
+            note: row.get(7)?,
         })
     }
 }
@@ -183,8 +191,8 @@ impl<'c> SqliteDocumentRepository<'c> {
         let row = self
             .conn
             .prepare_cached(
-                "SELECT id, blob_address, size, mime, original_name, added_at, viewable_kind \
-                 FROM documents_document WHERE id = ?1",
+                "SELECT id, blob_address, size, mime, original_name, added_at, viewable_kind, \
+                 note FROM documents_document WHERE id = ?1",
             )?
             .query_row([id_to_sql(id.raw())?], DocumentRow::read)
             .optional()?;
@@ -236,7 +244,7 @@ impl<'c> SqliteDocumentRepository<'c> {
         let mut stmt = self.conn.prepare(
             &[
                 "SELECT d.id, d.blob_address, d.size, d.mime, d.original_name, d.added_at, \
-                 d.viewable_kind FROM documents_document d WHERE ",
+                 d.viewable_kind, d.note FROM documents_document d WHERE ",
                 &clause,
                 " ORDER BY d.id",
             ]
@@ -278,12 +286,12 @@ impl<'c> SqliteDocumentRepository<'c> {
         self.conn
             .prepare_cached(
                 "INSERT INTO documents_document \
-                 (id, blob_address, size, mime, original_name, added_at, viewable_kind) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
+                 (id, blob_address, size, mime, original_name, added_at, viewable_kind, note) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
                  ON CONFLICT (id) DO UPDATE SET blob_address = excluded.blob_address, \
                  size = excluded.size, mime = excluded.mime, \
                  original_name = excluded.original_name, added_at = excluded.added_at, \
-                 viewable_kind = excluded.viewable_kind",
+                 viewable_kind = excluded.viewable_kind, note = excluded.note",
             )?
             .execute(params![
                 id,
@@ -293,6 +301,7 @@ impl<'c> SqliteDocumentRepository<'c> {
                 document.original_name(),
                 date_to_sql(document.added_at())?,
                 document.viewable_kind().map(viewable_kind_text),
+                document.note(),
             ])?;
         self.remove_links(id)?;
         let mut insert = self.conn.prepare_cached(

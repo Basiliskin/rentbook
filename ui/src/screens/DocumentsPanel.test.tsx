@@ -16,9 +16,9 @@ import { SlideOver } from "./SlideOver";
 
 const OBJECT_URL = "blob:rentbook/scan-1";
 
-const SCAN: DocumentDto = { id: 11, originalName: "boiler-scan.png", size: 2048, addedAt: "2026-11-02", viewableMime: "image/png", fileType: "image", links: [] };
-const CONTRACT: DocumentDto = { id: 12, originalName: "contract.pdf", size: 3 * 1024 * 1024, addedAt: "2026-11-03", viewableMime: "application/pdf", fileType: "pdf", links: [] };
-const SHEET: DocumentDto = { id: 13, originalName: "inventory.pdf", size: 512, addedAt: "2026-11-04", viewableMime: null, fileType: "other", links: [] };
+const SCAN: DocumentDto = { id: 11, originalName: "boiler-scan.png", size: 2048, addedAt: "2026-11-02", viewableMime: "image/png", fileType: "image", links: [], note: null };
+const CONTRACT: DocumentDto = { id: 12, originalName: "contract.pdf", size: 3 * 1024 * 1024, addedAt: "2026-11-03", viewableMime: "application/pdf", fileType: "pdf", links: [], note: null };
+const SHEET: DocumentDto = { id: 13, originalName: "inventory.pdf", size: 512, addedAt: "2026-11-04", viewableMime: null, fileType: "other", links: [], note: null };
 
 type Answer = (args: unknown) => Promise<unknown>;
 

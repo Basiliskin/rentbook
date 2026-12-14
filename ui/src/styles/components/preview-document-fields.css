@@ -1,0 +1,49 @@
+.preview-document-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  align-self: stretch;
+}
+
+.preview-document-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.preview-document-label {
+  color: var(--ink-3);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.preview-document-field input,
+.preview-document-field textarea {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: white;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.9rem;
+}
+
+.preview-document-field textarea {
+  resize: vertical;
+}
+
+.preview-document-field input:focus,
+.preview-document-field textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.preview-document-actions {
+  display: flex;
+  gap: 0.5rem;
+}

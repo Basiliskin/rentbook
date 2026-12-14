@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import { errorMessage, type DocumentDto, type DocumentFileType, type DocumentLinkDto, type RecordRowDto } from "../ipc/contract";
 import type { Call } from "../ipc/invoke";
+import { BulkDeleteConfirm } from "./BulkDeleteConfirm";
 import { DocumentLinkDialog } from "./DocumentLinkDialog";
+import { PreviewDocumentFields } from "./PreviewDocumentFields";
 import type { Selection } from "./documentSelection";
 import { useDocumentBlobUrl } from "./useDocumentBlobUrl";
 
@@ -46,6 +48,7 @@ interface PreviewWindowProps {
   selected: Selection;
   onToggleSelect: (documentId: number) => void;
   onClearSelection: () => void;
+  onDeleteSelection: () => Promise<void>;
   onReload: () => Promise<void>;
   onClose: () => void;
 }
@@ -58,12 +61,14 @@ export function PreviewWindow({
   selected,
   onToggleSelect,
   onClearSelection,
+  onDeleteSelection,
   onReload,
   onClose,
 }: PreviewWindowProps) {
   const [currentId, setCurrentId] = useState(startId);
   const [linking, setLinking] = useState<DocumentDto[] | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [confirmingBulkDelete, setConfirmingBulkDelete] = useState(false);
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
   const windowRef = useRef<HTMLDivElement>(null);
@@ -95,8 +100,11 @@ export function PreviewWindow({
   const keys = useRef<(event: KeyboardEvent) => void>(() => undefined);
   keys.current = (event: KeyboardEvent) => {
     if (linking || isTextField(event.target) || !current) return;
-    if (confirmingDelete) {
-      if (event.key === "Escape") setConfirmingDelete(false);
+    if (confirmingDelete || confirmingBulkDelete) {
+      if (event.key === "Escape") {
+        setConfirmingDelete(false);
+        setConfirmingBulkDelete(false);
+      }
       return;
     }
     if (event.key === "ArrowLeft") show(index - 1);
@@ -155,6 +163,41 @@ export function PreviewWindow({
       return;
     }
     setCurrentId(following);
+    windowRef.current?.focus();
+  };
+
+  const deleteSelection = async () => {
+    const closing = selected.has(current.id);
+    setBusy(true);
+    setRefusal(null);
+    try {
+      await onDeleteSelection();
+    } catch (failure) {
+      setRefusal(errorMessage(failure));
+      setBusy(false);
+      return;
+    }
+    if (closing) {
+      onClose();
+      return;
+    }
+    setBusy(false);
+    setConfirmingBulkDelete(false);
+    windowRef.current?.focus();
+  };
+
+  const askDelete = () => {
+    setConfirmingBulkDelete(false);
+    setConfirmingDelete(true);
+  };
+
+  const askBulkDelete = () => {
+    setConfirmingDelete(false);
+    setConfirmingBulkDelete(true);
+  };
+
+  const cancelBulkDelete = () => {
+    setConfirmingBulkDelete(false);
     windowRef.current?.focus();
   };
 
@@ -220,6 +263,7 @@ export function PreviewWindow({
             )}
           </div>
           <aside className="preview-window-side" aria-label="Details">
+            <PreviewDocumentFields key={current.id} call={call} document={current} onReload={onReload} onRefusal={setRefusal} />
             <h3>Linked to</h3>
             {current.links.length === 0 ? (
               <p className="preview-window-muted">Not linked to any record.</p>
@@ -262,7 +306,7 @@ export function PreviewWindow({
                 </button>
               </div>
             ) : (
-              <button type="button" className="btn-ghost preview-window-delete" onClick={() => setConfirmingDelete(true)}>
+              <button type="button" className="btn-ghost preview-window-delete" onClick={askDelete}>
                 Delete document…
               </button>
             )}
@@ -273,12 +317,26 @@ export function PreviewWindow({
           {selectedDocuments.length > 0 && (
             <div className="preview-window-selection" role="region" aria-label="Selection">
               <strong>{selectedDocuments.length} selected</strong>
-              <button type="button" className="btn-small" onClick={() => setLinking(selectedDocuments)}>
-                Link {selectedDocuments.length} to…
-              </button>
-              <button type="button" className="btn-ghost" onClick={onClearSelection}>
-                Clear
-              </button>
+              {confirmingBulkDelete ? (
+                <BulkDeleteConfirm
+                  count={selectedDocuments.length}
+                  busy={busy}
+                  onYes={() => void deleteSelection()}
+                  onCancel={cancelBulkDelete}
+                />
+              ) : (
+                <>
+                  <button type="button" className="btn-small" onClick={() => setLinking(selectedDocuments)}>
+                    Link {selectedDocuments.length} to…
+                  </button>
+                  <button type="button" className="btn-ghost" onClick={askBulkDelete}>
+                    Delete
+                  </button>
+                  <button type="button" className="btn-ghost" onClick={onClearSelection}>
+                    Clear
+                  </button>
+                </>
+              )}
             </div>
           )}
         </footer>

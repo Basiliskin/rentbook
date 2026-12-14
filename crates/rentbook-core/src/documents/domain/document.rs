@@ -5,6 +5,8 @@ use crate::shared::DocumentId;
 use super::errors::DocumentsError;
 
 pub const MAX_DOCUMENT_BYTES: u64 = 25 * 1024 * 1024;
+pub const MAX_NAME_CHARS: usize = 255;
+pub const MAX_NOTE_CHARS: usize = 2000;
 
 /// The kinds of record a document can be filed against. Adding one (a vendor, an expense) is one
 /// more variant here and one more arm wherever existence is checked.
@@ -150,6 +152,7 @@ pub struct DocumentParts {
     pub file: DocumentFile,
     pub added_at: Date,
     pub links: Vec<DocumentLink>,
+    pub note: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -158,6 +161,7 @@ pub struct Document {
     file: DocumentFile,
     added_at: Date,
     links: Vec<DocumentLink>,
+    note: Option<String>,
 }
 
 impl Document {
@@ -200,6 +204,7 @@ impl Document {
             file,
             added_at,
             links,
+            note: None,
         })
     }
 
@@ -209,6 +214,7 @@ impl Document {
             file: parts.file,
             added_at: parts.added_at,
             links: parts.links,
+            note: parts.note,
         }
     }
 
@@ -244,6 +250,10 @@ impl Document {
         self.added_at
     }
 
+    pub fn note(&self) -> Option<&str> {
+        self.note.as_deref()
+    }
+
     pub fn links(&self) -> &[DocumentLink] {
         &self.links
     }
@@ -272,12 +282,36 @@ impl Document {
         !self.links.is_empty()
     }
 
+    /// Duplicate names are allowed; only the stored name changes.
+    pub fn rename(&mut self, name: &str) -> Result<(), DocumentsError> {
+        let name = name.trim();
+        if name.is_empty() {
+            return Err(DocumentsError::EmptyName);
+        }
+        if name.chars().count() > MAX_NAME_CHARS {
+            return Err(DocumentsError::NameTooLong);
+        }
+        self.file.original_name = name.to_owned();
+        Ok(())
+    }
+
+    /// A blank note clears it.
+    pub fn set_note(&mut self, note: Option<&str>) -> Result<(), DocumentsError> {
+        let note = note.map(str::trim).filter(|note| !note.is_empty());
+        if note.is_some_and(|note| note.chars().count() > MAX_NOTE_CHARS) {
+            return Err(DocumentsError::NoteTooLong);
+        }
+        self.note = note.map(str::to_owned);
+        Ok(())
+    }
+
     pub fn into_parts(self) -> DocumentParts {
         DocumentParts {
             id: self.id,
             file: self.file,
             added_at: self.added_at,
             links: self.links,
+            note: self.note,
         }
     }
 }
@@ -331,6 +365,47 @@ mod tests {
         let document = attach(10, "  signed lease.pdf ").unwrap();
         assert_eq!(document.original_name(), "signed lease.pdf");
         assert_eq!(document.links(), &[lease_link()]);
+    }
+
+    #[test]
+    fn rename_and_note_count_characters_not_bytes() {
+        let mut document = attach(10, "lease.pdf").unwrap();
+        let hebrew_name = "א".repeat(MAX_NAME_CHARS);
+        document.rename(&format!("  {hebrew_name}  ")).unwrap();
+        assert_eq!(document.original_name(), hebrew_name);
+        assert_eq!(
+            document.rename(&"א".repeat(MAX_NAME_CHARS + 1)),
+            Err(DocumentsError::NameTooLong)
+        );
+        assert_eq!(document.original_name(), hebrew_name);
+
+        document
+            .set_note(Some(&"é".repeat(MAX_NOTE_CHARS)))
+            .unwrap();
+        assert_eq!(
+            document.set_note(Some(&"é".repeat(MAX_NOTE_CHARS + 1))),
+            Err(DocumentsError::NoteTooLong)
+        );
+        assert_eq!(
+            document.note().map(|n| n.chars().count()),
+            Some(MAX_NOTE_CHARS)
+        );
+        document.set_note(None).unwrap();
+        assert_eq!(document.note(), None);
+    }
+
+    #[test]
+    fn restore_applies_no_name_checks() {
+        let long_name = "n".repeat(300);
+        let document = Document::restore(DocumentParts {
+            id: DocumentId::from_raw(4),
+            file: file(10, &long_name),
+            added_at: date!(2026 - 03 - 01),
+            links: Vec::new(),
+            note: Some("   ".into()),
+        });
+        assert_eq!(document.original_name(), long_name);
+        assert_eq!(document.note(), Some("   "));
     }
 
     #[test]

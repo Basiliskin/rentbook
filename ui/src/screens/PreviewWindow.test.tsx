@@ -9,9 +9,9 @@ import { PreviewWindow } from "./PreviewWindow";
 const ELM: DocumentLinkDto = { kind: "property", id: 1, label: "Elm Row 4, Lakeside" };
 const ROBIN: DocumentLinkDto = { kind: "tenant", id: 4, label: "Robin Ash" };
 
-const SCAN: DocumentDto = { id: 11, originalName: "boiler-scan.png", size: 2048, addedAt: "2026-11-02", viewableMime: "image/png", fileType: "image", links: [ELM, ROBIN] };
-const CONTRACT: DocumentDto = { id: 12, originalName: "contract.pdf", size: 4096, addedAt: "2026-11-03", viewableMime: "application/pdf", fileType: "pdf", links: [] };
-const SHEET: DocumentDto = { id: 13, originalName: "inventory.ods", size: 512, addedAt: "2026-11-04", viewableMime: null, fileType: "other", links: [] };
+const SCAN: DocumentDto = { id: 11, originalName: "boiler-scan.png", size: 2048, addedAt: "2026-11-02", viewableMime: "image/png", fileType: "image", links: [ELM, ROBIN], note: null };
+const CONTRACT: DocumentDto = { id: 12, originalName: "contract.pdf", size: 4096, addedAt: "2026-11-03", viewableMime: "application/pdf", fileType: "pdf", links: [], note: null };
+const SHEET: DocumentDto = { id: 13, originalName: "inventory.ods", size: 512, addedAt: "2026-11-04", viewableMime: null, fileType: "other", links: [], note: null };
 
 const RECORDS: BrowseDocumentsDto["records"] = [
   { kind: "property", id: 1, label: "Elm Row 4, Lakeside", depth: 0, count: 1, parentLabel: null },
@@ -51,6 +51,11 @@ function Harness({ call, documents: initial, startId, onClose }: HarnessProps) {
     const browsed = (await call("browse_documents", {})) as BrowseDocumentsDto;
     setDocuments(browsed.documents);
   };
+  const deleteSelection = async () => {
+    await call("delete_documents", { documentIds: [...selected] });
+    setSelected(NOTHING_SELECTED);
+    await reload();
+  };
   return (
     <PreviewWindow
       call={call as unknown as Call}
@@ -60,6 +65,7 @@ function Harness({ call, documents: initial, startId, onClose }: HarnessProps) {
       selected={selected}
       onToggleSelect={(id) => setSelected((current) => toggle(current, id))}
       onClearSelection={() => setSelected(NOTHING_SELECTED)}
+      onDeleteSelection={deleteSelection}
       onReload={reload}
       onClose={onClose}
     />
@@ -310,4 +316,179 @@ test("a refused delete is shown in the window and nothing moves", async () => {
   expect(callsOf(call, "browse_documents")).toHaveLength(0);
   expect(heading()).toBe("boiler-scan.png");
   expect(onClose).not.toHaveBeenCalled();
+});
+
+const footer = () => screen.getByRole("region", { name: "Selection" });
+const footerConfirm = () => within(footer()).getByRole("group", { name: "Confirm delete" });
+
+test("the footer Delete asks first, and Cancel or Escape deletes nothing and keeps the window", () => {
+  const call = fakeCall();
+  const onClose = renderPreview(call);
+  press(" ");
+  press("ArrowRight");
+  press(" ");
+
+  fireEvent.click(within(footer()).getByRole("button", { name: "Delete" }));
+  expect(within(footerConfirm()).getByText("Delete 2 documents and their links?")).not.toBeNull();
+  fireEvent.click(within(footerConfirm()).getByRole("button", { name: "Cancel" }));
+  expect(within(footer()).queryByRole("group", { name: "Confirm delete" })).toBeNull();
+
+  fireEvent.click(within(footer()).getByRole("button", { name: "Delete" }));
+  press("Escape");
+
+  expect(within(footer()).queryByRole("group", { name: "Confirm delete" })).toBeNull();
+  expect(within(footer()).getByText("2 selected")).not.toBeNull();
+  expect(callsOf(call, "delete_documents")).toHaveLength(0);
+  expect(onClose).not.toHaveBeenCalled();
+});
+
+test("the footer Delete and the single Delete confirm never show together", () => {
+  renderPreview(fakeCall());
+  press(" ");
+
+  fireEvent.click(button("Delete document…"));
+  fireEvent.click(within(footer()).getByRole("button", { name: "Delete" }));
+
+  expect(screen.getAllByRole("group", { name: "Confirm delete" })).toEqual([footerConfirm()]);
+});
+
+test("Yes in the footer deletes the Selection and keeps the window on a Document that stays", async () => {
+  const call = fakeCall({ browse_documents: () => Promise.resolve(browsedWith(SCAN, CONTRACT)) });
+  const onClose = renderPreview(call);
+  press("ArrowRight");
+  press("ArrowRight");
+  press(" ");
+  press("ArrowLeft");
+
+  fireEvent.click(within(footer()).getByRole("button", { name: "Delete" }));
+  expect(within(footerConfirm()).getByText("Delete 1 document and its links?")).not.toBeNull();
+  await act(async () => fireEvent.click(within(footerConfirm()).getByRole("button", { name: "Yes" })));
+
+  expect(callsOf(call, "delete_documents")).toEqual([["delete_documents", { documentIds: [SHEET.id] }]]);
+  expect(screen.queryByRole("region", { name: "Selection" })).toBeNull();
+  expect(heading()).toBe("contract.pdf");
+  expect(onClose).not.toHaveBeenCalled();
+});
+
+test("Yes in the footer closes the window when the shown Document was deleted", async () => {
+  const call = fakeCall({ browse_documents: () => Promise.resolve(browsedWith(CONTRACT, SHEET)) });
+  const onClose = renderPreview(call);
+  press(" ");
+
+  fireEvent.click(within(footer()).getByRole("button", { name: "Delete" }));
+  await act(async () => fireEvent.click(within(footerConfirm()).getByRole("button", { name: "Yes" })));
+
+  expect(callsOf(call, "delete_documents")).toEqual([["delete_documents", { documentIds: [SCAN.id] }]]);
+  expect(onClose).toHaveBeenCalled();
+});
+
+test("a refused footer delete is shown in the window and keeps the Selection", async () => {
+  const call = fakeCall({
+    delete_documents: () => Promise.reject({ kind: "DocumentNotFound", message: "that document no longer exists" }),
+  });
+  const onClose = renderPreview(call);
+  press(" ");
+
+  fireEvent.click(within(footer()).getByRole("button", { name: "Delete" }));
+  await act(async () => fireEvent.click(within(footerConfirm()).getByRole("button", { name: "Yes" })));
+
+  expect(within(theWindow()).getByRole("alert").textContent).toBe("that document no longer exists");
+  expect(within(footer()).getByText("1 selected")).not.toBeNull();
+  expect(callsOf(call, "browse_documents")).toHaveLength(0);
+  expect(onClose).not.toHaveBeenCalled();
+});
+
+const field = (name: "Name" | "Note") =>
+  within(screen.getByRole("complementary", { name: "Details" })).getByLabelText(name) as HTMLInputElement | HTMLTextAreaElement;
+
+test("Name and Note sit at the top of the Details panel, before Linked to", () => {
+  renderPreview(fakeCall());
+  const details = screen.getByRole("complementary", { name: "Details" });
+  const linkedTo = within(details).getByRole("heading", { name: "Linked to" });
+
+  expect(field("Name").value).toBe("boiler-scan.png");
+  expect(field("Note").value).toBe("");
+  expect(field("Name").compareDocumentPosition(linkedTo) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(field("Note").compareDocumentPosition(linkedTo) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+test("saving a new name renames the Document and shows the reloaded name", async () => {
+  const call = fakeCall({
+    rename_document: () => Promise.resolve({ ...SCAN, originalName: "boiler.png" }),
+    browse_documents: () => Promise.resolve(browsedWith({ ...SCAN, originalName: "boiler.png" }, CONTRACT, SHEET)),
+  });
+  renderPreview(call);
+
+  fireEvent.change(field("Name"), { target: { value: "  boiler.png  " } });
+  await act(async () => fireEvent.click(button("Save name")));
+
+  expect(callsOf(call, "rename_document")).toEqual([["rename_document", { id: SCAN.id, name: "  boiler.png  " }]]);
+  expect(callsOf(call, "browse_documents")).toHaveLength(1);
+  expect(field("Name").value).toBe("boiler.png");
+  expect(heading()).toBe("boiler.png");
+  expect(screen.queryByRole("button", { name: "Save name" })).toBeNull();
+});
+
+test("saving a note sends the typed text and shows the reloaded note", async () => {
+  const call = fakeCall({
+    browse_documents: () => Promise.resolve(browsedWith({ ...SCAN, note: "Serviced in March" }, CONTRACT, SHEET)),
+  });
+  renderPreview(call);
+
+  fireEvent.change(field("Note"), { target: { value: "Serviced in March " } });
+  await act(async () => fireEvent.click(button("Save note")));
+
+  expect(callsOf(call, "set_document_note")).toEqual([["set_document_note", { id: SCAN.id, note: "Serviced in March " }]]);
+  expect(callsOf(call, "browse_documents")).toHaveLength(1);
+  expect(field("Note").value).toBe("Serviced in March");
+});
+
+test("clearing a note and saving sends empty text and shows the note cleared", async () => {
+  const call = fakeCall({ browse_documents: () => Promise.resolve(browsedWith(SCAN, CONTRACT, SHEET)) });
+  renderPreview(call, SCAN.id, [{ ...SCAN, note: "Old note" }, CONTRACT, SHEET]);
+  expect(field("Note").value).toBe("Old note");
+
+  fireEvent.change(field("Note"), { target: { value: "" } });
+  await act(async () => fireEvent.click(button("Save note")));
+
+  expect(callsOf(call, "set_document_note")).toEqual([["set_document_note", { id: SCAN.id, note: "" }]]);
+  expect(callsOf(call, "browse_documents")).toHaveLength(1);
+  expect(field("Note").value).toBe("");
+});
+
+test("Cancel puts back the stored name without calling anything", () => {
+  const call = fakeCall();
+  renderPreview(call);
+
+  fireEvent.change(field("Name"), { target: { value: "something else" } });
+  fireEvent.click(button("Cancel name"));
+
+  expect(field("Name").value).toBe("boiler-scan.png");
+  expect(callsOf(call, "rename_document")).toHaveLength(0);
+  expect(callsOf(call, "browse_documents")).toHaveLength(0);
+});
+
+test("flipping to the next Document shows its own name, not the unsaved edit", () => {
+  renderPreview(fakeCall());
+
+  fireEvent.change(field("Name"), { target: { value: "half-typed" } });
+  press("ArrowRight");
+
+  expect(heading()).toBe("contract.pdf");
+  expect(field("Name").value).toBe("contract.pdf");
+  expect(screen.queryByRole("button", { name: "Save name" })).toBeNull();
+});
+
+test("a refused rename shows Rust's message and keeps the typed name", async () => {
+  const call = fakeCall({
+    rename_document: () => Promise.reject({ kind: "Validation", message: "a document name cannot be empty" }),
+  });
+  renderPreview(call);
+
+  fireEvent.change(field("Name"), { target: { value: "   " } });
+  await act(async () => fireEvent.click(button("Save name")));
+
+  expect(within(theWindow()).getByRole("alert").textContent).toBe("a document name cannot be empty");
+  expect(field("Name").value).toBe("   ");
+  expect(callsOf(call, "browse_documents")).toHaveLength(0);
 });

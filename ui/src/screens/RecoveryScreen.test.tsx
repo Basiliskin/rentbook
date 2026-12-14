@@ -62,7 +62,7 @@ async function launch() {
 
 async function openRecovery() {
   await launch();
-  fireEvent.click(screen.getByRole("button", { name: "Use recovery words" }));
+  fireEvent.click(screen.getByRole("button", { name: "Use recovery words instead" }));
   await settle();
 }
 
@@ -134,7 +134,7 @@ test("launching while the vault is in the Recovered state shows the new-password
   await launch();
   expect(heading("Choose a new password")).not.toBeNull();
   expect(screen.queryByText("Vault unlocked")).toBeNull();
-  expect(heading("Unlock Rentbook")).toBeNull();
+  expect(heading("Unlock")).toBeNull();
 });
 
 test("the 30 s check during the new-password step stays there and never skips to Home", async () => {
@@ -156,7 +156,7 @@ test("an auto-lock during the new-password step is noticed and shows Unlock", as
   await act(async () => {
     await vi.advanceTimersByTimeAsync(30_000);
   });
-  expect(heading("Unlock Rentbook")).not.toBeNull();
+  expect(heading("Unlock")).not.toBeNull();
 });
 
 test("typing during the new-password step reports activity", async () => {
@@ -182,13 +182,13 @@ test("a Locked error while saving the new password shows Unlock", async () => {
   await openRecovery();
   await submitWords();
   await submitNewPassword("new secret");
-  expect(heading("Unlock Rentbook")).not.toBeNull();
+  expect(heading("Unlock")).not.toBeNull();
 });
 
 test("Back on the new-password step locks the vault before Unlock appears", async () => {
   let unlockShownWhenLocking: boolean | null = null;
   handlers.lock = () => {
-    unlockShownWhenLocking = heading("Unlock Rentbook") !== null;
+    unlockShownWhenLocking = heading("Unlock") !== null;
     return Promise.resolve(undefined);
   };
   await openRecovery();
@@ -198,7 +198,7 @@ test("Back on the new-password step locks the vault before Unlock appears", asyn
   await settle();
   expect(calls("lock")).toBe(1);
   expect(unlockShownWhenLocking).toBe(false);
-  expect(heading("Unlock Rentbook")).not.toBeNull();
+  expect(heading("Unlock")).not.toBeNull();
 });
 
 test("Unlock offers recovery, and Back from the words step returns without locking", async () => {
@@ -206,7 +206,7 @@ test("Unlock offers recovery, and Back from the words step returns without locki
   expect(heading("Open with recovery words")).not.toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Back to unlock" }));
   await settle();
-  expect(heading("Unlock Rentbook")).not.toBeNull();
+  expect(heading("Unlock")).not.toBeNull();
   expect(calls("lock")).toBe(0);
   expect(screen.queryByRole("alert")).toBeNull();
 });

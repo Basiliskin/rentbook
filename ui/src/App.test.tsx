@@ -101,7 +101,7 @@ test("a finished import on an empty profile leads to Unlock without opening the 
   await launch();
   await importWithPassword();
   expect(callMock).toHaveBeenCalledWith("import_vault_with_password", { password: "correct horse" });
-  expect(heading("Unlock Rentbook")).not.toBeNull();
+  expect(heading("Unlock")).not.toBeNull();
   expect(screen.queryByText("Vault unlocked")).toBeNull();
   expect(screen.queryByRole("alert")).toBeNull();
   expect(calls("begin_setup")).toBe(0);
@@ -124,7 +124,7 @@ test("an import refused because setup was left unfinished says to reopen Rentboo
 test("a set-up profile opens Unlock", async () => {
   status = "locked";
   await launch();
-  expect(heading("Unlock Rentbook")).not.toBeNull();
+  expect(heading("Unlock")).not.toBeNull();
 });
 
 test("a leftover database shows an explanation and offers no delete", async () => {
@@ -140,7 +140,7 @@ test("pressing Lock locks the vault and shows Unlock", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Lock now" }));
   await act(async () => {});
   expect(calls("lock")).toBe(1);
-  expect(heading("Unlock Rentbook")).not.toBeNull();
+  expect(heading("Unlock")).not.toBeNull();
 });
 
 test("a Locked error from a background call while Home is shown moves to Unlock", async () => {
@@ -148,7 +148,7 @@ test("a Locked error from a background call while Home is shown moves to Unlock"
   await launch();
   fireEvent.keyDown(window, { key: "a" });
   await act(async () => {});
-  expect(heading("Unlock Rentbook")).not.toBeNull();
+  expect(heading("Unlock")).not.toBeNull();
 });
 
 test("an auto-lock noticed by the 30 s check moves to Unlock and stops the checks", async () => {
@@ -157,7 +157,7 @@ test("an auto-lock noticed by the 30 s check moves to Unlock and stops the check
   status = "locked";
   await advance(30_000);
   expect(calls("session_state")).toBe(2);
-  expect(heading("Unlock Rentbook")).not.toBeNull();
+  expect(heading("Unlock")).not.toBeNull();
   await advance(120_000);
   expect(calls("session_state")).toBe(2);
 });
@@ -247,7 +247,7 @@ test("a Locked refusal while saving from the Add property panel returns to Unloc
   fireEvent.submit(screen.getByRole("form", { name: "Add property" }));
   await act(async () => {});
   expect(calls("add_property")).toBe(1);
-  expect(heading("Unlock Rentbook")).not.toBeNull();
+  expect(heading("Unlock")).not.toBeNull();
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
@@ -278,6 +278,6 @@ test("a Locked refusal while attaching a document returns to Unlock with no pane
   fireEvent.change(screen.getByLabelText("Attach a file"), { target: { files: [file] } });
   await act(async () => {});
   expect(callRawMock).toHaveBeenCalledTimes(1);
-  expect(heading("Unlock Rentbook")).not.toBeNull();
+  expect(heading("Unlock")).not.toBeNull();
   expect(screen.queryByRole("dialog")).toBeNull();
 });

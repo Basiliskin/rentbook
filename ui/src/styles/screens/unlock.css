@@ -1,9 +1,105 @@
 .unlock {
-  max-width: 24rem;
+  display: grid;
+  grid-template-columns: minmax(300px, 42%) 1fr;
+  min-height: 100vh;
+}
+
+.unlock-brand {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 2rem 2.5rem;
+  background: linear-gradient(160deg, var(--ink), color-mix(in srgb, var(--accent) 40%, var(--ink)));
+  color: var(--line);
+}
+
+.unlock-brand .shell-brand {
+  padding: 0;
+}
+
+.unlock-brand h2 {
+  margin: 0 0 1rem;
+  color: var(--card);
+  font-size: 1.8rem;
+  letter-spacing: -0.02em;
+}
+
+.unlock-brand ul {
+  margin: 0;
+  padding-left: 1.1rem;
+  line-height: 1.9;
+}
+
+.unlock-brand small {
+  color: var(--ink-3);
+}
+
+.unlock-main {
+  display: grid;
+  place-items: center;
+  background: var(--bg);
 }
 
 .unlock-form {
   display: flex;
   flex-direction: column;
   gap: 1rem;
+  width: min(340px, 90%);
+}
+
+.unlock-form h1 {
+  margin: 0 0 0.5rem;
+  color: var(--ink);
+  font-size: 1.6rem;
+}
+
+.unlock-form hr {
+  width: 100%;
+  margin: 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.unlock-password {
+  position: relative;
+  display: block;
+}
+
+.unlock-form .unlock-password input {
+  padding-right: 3.6rem;
+}
+
+.unlock-reveal {
+  position: absolute;
+  top: 50%;
+  right: 0.4rem;
+  padding: 0.2rem 0.45rem;
+  border: 0;
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 0.75rem;
+  transform: translateY(-50%);
+  cursor: pointer;
+}
+
+.unlock-hint {
+  margin: 0;
+  color: var(--warn);
+  font-size: 0.82rem;
+}
+
+.unlock-error[role="alert"] {
+  margin: 0;
+  padding: 0.55rem 0.7rem;
+  border-radius: 8px;
+  background: var(--bad-soft);
+  color: var(--bad);
+  font-size: 0.85rem;
+}
+
+.unlock-wide {
+  width: 100%;
+  padding: 0.65rem;
 }

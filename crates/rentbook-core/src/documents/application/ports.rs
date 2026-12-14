@@ -26,7 +26,7 @@ pub enum LinkedState {
 /// Which documents to list. Every condition that is set must hold; the default lists them all.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct DocumentFilter {
-    /// Matched against the original file name anywhere in it, ignoring ASCII case.
+    /// Matched anywhere in the original file name or the note, ignoring ASCII case.
     pub search: Option<String>,
     pub linked: LinkedState,
     /// A document must be linked to at least one record of every group. Its links may meet the
@@ -38,10 +38,9 @@ pub struct DocumentFilter {
 impl DocumentFilter {
     pub fn matches(&self, document: &Document) -> bool {
         let named = self.search.as_deref().is_none_or(|search| {
-            document
-                .original_name()
-                .to_ascii_lowercase()
-                .contains(&search.to_ascii_lowercase())
+            let search = search.to_ascii_lowercase();
+            let holds = |text: &str| text.to_ascii_lowercase().contains(&search);
+            holds(document.original_name()) || document.note().is_some_and(holds)
         });
         let in_state = match self.linked {
             LinkedState::All => true,

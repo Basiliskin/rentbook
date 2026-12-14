@@ -414,6 +414,12 @@ fn documents_refusal(error: DocumentsError) -> CommandError {
             "that file is too large; a document can be at most twenty-five megabytes",
         ),
         DocumentsError::EmptyName => CommandError::validation("a document needs a file name"),
+        DocumentsError::NameTooLong => CommandError::validation(
+            "a document name can be at most two hundred fifty-five characters",
+        ),
+        DocumentsError::NoteTooLong => {
+            CommandError::validation("a document note can be at most two thousand characters")
+        }
         DocumentsError::UnknownEntityKind => {
             CommandError::validation("that kind of record cannot hold documents")
         }

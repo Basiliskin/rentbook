@@ -261,6 +261,7 @@ export interface DocumentDto {
   viewableMime: string | null;
   fileType: DocumentFileType;
   links: DocumentLinkDto[];
+  note: string | null;
 }
 
 // records come in display order: each property (depth 0), its units (1), each unit's leases (2),
@@ -442,7 +443,12 @@ export interface Commands {
     args: { documentId: number; kind: DocumentEntityKind; entityId: number };
     result: DocumentDto;
   };
+  rename_document: { args: { id: number; name: string }; result: DocumentDto };
+  // A blank or null note clears it.
+  set_document_note: { args: { id: number; note: string | null }; result: DocumentDto };
   delete_document: { args: { documentId: number }; result: void };
+  // All or nothing: one unknown id deletes no document.
+  delete_documents: { args: { documentIds: number[] }; result: void };
   export_vault: { args: NoArgs; result: ExportVaultDto };
   // The chosen file's name, or null if the landlord cancelled, which keeps an earlier choice.
   choose_import_file: { args: NoArgs; result: string | null };
@@ -506,7 +512,10 @@ export const COMMAND_ARG_KEYS: {
   link_document: ["documentId", "kind", "entityId"],
   bulk_link_documents: ["documentIds", "changes"],
   unlink_document: ["documentId", "kind", "entityId"],
+  rename_document: ["id", "name"],
+  set_document_note: ["id", "note"],
   delete_document: ["documentId"],
+  delete_documents: ["documentIds"],
   export_vault: [],
   choose_import_file: [],
   import_vault_with_password: ["password"],

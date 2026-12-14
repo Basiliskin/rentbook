@@ -181,3 +181,10 @@
 - 2026-12-13 | horizon 26 | Unlock split restyle and bulk delete deferred to horizon 27 after the candid Rethink; user chose the simpler path
 - 2026-12-13 | horizon 26 | A drop or Add files links only when exactly one record is ticked across all drop-downs, else saved Unlinked; supersedes the h22 active-filter drop rule — because several ticks name no one record
 - 2026-12-13 | horizon 26 | Bulk linking allowed: Link to… applies staged changes to all selected Documents, all or nothing; still at most one Link per record — supersedes h23 'Linking acts on one Document at a time'
+- 2026-12-13 | horizon 27 | Migration 0011 adds a nullable documents_document.note this horizon; the user copies the vault folder before first unlock with that build
+- 2026-12-13 | horizon 27 | Rename overwrites original_name (no separate display name); name trimmed, non-empty, ≤255 chars, duplicates allowed
+- 2026-12-13 | horizon 27 | Note is optional free text: trimmed, empty → none, ≤2000 chars; name/note refusals reuse the existing validation error kind
+- 2026-12-13 | horizon 27 | Document search matches name OR note, case-insensitive, in both stores; filter counts stay absolute — supersedes the h26 name-only search rule
+- 2026-12-13 | horizon 27 | Per-tile Link…/Delete buttons and the Documents page's single-document link slide-over are removed; linking and deleting on that page act on the Selection or the preview
+- 2026-12-13 | horizon 27 | Bulk delete confirm is a simple in-page Yes / Cancel; all or nothing — one missing id refuses the whole batch; blobs removed after commit, best-effort
+- 2026-12-13 | horizon 27 | delete_documents takes document_ids: Vec<u64> (key documentIds), matching bulk_link_documents

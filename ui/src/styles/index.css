@@ -10,13 +10,14 @@
 @import "./components/avatar.css";
 @import "./components/documents.css";
 @import "./components/document-picker.css";
-@import "./components/document-links-editor.css";
 @import "./components/document-filter-bar.css";
 @import "./components/document-selection-tray.css";
 @import "./components/document-link-dialog.css";
 @import "./components/preview-window.css";
+@import "./components/preview-document-fields.css";
 @import "./components/batch-upload-report.css";
 @import "./components/typed-confirmation.css";
+@import "./components/bulk-delete-confirm.css";
 @import "./components/secret-fields.css";
 @import "./screens/setup.css";
 @import "./screens/unlock.css";

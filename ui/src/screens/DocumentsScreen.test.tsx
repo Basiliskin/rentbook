@@ -4,9 +4,9 @@ import type { BrowseDocumentsDto, BrowseFilter, CommandName, DocumentDto, Docume
 import type { Call, RawCall } from "../ipc/invoke";
 import { DocumentsScreen } from "./DocumentsScreen";
 
-const SCAN: DocumentDto = { id: 11, originalName: "boiler-scan.png", size: 2048, addedAt: "2026-11-02", viewableMime: "image/png", fileType: "image", links: [] };
-const CONTRACT: DocumentDto = { id: 12, originalName: "contract.pdf", size: 4096, addedAt: "2026-11-03", viewableMime: "application/pdf", fileType: "pdf", links: [] };
-const SHEET: DocumentDto = { id: 13, originalName: "inventory.ods", size: 512, addedAt: "2026-11-04", viewableMime: null, fileType: "other", links: [] };
+const SCAN: DocumentDto = { id: 11, originalName: "boiler-scan.png", size: 2048, addedAt: "2026-11-02", viewableMime: "image/png", fileType: "image", links: [], note: null };
+const CONTRACT: DocumentDto = { id: 12, originalName: "contract.pdf", size: 4096, addedAt: "2026-11-03", viewableMime: "application/pdf", fileType: "pdf", links: [], note: null };
+const SHEET: DocumentDto = { id: 13, originalName: "inventory.ods", size: 512, addedAt: "2026-11-04", viewableMime: null, fileType: "other", links: [], note: null };
 
 const BROWSED: BrowseDocumentsDto = {
   documents: [SCAN, CONTRACT, SHEET],
@@ -92,7 +92,7 @@ async function setInView(element: Element, isIntersecting: boolean) {
 
 const tileOf = async (name: string) =>
   (await screen.findByRole("button", { name: `Open ${name}` })).closest("li") as HTMLElement;
-const searchBox = () => screen.getByRole("searchbox", { name: "Search documents by name" });
+const searchBox = () => screen.getByRole("searchbox", { name: "Search documents by name or note" });
 const linkedButton = (label: "All" | "Unlinked" | "Linked") =>
   screen.getByRole("button", { name: new RegExp(`^${label}`) }) as HTMLButtonElement;
 const dropdown = (kind: string) => screen.getByRole("button", { name: new RegExp(`^${kind}`) }) as HTMLButtonElement;
@@ -275,14 +275,33 @@ test("each record option is a checkbox named after its record", async () => {
   expect(dropdown("Property").getAttribute("aria-expanded")).toBe("false");
 });
 
+test("a search that matches only a Document's note shows that Document", async () => {
+  vi.useFakeTimers();
+  const noted = { ...SHEET, note: "boiler service receipt" };
+  const call = fakeCall({
+    browse_documents: (args) =>
+      Promise.resolve((args as { filter: BrowseFilter }).filter.search === "receipt" ? { ...BROWSED, documents: [noted] } : BROWSED),
+  });
+  renderScreen(call);
+  await act(async () => {});
+
+  fireEvent.change(searchBox(), { target: { value: "receipt" } });
+  await act(async () => {
+    vi.advanceTimersByTime(300);
+  });
+
+  expect(lastFilter(call).search).toBe("receipt");
+  expect(screen.getByRole("button", { name: "Open inventory.ods" })).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Open boiler-scan.png" })).toBeNull();
+});
+
 test("typing quickly sends one search with the full text", async () => {
   vi.useFakeTimers();
   const call = fakeCall();
   renderScreen(call);
   await act(async () => {});
   const search = searchBox() as HTMLInputElement;
-  expect(search.placeholder).toBe("Search by name");
-  expect(search.placeholder).not.toMatch(/note/i);
+  expect(search.placeholder).toBe("Search by name or note");
 
   fireEvent.change(search, { target: { value: "l" } });
   fireEvent.change(search, { target: { value: "le" } });
@@ -411,327 +430,24 @@ test("selecting in the preview window selects the tile and Escape returns to the
   expect((screen.getByRole("checkbox", { name: "Select contract.pdf" }) as HTMLInputElement).checked).toBe(true);
 });
 
-test("Delete asks first and cancelling deletes nothing", async () => {
-  const call = fakeCall();
-  renderScreen(call);
-  const tile = await tileOf("contract.pdf");
-
-  fireEvent.click(within(tile).getByRole("button", { name: "Delete" }));
-  expect(within(tile).getByText("Delete this document and its links?")).not.toBeNull();
-  fireEvent.click(within(tile).getByRole("button", { name: "Cancel" }));
-
-  expect(callsOf(call, "delete_document")).toHaveLength(0);
-  expect(within(tile).queryByText("Delete this document and its links?")).toBeNull();
-});
-
-test("confirming Delete deletes the document and reloads the same filter", async () => {
-  const call = fakeCall();
-  renderScreen(call);
-  await screen.findByText("contract.pdf");
-  tick("Tenant", /^Robin Ash/);
-  const recordArgs = { filter: { ...ALL_FILTER, records: [{ kind: "tenant", id: 4 }] } };
-  await vi.waitFor(() => expect(call).toHaveBeenLastCalledWith("browse_documents", recordArgs));
-
-  const tile = await tileOf("contract.pdf");
-  fireEvent.click(within(tile).getByRole("button", { name: "Delete" }));
-  fireEvent.click(within(tile).getByRole("button", { name: "Yes, delete" }));
-
-  await vi.waitFor(() => expect(call).toHaveBeenLastCalledWith("browse_documents", recordArgs));
-  const commands = call.mock.calls.map(([command]) => command);
-  expect(commands.slice(-2)).toEqual(["delete_document", "browse_documents"]);
-  expect(call).toHaveBeenCalledWith("delete_document", { documentId: CONTRACT.id });
-});
-
-test("a refused delete is shown as an alert", async () => {
-  const call = fakeCall({
-    delete_document: () => Promise.reject({ kind: "DocumentNotFound", message: "that document no longer exists" }),
-  });
-  renderScreen(call);
-  const tile = await tileOf("contract.pdf");
-
-  fireEvent.click(within(tile).getByRole("button", { name: "Delete" }));
-  fireEvent.click(within(tile).getByRole("button", { name: "Yes, delete" }));
-
-  expect((await screen.findByRole("alert")).textContent).toBe("that document no longer exists");
-  expect(callsOf(call, "browse_documents")).toHaveLength(1);
-});
-
 const ELM: DocumentLinkDto = { kind: "property", id: 1, label: "Elm Row 4, Lakeside" };
-const ELM_FLAT: DocumentLinkDto = { kind: "unit", id: 2, label: "Elm Row 4, Lakeside — Flat 1" };
-const ELM_LEASE: DocumentLinkDto = { kind: "lease", id: 3, label: "Elm Row 4, Lakeside — Flat 1 — Robin Ash — from 2026-06-01" };
-const ROBIN: DocumentLinkDto = { kind: "tenant", id: 2, label: "Robin Ash" };
+const ROBIN: DocumentLinkDto = { kind: "tenant", id: 4, label: "Robin Ash" };
 
-const TWO_PROPERTIES: BrowseDocumentsDto = {
-  ...BROWSED,
-  records: [
-    { kind: "property", id: 1, label: "Elm Row 4, Lakeside", depth: 0, count: 5, parentLabel: null },
-    { kind: "unit", id: 2, label: "Flat 1", depth: 1, count: 3, parentLabel: "Elm Row 4, Lakeside" },
-    { kind: "lease", id: 3, label: "Flat 1 — Robin Ash — from 2026-06-01", depth: 2, count: 1, parentLabel: "Flat 1" },
-    { kind: "unit", id: 5, label: "Attic", depth: 1, count: 0, parentLabel: "Elm Row 4, Lakeside" },
-    { kind: "property", id: 6, label: "Oak Lane 9, Hillview", depth: 0, count: 0, parentLabel: null },
-    { kind: "unit", id: 7, label: "Flat 1", depth: 1, count: 0, parentLabel: "Oak Lane 9, Hillview" },
-    { kind: "tenant", id: 2, label: "Robin Ash", depth: 0, count: 2, parentLabel: null },
-  ],
-};
+test("a tile shows its type, name and links, or Unlinked, and has no Link… or Delete button", async () => {
+  const linkedContract = { ...CONTRACT, links: [ELM, ROBIN] };
+  renderScreen(fakeCall({ browse_documents: () => Promise.resolve({ ...BROWSED, documents: [SCAN, linkedContract] }) }));
 
-const linkedTo = (...links: DocumentLinkDto[]): DocumentDto => ({ ...CONTRACT, links });
-const browsedWith = (...documents: DocumentDto[]) => () => Promise.resolve({ ...TWO_PROPERTIES, documents });
+  const scan = await tileOf("boiler-scan.png");
+  const contract = await tileOf("contract.pdf");
 
-async function openLinks(name = "contract.pdf") {
-  fireEvent.click(within(await tileOf(name)).getByRole("button", { name: "Link to…" }));
-  return screen.getByRole("dialog", { name: `Link ${name} to…` });
-}
-
-const currentLinks = (dialog: HTMLElement) =>
-  within(dialog)
-    .queryAllByRole("button", { name: /^Unlink from / })
-    .map((button) => button.getAttribute("aria-label")?.replace("Unlink from ", ""));
-const recordButtons = (dialog: HTMLElement) =>
-  within(within(dialog).getByRole("list", { name: "Records" })).getAllByRole("button") as HTMLButtonElement[];
-const recordLabels = (dialog: HTMLElement) => recordButtons(dialog).map((button) => button.textContent);
-const searchRecords = (dialog: HTMLElement, text: string) =>
-  fireEvent.change(within(dialog).getByRole("searchbox", { name: "Search records" }), { target: { value: text } });
-
-test.each([
-  ["property", 0, ELM],
-  ["unit", 1, ELM_FLAT],
-  ["lease", 2, ELM_LEASE],
-  ["tenant", 6, ROBIN],
-] as const)("an Unlinked document can be linked to a %s", async (kind, row, link) => {
-  const call = fakeCall({ browse_documents: browsedWith(CONTRACT), link_document: () => Promise.resolve(linkedTo(link)) });
-  renderScreen(call);
-  const dialog = await openLinks();
-  expect(within(dialog).getByText("Not linked to any record.")).not.toBeNull();
-
-  fireEvent.click(recordButtons(dialog)[row]);
-
-  await vi.waitFor(() => expect(currentLinks(dialog)).toEqual([link.label]));
-  expect(callsOf(call, "link_document")).toEqual([
-    ["link_document", { documentId: CONTRACT.id, kind, entityId: link.id }],
-  ]);
-  expect(recordButtons(dialog).filter((button) => button.disabled)).toEqual([recordButtons(dialog)[row]]);
-});
-
-test("a linked record cannot be picked again, but a tenant with the same number can", async () => {
-  const call = fakeCall({
-    browse_documents: browsedWith(linkedTo(ELM_FLAT)),
-    link_document: () => Promise.resolve(linkedTo(ELM_FLAT, ROBIN)),
-  });
-  renderScreen(call);
-  const dialog = await openLinks();
-
-  const [, flat, , , , otherFlat, robin] = recordButtons(dialog);
-  expect(flat.disabled).toBe(true);
-  expect(flat.textContent).toBe("Flat 1Already linked");
-  expect(otherFlat.disabled).toBe(false);
-  expect(robin.disabled).toBe(false);
-  fireEvent.click(flat);
-  expect(callsOf(call, "link_document")).toHaveLength(0);
-
-  fireEvent.click(robin);
-  await vi.waitFor(() => expect(currentLinks(dialog)).toEqual([ELM_FLAT.label, ROBIN.label]));
-});
-
-test("searching records keeps the property above units with the same name", async () => {
-  renderScreen(fakeCall({ browse_documents: browsedWith(CONTRACT) }));
-  const dialog = await openLinks();
-
-  searchRecords(dialog, " flat 1 ");
-  expect(recordLabels(dialog)).toEqual([
-    "Elm Row 4, Lakeside",
-    "Flat 1",
-    "Flat 1 — Robin Ash — from 2026-06-01",
-    "Oak Lane 9, Hillview",
-    "Flat 1",
-  ]);
-
-  searchRecords(dialog, "oak");
-  expect(recordLabels(dialog)).toEqual(["Oak Lane 9, Hillview", "Flat 1"]);
-
-  searchRecords(dialog, "birch");
-  expect(within(dialog).getByRole("status").textContent).toBe("No record matches “birch”.");
-  expect(within(dialog).queryByRole("list", { name: "Records" })).toBeNull();
-});
-
-test("unlinking one of three records leaves the other two", async () => {
-  const call = fakeCall({
-    browse_documents: browsedWith(linkedTo(ELM, ELM_FLAT, ROBIN)),
-    unlink_document: () => Promise.resolve(linkedTo(ELM, ROBIN)),
-  });
-  renderScreen(call);
-  const dialog = await openLinks();
-  expect(currentLinks(dialog)).toEqual([ELM.label, ELM_FLAT.label, ROBIN.label]);
-
-  fireEvent.click(within(dialog).getByRole("button", { name: `Unlink from ${ELM_FLAT.label}` }));
-
-  await vi.waitFor(() => expect(currentLinks(dialog)).toEqual([ELM.label, ROBIN.label]));
-  expect(callsOf(call, "unlink_document")).toEqual([
-    ["unlink_document", { documentId: CONTRACT.id, kind: "unit", entityId: 2 }],
-  ]);
-});
-
-test("unlinking the filtered record drops the tile but keeps the surface open", async () => {
-  let unlinked = false;
-  const call = fakeCall({
-    browse_documents: (args) => {
-      const filtered = (args as { filter: BrowseFilter }).filter.records.length > 0;
-      return unlinked && filtered
-        ? Promise.resolve({
-            ...TWO_PROPERTIES,
-            documents: [],
-            records: TWO_PROPERTIES.records.map((record) => (record.kind === "tenant" ? { ...record, count: 1 } : record)),
-          })
-        : browsedWith(linkedTo(ELM, ROBIN))();
-    },
-    unlink_document: () => {
-      unlinked = true;
-      return Promise.resolve(linkedTo(ELM));
-    },
-  });
-  renderScreen(call);
-  await tileOf("contract.pdf");
-  fireEvent.change(searchBox(), { target: { value: "contract" } });
-  tick("Tenant", /^Robin Ash/);
-  const pageArgs = { filter: { ...ALL_FILTER, search: "contract", records: [{ kind: "tenant", id: 2 }] } };
-  await vi.waitFor(() => expect(call).toHaveBeenLastCalledWith("browse_documents", pageArgs));
-  const before = callsOf(call, "browse_documents").length;
-  const dialog = await openLinks();
-
-  fireEvent.click(within(dialog).getByRole("button", { name: `Unlink from ${ROBIN.label}` }));
-
-  await vi.waitFor(() => expect(screen.queryByRole("button", { name: "Open contract.pdf" })).toBeNull());
-  expect(callsOf(call, "browse_documents")).toHaveLength(before + 1);
-  expect(call).toHaveBeenLastCalledWith("browse_documents", pageArgs);
-  expect(currentLinks(screen.getByRole("dialog"))).toEqual([ELM.label]);
-  expect(option("Tenant", /^Robin Ash/).closest("label")?.textContent).toBe("Robin Ash1");
-});
-
-test("linking while only Unlinked documents are shown keeps the surface open with the new link", async () => {
-  let linked = false;
-  const call = fakeCall({
-    browse_documents: () =>
-      Promise.resolve(
-        linked
-          ? { ...TWO_PROPERTIES, documents: [], unlinkedCount: 5 }
-          : { ...TWO_PROPERTIES, documents: [CONTRACT] },
-      ),
-    link_document: () => {
-      linked = true;
-      return Promise.resolve(linkedTo(ELM));
-    },
-  });
-  renderScreen(call);
-  await tileOf("contract.pdf");
-  fireEvent.click(linkedButton("Unlinked"));
-  const dialog = await openLinks();
-
-  fireEvent.click(recordButtons(dialog)[0]);
-
-  await vi.waitFor(() => expect(linkedButton("Unlinked").textContent).toBe("Unlinked5"));
-  expect(screen.getByText("0 of 42")).not.toBeNull();
-  expect(call).toHaveBeenLastCalledWith("browse_documents", { filter: { ...ALL_FILTER, linkedState: "unlinked" } });
-  expect(screen.getByText("No documents match.")).not.toBeNull();
-  expect(currentLinks(screen.getByRole("dialog"))).toEqual([ELM.label]);
-});
-
-test("removing the last link lists the document under Unlinked", async () => {
-  let unlinked = false;
-  const call = fakeCall({
-    browse_documents: (args) => {
-      const unlinkedOnly = (args as { filter: BrowseFilter }).filter.linkedState === "unlinked";
-      const document = unlinked ? CONTRACT : linkedTo(ELM);
-      return Promise.resolve({
-        ...TWO_PROPERTIES,
-        documents: unlinkedOnly && !unlinked ? [] : [document],
-        unlinkedCount: unlinked ? 1 : 0,
-      });
-    },
-    unlink_document: () => {
-      unlinked = true;
-      return Promise.resolve(CONTRACT);
-    },
-  });
-  renderScreen(call);
-  const dialog = await openLinks();
-
-  fireEvent.click(within(dialog).getByRole("button", { name: `Unlink from ${ELM.label}` }));
-
-  expect(await within(dialog).findByText("Not linked to any record.")).not.toBeNull();
-  await vi.waitFor(() => expect(linkedButton("Unlinked").textContent).toBe("Unlinked1"));
-  fireEvent.keyDown(window, { key: "Escape" });
-  fireEvent.click(linkedButton("Unlinked"));
-  await vi.waitFor(() =>
-    expect(call).toHaveBeenLastCalledWith("browse_documents", { filter: { ...ALL_FILTER, linkedState: "unlinked" } }),
-  );
-  expect(await tileOf("contract.pdf")).not.toBeNull();
-});
-
-test.each(["link_document", "unlink_document"] as const)(
-  "a refused %s is explained only inside the surface and changes no link",
-  async (command) => {
-    const refuse = () => Promise.reject({ kind: "DocumentNotFound", message: "that document no longer exists" });
-    const call = fakeCall({ browse_documents: browsedWith(linkedTo(ROBIN)), [command]: refuse });
-    renderScreen(call);
-    const dialog = await openLinks();
-
-    fireEvent.click(
-      command === "link_document"
-        ? recordButtons(dialog)[0]
-        : within(dialog).getByRole("button", { name: `Unlink from ${ROBIN.label}` }),
-    );
-
-    expect((await within(dialog).findByRole("alert")).textContent).toBe("that document no longer exists");
-    expect(screen.getAllByRole("alert")).toHaveLength(1);
-    expect(currentLinks(dialog)).toEqual([ROBIN.label]);
-
-    fireEvent.keyDown(window, { key: "Escape" });
-    expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.queryByRole("alert")).toBeNull();
-  },
-);
-
-test("an earlier refusal on the page is not shown in the surface", async () => {
-  const call = fakeCall({
-    browse_documents: browsedWith(CONTRACT),
-    delete_document: () => Promise.reject({ kind: "DocumentNotFound", message: "that document no longer exists" }),
-  });
-  renderScreen(call);
-  const tile = await tileOf("contract.pdf");
-  fireEvent.click(within(tile).getByRole("button", { name: "Delete" }));
-  fireEvent.click(within(tile).getByRole("button", { name: "Yes, delete" }));
-  await screen.findByRole("alert");
-
-  await openLinks();
-
-  expect(screen.queryByRole("alert")).toBeNull();
-});
-
-test("only one panel is open and Escape returns to the page", async () => {
-  renderScreen(fakeCall({ browse_documents: browsedWith(CONTRACT) }));
-  fireEvent.click(await screen.findByRole("button", { name: "Open contract.pdf" }));
-  await screen.findByRole("dialog", { name: "contract.pdf" });
-
-  await openLinks();
-  expect(screen.getAllByRole("dialog")).toHaveLength(1);
-
-  fireEvent.keyDown(window, { key: "Escape" });
-  expect(screen.queryByRole("dialog")).toBeNull();
-  expect(await tileOf("contract.pdf")).not.toBeNull();
-});
-
-test("a second click while a change is running sends nothing", async () => {
-  const reply = deferred<DocumentDto>();
-  const call = fakeCall({ browse_documents: browsedWith(linkedTo(ROBIN)), link_document: () => reply.promise });
-  renderScreen(call);
-  const dialog = await openLinks();
-
-  fireEvent.click(recordButtons(dialog)[0]);
-  fireEvent.click(recordButtons(dialog)[0]);
-  fireEvent.click(recordButtons(dialog)[1]);
-  fireEvent.click(within(dialog).getByRole("button", { name: `Unlink from ${ROBIN.label}` }));
-  await act(async () => reply.resolve(linkedTo(ELM, ROBIN)));
-
-  expect(callsOf(call, "link_document")).toHaveLength(1);
-  expect(callsOf(call, "unlink_document")).toHaveLength(0);
-  expect(currentLinks(dialog)).toEqual([ELM.label, ROBIN.label]);
+  expect(scan.querySelector(".doc-tile-badge")?.textContent).toBe("Image");
+  expect(within(scan).getByText("Unlinked")).not.toBeNull();
+  expect(within(contract).getByText("PDF")).not.toBeNull();
+  expect(within(contract).getByText(ELM.label)).not.toBeNull();
+  expect(within(contract).getByText(ROBIN.label)).not.toBeNull();
+  expect(within(contract).queryByText("Unlinked")).toBeNull();
+  for (const tile of [scan, contract]) {
+    expect(within(tile).queryByRole("button", { name: /Link…|Delete/ })).toBeNull();
+    expect(within(tile).getAllByRole("button")).toHaveLength(1);
+  }
 });

@@ -4,8 +4,8 @@ import type { AttachDocumentHeaders, AttachedDocumentDto, BrowseDocumentsDto, Br
 import type { Call, RawCall } from "../ipc/invoke";
 import { DocumentsScreen } from "./DocumentsScreen";
 
-const SCAN: DocumentDto = { id: 11, originalName: "boiler-scan.png", size: 2048, addedAt: "2026-11-02", viewableMime: "image/png", fileType: "image", links: [] };
-const CONTRACT: DocumentDto = { id: 12, originalName: "contract.pdf", size: 4096, addedAt: "2026-11-03", viewableMime: "application/pdf", fileType: "pdf", links: [] };
+const SCAN: DocumentDto = { id: 11, originalName: "boiler-scan.png", size: 2048, addedAt: "2026-11-02", viewableMime: "image/png", fileType: "image", links: [], note: null };
+const CONTRACT: DocumentDto = { id: 12, originalName: "contract.pdf", size: 4096, addedAt: "2026-11-03", viewableMime: "application/pdf", fileType: "pdf", links: [], note: null };
 
 const BROWSED: BrowseDocumentsDto = {
   documents: [SCAN, CONTRACT],
@@ -147,7 +147,7 @@ test("a drop with exactly one ticked property links each file to it, even while 
   const callRaw = fakeCallRaw();
   const page = await renderScreen(call, callRaw);
   tick("Property", /^Elm Row/);
-  fireEvent.change(screen.getByRole("searchbox", { name: "Search documents by name" }), { target: { value: "boiler" } });
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search documents by name or note" }), { target: { value: "boiler" } });
 
   await drop(page, [fakeFile("a.png"), fakeFile("b.png")]);
   await report();
@@ -191,7 +191,7 @@ test("a drop with only a search typed saves the file Unlinked", async () => {
   const call = fakeCall();
   const callRaw = fakeCallRaw();
   const page = await renderScreen(call, callRaw);
-  fireEvent.change(screen.getByRole("searchbox", { name: "Search documents by name" }), { target: { value: "boiler" } });
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search documents by name or note" }), { target: { value: "boiler" } });
 
   await drop(page, [fakeFile("scan.png")]);
   await report();

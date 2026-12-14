@@ -1,0 +1,11 @@
+.bulk-delete-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.bulk-delete-confirm span {
+  margin-right: 0.2rem;
+  white-space: nowrap;
+}

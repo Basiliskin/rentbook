@@ -127,7 +127,7 @@ export function App() {
   );
 
   return (
-    <main className={view.name === "home" ? "app" : "app app-padded"}>
+    <main className={view.name === "home" || view.name === "unlock" ? "app" : "app app-padded"}>
       {renderView(view, activationWarning, guardedCall, guardedCallRaw, navigation)}
     </main>
   );

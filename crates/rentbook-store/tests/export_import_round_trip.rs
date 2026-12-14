@@ -132,13 +132,19 @@ fn store_documents(vault: &mut UnlockedVault) -> Vec<Document> {
     ];
     let photo_links = vec![link(EntityKind::Unit, 10)];
     let files = [
-        (PDF, "lease.pdf", ViewableKind::Pdf, every_kind),
-        (PNG, "meter.png", ViewableKind::Png, photo_links),
+        (
+            PDF,
+            "lease.pdf",
+            ViewableKind::Pdf,
+            every_kind,
+            Some("invented note: signed copy"),
+        ),
+        (PNG, "meter.png", ViewableKind::Png, photo_links, None),
     ];
     files
         .into_iter()
         .zip(1..)
-        .map(|((content, name, kind, links), id)| {
+        .map(|((content, name, kind, links, note), id)| {
             let document = Document::restore(DocumentParts {
                 id: DocumentId::from_raw(id),
                 file: DocumentFile {
@@ -150,6 +156,7 @@ fn store_documents(vault: &mut UnlockedVault) -> Vec<Document> {
                 },
                 added_at: day(2026, Month::April, 2),
                 links,
+                note: note.map(str::to_owned),
             });
             SqliteDocumentRepository::new(vault.connection())
                 .save(&document)
@@ -232,10 +239,9 @@ fn export(vault: &UnlockedVault, seeded: &Seeded, out: &TempDir) -> PathBuf {
 
 fn assert_documents(vault: &UnlockedVault, seeded: &Seeded) {
     let repo = SqliteDocumentRepository::new(vault.connection());
-    assert_eq!(
-        repo.list_matching(&DocumentFilter::default()).unwrap(),
-        seeded.documents
-    );
+    let documents = repo.list_matching(&DocumentFilter::default()).unwrap();
+    assert_eq!(documents, seeded.documents);
+    assert_eq!(documents[0].note(), Some("invented note: signed copy"));
 }
 
 fn assert_reproduces(vault: &mut UnlockedVault, seeded: &Seeded, currency: &Currency) {

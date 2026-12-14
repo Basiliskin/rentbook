@@ -9,8 +9,9 @@ use crate::billing::domain::{LeaseLedger, LeaseTracking};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::documents::application::{
-    browse_documents, bulk_link_documents, unlink_document, DocumentBrowse, DocumentFilter,
-    DocumentQuery, DocumentRepositoryError, LinkChange, LinkedState, RepositoryLinkedEntities,
+    browse_documents, bulk_delete_documents, bulk_link_documents, rename_document,
+    set_document_note, unlink_document, DocumentBrowse, DocumentFilter, DocumentQuery,
+    DocumentRepositoryError, LinkChange, LinkedState, RepositoryLinkedEntities,
 };
 use crate::documents::domain::{
     BlobAddress, Document, DocumentFile, DocumentLink, DocumentParts, DocumentsError, EntityKind,
@@ -117,6 +118,10 @@ macro_rules! unit_of_work_contract {
             inv_d16_linked_state_combines_with_records_and_types,
             inv_d17_bulk_linking_applies_every_change_in_one_run,
             inv_d17_a_failure_inside_the_batch_changes_no_document,
+            inv_d18_bulk_delete_removes_every_selected_document_and_its_links,
+            inv_d18_a_missing_id_deletes_nothing,
+            inv_d20_search_matches_name_or_note_ignoring_case,
+            inv_d21_rename_and_note_are_checked_on_save_and_persist,
         );
     };
     (@cases $harness:ty; $($case:ident),+ $(,)?) => {
@@ -1069,6 +1074,7 @@ fn document_on(raw: u64, links: Vec<DocumentLink>) -> Document {
         },
         added_at: day(2026, Month::March, 15),
         links,
+        note: None,
     })
 }
 
@@ -1790,4 +1796,250 @@ pub fn inv_d17_a_failure_inside_the_batch_changes_no_document<H: UnitOfWorkHarne
         Err(AppError::UnknownLinkedEntity(unknown))
     );
     assert_eq!(every_document(&mut harness), before);
+}
+
+fn bulk_deleted<H: UnitOfWorkHarness>(
+    harness: &mut H,
+    ids: &[u64],
+) -> Result<Vec<BlobAddress>, AppError> {
+    let ids: Vec<_> = ids.iter().copied().map(DocumentId::from_raw).collect();
+    harness.run(
+        |tx| {
+            let released = bulk_delete_documents(tx.documents().0, &ids)?;
+            Ok((released, no_events()))
+        },
+        no_handlers(),
+    )
+}
+
+fn listed_for<H: UnitOfWorkHarness>(harness: &mut H, link: DocumentLink) -> Vec<u64> {
+    harness
+        .run(
+            |tx| {
+                let listed = tx.documents().0.list_for(link.kind, link.entity_id)?;
+                Ok((listed, no_events()))
+            },
+            no_handlers(),
+        )
+        .unwrap()
+        .iter()
+        .map(|document| document.id().raw())
+        .collect()
+}
+
+pub fn inv_d18_bulk_delete_removes_every_selected_document_and_its_links<H: UnitOfWorkHarness>() {
+    let FiledTree {
+        mut harness,
+        property,
+        unit,
+        tenant,
+        ..
+    } = filed_tree::<H>();
+    let before = every_document(&mut harness);
+    let addresses: Vec<BlobAddress> = before
+        .iter()
+        .filter(|document| [1, 4, 7].contains(&document.id().raw()))
+        .map(|document| document.blob_address().clone())
+        .collect();
+
+    let released = bulk_deleted(&mut harness, &[1, 4, 1, 7, 4]).unwrap();
+
+    assert_eq!(released, addresses);
+    let remaining: Vec<u64> = every_document(&mut harness)
+        .iter()
+        .map(|document| document.id().raw())
+        .collect();
+    assert_eq!(remaining, vec![2, 3, 5, 6, 8]);
+    assert_eq!(
+        every_document(&mut harness),
+        before
+            .into_iter()
+            .filter(|document| ![1, 4, 7].contains(&document.id().raw()))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(listed_for(&mut harness, property[0]), Vec::<u64>::new());
+    assert_eq!(listed_for(&mut harness, tenant), vec![5]);
+    assert_eq!(listed_for(&mut harness, unit[0]), vec![2]);
+
+    assert_eq!(bulk_deleted(&mut harness, &[]), Ok(Vec::new()));
+}
+
+pub fn inv_d18_a_missing_id_deletes_nothing<H: UnitOfWorkHarness>() {
+    let FiledTree {
+        mut harness,
+        property,
+        tenant,
+        ..
+    } = filed_tree::<H>();
+    let before = every_document(&mut harness);
+    let missing = DocumentId::from_raw(99);
+
+    for ids in [[1, 99, 4], [1, 4, 99]] {
+        assert_eq!(
+            bulk_deleted(&mut harness, &ids),
+            Err(AppError::DocumentNotFound(missing)),
+            "{ids:?}"
+        );
+        assert_eq!(every_document(&mut harness), before, "{ids:?}");
+        assert_eq!(listed_for(&mut harness, property[0]), vec![1], "{ids:?}");
+        assert_eq!(listed_for(&mut harness, tenant), vec![4, 5], "{ids:?}");
+    }
+}
+
+fn renamed<H: UnitOfWorkHarness>(harness: &mut H, raw: u64, name: &str) -> Result<(), AppError> {
+    harness.run(
+        |tx| {
+            rename_document(tx.documents().0, DocumentId::from_raw(raw), name)?;
+            Ok(((), no_events()))
+        },
+        no_handlers(),
+    )
+}
+
+fn noted<H: UnitOfWorkHarness>(
+    harness: &mut H,
+    raw: u64,
+    note: Option<&str>,
+) -> Result<(), AppError> {
+    harness.run(
+        |tx| {
+            set_document_note(tx.documents().0, DocumentId::from_raw(raw), note)?;
+            Ok(((), no_events()))
+        },
+        no_handlers(),
+    )
+}
+
+fn stored<H: UnitOfWorkHarness>(harness: &mut H, raw: u64) -> Document {
+    every_document(harness)
+        .into_iter()
+        .find(|document| document.id().raw() == raw)
+        .expect("the document is stored")
+}
+
+fn searched(search: &str, linked: LinkedState) -> DocumentQuery {
+    DocumentQuery {
+        search: Some(search.into()),
+        linked,
+        ..DocumentQuery::default()
+    }
+}
+
+pub fn inv_d20_search_matches_name_or_note_ignoring_case<H: UnitOfWorkHarness>() {
+    let FiledTree {
+        mut harness,
+        documents: d,
+        ..
+    } = filed_tree::<H>();
+    for (raw, note) in [
+        (2, "boiler serviced"),
+        (7, "Boiler manual"),
+        (3, "1000 paid"),
+        (6, "100% paid"),
+        (5, "rent_due"),
+        (8, "rent due"),
+    ] {
+        noted(&mut harness, raw, Some(note)).unwrap();
+    }
+    let mut listed = |search: &str, linked| listed_by(&mut harness, searched(search, linked));
+
+    assert_eq!(
+        listed("BOILER", LinkedState::All),
+        vec![d.on_unit, d.unlinked]
+    );
+    assert_eq!(listed("DEED", LinkedState::All), vec![d.on_property]);
+    assert_eq!(listed("boiler", LinkedState::Unlinked), vec![d.unlinked]);
+    assert_eq!(listed("boiler", LinkedState::Linked), vec![d.on_unit]);
+    assert_eq!(
+        listed("deed", LinkedState::Unlinked),
+        Vec::<DocumentId>::new(),
+        "the name-or-note match still narrows with the linked state"
+    );
+    assert_eq!(listed("0%", LinkedState::All), vec![d.on_other_property]);
+    assert_eq!(listed("t_d", LinkedState::All), vec![d.tenant_only]);
+    assert_eq!(
+        listed("PDF", LinkedState::All),
+        vec![
+            d.on_property,
+            d.lease_only,
+            d.tenant_only,
+            d.on_other_property
+        ]
+    );
+
+    let all = browsed(&mut harness, DocumentQuery::default()).unwrap();
+    let narrowed = browsed(&mut harness, searched("boiler", LinkedState::All)).unwrap();
+    assert_eq!(narrowed.counts, all.counts, "counts stay absolute");
+}
+
+pub fn inv_d21_rename_and_note_are_checked_on_save_and_persist<H: UnitOfWorkHarness>() {
+    let FiledTree { mut harness, .. } = filed_tree::<H>();
+    let name_of = |harness: &mut H, raw| stored(harness, raw).original_name().to_owned();
+    let note_of = |harness: &mut H, raw| stored(harness, raw).note().map(str::to_owned);
+    let refused = |error| Err(AppError::Documents(error));
+
+    renamed(&mut harness, 1, "  lease.pdf  ").unwrap();
+    assert_eq!(name_of(&mut harness, 1), "lease.pdf");
+    renamed(&mut harness, 2, "lease.pdf").unwrap();
+    assert_eq!(
+        name_of(&mut harness, 2),
+        "lease.pdf",
+        "duplicates are allowed"
+    );
+    assert_eq!(name_of(&mut harness, 1), "lease.pdf");
+
+    assert_eq!(
+        renamed(&mut harness, 1, "   "),
+        refused(DocumentsError::EmptyName)
+    );
+    let longest = "n".repeat(255);
+    renamed(&mut harness, 1, &format!(" {longest} ")).unwrap();
+    assert_eq!(name_of(&mut harness, 1), longest);
+    assert_eq!(
+        renamed(&mut harness, 1, &"n".repeat(256)),
+        refused(DocumentsError::NameTooLong)
+    );
+    assert_eq!(name_of(&mut harness, 1), longest);
+    let hebrew = "א".repeat(255);
+    renamed(&mut harness, 3, &hebrew).unwrap();
+    assert_eq!(name_of(&mut harness, 3), hebrew);
+
+    noted(&mut harness, 4, Some("  boiler serviced  ")).unwrap();
+    assert_eq!(note_of(&mut harness, 4).as_deref(), Some("boiler serviced"));
+    let longest_note = "é".repeat(2000);
+    noted(&mut harness, 4, Some(&longest_note)).unwrap();
+    assert_eq!(note_of(&mut harness, 4), Some(longest_note.clone()));
+    assert_eq!(
+        noted(&mut harness, 4, Some(&"é".repeat(2001))),
+        refused(DocumentsError::NoteTooLong)
+    );
+    assert_eq!(note_of(&mut harness, 4), Some(longest_note));
+    noted(&mut harness, 4, Some("   ")).unwrap();
+    assert_eq!(note_of(&mut harness, 4), None);
+
+    let missing = DocumentId::from_raw(99);
+    assert_eq!(
+        renamed(&mut harness, 99, "x.pdf"),
+        Err(AppError::DocumentNotFound(missing))
+    );
+    assert_eq!(
+        noted(&mut harness, 99, None),
+        Err(AppError::DocumentNotFound(missing))
+    );
+
+    let long_stored = typed_document(9, &"s".repeat(300), None, vec![]);
+    harness
+        .run(
+            |tx| {
+                tx.documents().0.save(&long_stored)?;
+                Ok(((), no_events()))
+            },
+            no_handlers(),
+        )
+        .unwrap();
+    assert_eq!(
+        stored(&mut harness, 9),
+        long_stored,
+        "restore applies no checks"
+    );
 }

@@ -50,15 +50,10 @@ interface TileProps {
   document: DocumentDto;
   limiter: LoadLimiter;
   highlighted: boolean;
-  confirming: boolean;
   selected: boolean;
   selecting: boolean;
   onOpen: () => void;
   onSelect: (range: boolean) => void;
-  onEditLinks: () => void;
-  onAskDelete: () => void;
-  onCancelDelete: () => void;
-  onDelete: () => void;
 }
 
 export function DocumentTile({
@@ -66,15 +61,10 @@ export function DocumentTile({
   document,
   limiter,
   highlighted,
-  confirming,
   selected,
   selecting,
   onOpen,
   onSelect,
-  onEditLinks,
-  onAskDelete,
-  onCancelDelete,
-  onDelete,
 }: TileProps) {
   const tileRef = useRef<HTMLLIElement>(null);
   const isImage = document.fileType === "image";
@@ -109,29 +99,21 @@ export function DocumentTile({
           ) : (
             <span className="doc-tile-placeholder">{TYPE_LABEL[document.fileType]}</span>
           )}
+          {isImage && <span className="doc-tile-badge">{TYPE_LABEL.image}</span>}
         </span>
         <span className="doc-tile-name">{document.originalName}</span>
+        <span className="doc-tile-links">
+          {document.links.length === 0 ? (
+            <span className="doc-tile-unlinked">Unlinked</span>
+          ) : (
+            document.links.map((link) => (
+              <span key={`${link.kind}:${link.id}`} className="doc-tile-link">
+                {link.label}
+              </span>
+            ))
+          )}
+        </span>
       </button>
-      {confirming ? (
-        <span className="doc-tile-confirm" role="group" aria-label="Confirm delete">
-          <span>Delete this document and its links?</span>
-          <button type="button" className="btn-small ghost" onClick={onDelete}>
-            Yes, delete
-          </button>
-          <button type="button" className="btn-ghost" onClick={onCancelDelete}>
-            Cancel
-          </button>
-        </span>
-      ) : (
-        <span className="doc-tile-actions">
-          <button type="button" className="btn-ghost" onClick={onEditLinks}>
-            Link to…
-          </button>
-          <button type="button" className="btn-ghost" onClick={onAskDelete}>
-            Delete
-          </button>
-        </span>
-      )}
     </li>
   );
 }

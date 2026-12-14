@@ -4,9 +4,9 @@ use std::time::Duration;
 
 use rentbook_app_lib::commands::documents::{
     attach_document_in, browse_documents_in, bulk_link_documents_in, delete_document_in,
-    link_document_in, list_documents_in, read_upload, unlink_document_in, view_document_in,
-    AttachedDocumentDto, BrowseDocumentsDto, BrowseFilterInput, DocumentDto, LinkChangeInput,
-    RecordInput, Upload,
+    delete_documents_in, link_document_in, list_documents_in, read_upload, rename_document_in,
+    set_document_note_in, unlink_document_in, view_document_in, AttachedDocumentDto,
+    BrowseDocumentsDto, BrowseFilterInput, DocumentDto, LinkChangeInput, RecordInput, Upload,
 };
 use rentbook_app_lib::commands::leases::{
     discard_lease_in, draft_lease_in, sign_lease_in, LeaseTerms,
@@ -386,11 +386,13 @@ fn the_list_has_the_keys_the_ui_reads() {
             "fileType",
             "id",
             "links",
+            "note",
             "originalName",
             "size",
             "viewableMime"
         ]
     );
+    assert_eq!(rows[0]["note"], json!(null));
     assert_eq!(
         rows[0]["links"],
         json!([{ "kind": "tenant", "id": tenant, "label": "Invented Tenant" }])
@@ -912,6 +914,10 @@ fn document_refusal_texts_name_no_ids_or_paths() {
         link_document_in(&profile.session, text_id, "vendor", tenant).unwrap_err(),
         unlink_document_in(&profile.session, 90, "tenant", tenant).unwrap_err(),
         unlink_document_in(&profile.session, text_id, "vendor", tenant).unwrap_err(),
+        rename_document_in(&profile.session, text_id, " ").unwrap_err(),
+        rename_document_in(&profile.session, text_id, &"n".repeat(256)).unwrap_err(),
+        set_document_note_in(&profile.session, text_id, Some(&"n".repeat(2001))).unwrap_err(),
+        rename_document_in(&profile.session, 90, "x").unwrap_err(),
     ];
     for refusal in refusals {
         let message = &refusal.message;
@@ -1519,6 +1525,7 @@ fn the_browse_result_has_the_keys_the_ui_reads() {
             "fileType",
             "id",
             "links",
+            "note",
             "originalName",
             "size",
             "viewableMime"
@@ -1763,5 +1770,174 @@ fn inv_d17_a_refused_batch_changes_no_document() {
             listed(&profile, "property", property),
         ),
         before
+    );
+}
+
+#[test]
+fn inv_d18_bulk_delete_removes_the_documents_their_links_and_their_files() {
+    let profile = open_profile();
+    let tenant = tenant(&profile.session);
+    let property = property(&profile.session);
+    let on_tenant = attach(&profile, EntityKind::Tenant, tenant, PDF);
+    let on_property = attach(&profile, EntityKind::Property, property, PNG);
+    let loose = attach_document_in(&profile.session, unlinked("notes.txt", TEXT))
+        .unwrap()
+        .document_id;
+    let kept = attach(
+        &profile,
+        EntityKind::Tenant,
+        tenant,
+        b"%PDF-1.7 invented kept body",
+    );
+    let files_before = profile.blob_files();
+
+    delete_documents_in(
+        &profile.session,
+        &[on_tenant, on_property, on_tenant, loose],
+    )
+    .unwrap();
+
+    assert_eq!(ids_of(&browse(&profile, every_file()).unwrap()), vec![kept]);
+    assert_eq!(listed(&profile, "tenant", tenant), vec![kept]);
+    assert!(listed(&profile, "property", property).is_empty());
+    assert_eq!(link_count(&profile), 1);
+    let remaining = profile.blob_files();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(files_before.len(), 4);
+    assert!(files_before
+        .iter()
+        .filter(|file| !remaining.contains(file))
+        .all(|file| !file.exists()));
+    assert_eq!(
+        view_document_in(&profile.session, kept).unwrap(),
+        b"%PDF-1.7 invented kept body"
+    );
+    for gone in [on_tenant, on_property, loose] {
+        assert_eq!(
+            kind(view_document_in(&profile.session, gone)),
+            ErrorKind::DocumentNotFound
+        );
+    }
+}
+
+#[test]
+fn inv_d18_a_batch_with_an_unknown_id_deletes_nothing() {
+    let profile = open_profile();
+    let tenant = tenant(&profile.session);
+    let property = property(&profile.session);
+    let first = attach(&profile, EntityKind::Tenant, tenant, PDF);
+    let second = attach(&profile, EntityKind::Property, property, PNG);
+    let mut files = profile.blob_files();
+    files.sort();
+    let before = (
+        browse(&profile, every_file()).unwrap().documents,
+        listed(&profile, "tenant", tenant),
+        listed(&profile, "property", property),
+        link_count(&profile),
+    );
+
+    for ids in [[first, 404, second], [first, second, 404]] {
+        assert_eq!(
+            kind(delete_documents_in(&profile.session, &ids)),
+            ErrorKind::DocumentNotFound,
+            "{ids:?}"
+        );
+        assert_eq!(
+            (
+                browse(&profile, every_file()).unwrap().documents,
+                listed(&profile, "tenant", tenant),
+                listed(&profile, "property", property),
+                link_count(&profile),
+            ),
+            before,
+            "{ids:?}"
+        );
+        let mut after = profile.blob_files();
+        after.sort();
+        assert_eq!(after, files, "{ids:?}");
+        assert!(files.iter().all(|file| file.exists()));
+        assert_eq!(view_document_in(&profile.session, first).unwrap(), PDF);
+        assert_eq!(view_document_in(&profile.session, second).unwrap(), PNG);
+    }
+}
+
+#[test]
+fn renaming_returns_the_stored_name_and_its_links() {
+    let profile = open_profile();
+    let tenant = tenant(&profile.session);
+    let id = attach(&profile, EntityKind::Tenant, tenant, PDF);
+
+    let renamed = rename_document_in(&profile.session, id, "  signed lease.pdf ").unwrap();
+    assert_eq!(renamed.id, id);
+    assert_eq!(renamed.original_name, "signed lease.pdf");
+    assert_eq!(renamed.links.len(), 1);
+    assert_eq!(renamed.note, None);
+    let listed = list_documents_in(&profile.session, "tenant", tenant).unwrap();
+    assert_eq!(listed[0].original_name, "signed lease.pdf");
+}
+
+#[test]
+fn a_note_is_set_returned_and_cleared_with_null() {
+    let profile = open_profile();
+    let tenant = tenant(&profile.session);
+    let id = attach(&profile, EntityKind::Tenant, tenant, PDF);
+
+    let noted = set_document_note_in(&profile.session, id, Some(" boiler serviced ")).unwrap();
+    assert_eq!(noted.note.as_deref(), Some("boiler serviced"));
+    assert_eq!(
+        serde_json::to_value(&noted).unwrap()["note"],
+        json!("boiler serviced")
+    );
+
+    let cleared = set_document_note_in(&profile.session, id, None).unwrap();
+    assert_eq!(serde_json::to_value(&cleared).unwrap()["note"], json!(null));
+    let listed = list_documents_in(&profile.session, "tenant", tenant).unwrap();
+    assert_eq!(listed[0].note, None);
+}
+
+#[test]
+fn a_refused_rename_or_note_is_a_validation_error_and_changes_nothing() {
+    let profile = open_profile();
+    let tenant = tenant(&profile.session);
+    let id = attach_named(
+        &profile.session,
+        EntityKind::Tenant,
+        tenant,
+        "deed.pdf",
+        PDF,
+    )
+    .document_id;
+
+    assert_eq!(
+        kind(rename_document_in(&profile.session, id, "   ")),
+        ErrorKind::Validation
+    );
+    assert_eq!(
+        kind(rename_document_in(&profile.session, id, &"n".repeat(256))),
+        ErrorKind::Validation
+    );
+    assert_eq!(
+        kind(set_document_note_in(
+            &profile.session,
+            id,
+            Some(&"n".repeat(2001))
+        )),
+        ErrorKind::Validation
+    );
+    let listed = list_documents_in(&profile.session, "tenant", tenant).unwrap();
+    assert_eq!(listed[0].original_name, "deed.pdf");
+    assert_eq!(listed[0].note, None);
+}
+
+#[test]
+fn renaming_or_noting_an_unknown_document_is_not_found() {
+    let profile = open_profile();
+    assert_eq!(
+        kind(rename_document_in(&profile.session, 90, "x.pdf")),
+        ErrorKind::DocumentNotFound
+    );
+    assert_eq!(
+        kind(set_document_note_in(&profile.session, 90, None)),
+        ErrorKind::DocumentNotFound
     );
 }

@@ -54,3 +54,5 @@
 - 2026-12-13 | horizon 25 | completed | Restore in the app: 4 phases done; restore, go back and delete not yet hand-checked in the running app (section 7 of docs/backup-hand-check.md)
 - 2026-12-13 | horizon 26 | planned | Documents filters, bulk link and preview: 7 phases, gate pass (2 major healed), one redirect (Rethink: Unlock and bulk delete moved to next horizon)
 - 2026-12-13 | horizon 26 | completed | 7 phases: Rust record/type/linked filters + toolbar, multi-select tray, bulk Link dialog (bulk_link_documents), wide preview window
+- 2026-12-13 | horizon 27 | planned | Bulk delete, rename and note, Unlock restyle: 6 phases, gate pass (1 blocker + 2 major healed), one round (commands merged into rules phase, 7→6)
+- 2026-12-14 | horizon 27 | completed | 6 phases: bulk delete (delete_documents), tile buttons removed, note migration 0011, rename+note rules/commands, preview name/note editing, Unlock split restyle

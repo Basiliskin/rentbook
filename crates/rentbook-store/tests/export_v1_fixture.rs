@@ -128,6 +128,7 @@ fn document(id: u64, links: &[DocumentLink]) -> Document {
         },
         added_at: day(2026, Month::May, 14),
         links: links.to_vec(),
+        note: None,
     })
 }
 
@@ -165,6 +166,7 @@ fn assert_holds_the_invented_records(vault: &UnlockedVault) {
         .list_matching(&DocumentFilter::default())
         .unwrap();
     assert_eq!(documents, [document(1, &[lease_link(), tenant_link()])]);
+    assert!(documents.iter().all(|document| document.note().is_none()));
 }
 
 #[test]

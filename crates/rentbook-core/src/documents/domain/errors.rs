@@ -8,6 +8,10 @@ pub enum DocumentsError {
     TooLarge,
     #[error("a document needs a file name")]
     EmptyName,
+    #[error("a document name can be at most 255 characters")]
+    NameTooLong,
+    #[error("a document note can be at most 2000 characters")]
+    NoteTooLong,
     #[error("that kind of record cannot hold documents")]
     UnknownEntityKind,
     #[error("a stored document address is malformed")]

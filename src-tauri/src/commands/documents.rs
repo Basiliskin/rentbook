@@ -39,6 +39,7 @@ pub struct DocumentDto {
     /// `image`, `pdf` or `other`, from the kind sniffed when the file was attached.
     pub file_type: &'static str,
     pub links: Vec<DocumentLinkDto>,
+    pub note: Option<String>,
 }
 
 /// One record a document is linked to. `label` names the record on its own, so a unit or lease
@@ -217,12 +218,47 @@ pub async fn unlink_document(
 }
 
 #[tauri::command]
+pub async fn rename_document(
+    session: State<'_, Arc<Session>>,
+    id: u64,
+    name: String,
+) -> Result<DocumentDto, CommandError> {
+    let session = Arc::clone(&session);
+    spawn_blocking(move || rename_document_in(&session, id, &name))
+        .await
+        .map_err(join_failed)?
+}
+
+#[tauri::command]
+pub async fn set_document_note(
+    session: State<'_, Arc<Session>>,
+    id: u64,
+    note: Option<String>,
+) -> Result<DocumentDto, CommandError> {
+    let session = Arc::clone(&session);
+    spawn_blocking(move || set_document_note_in(&session, id, note.as_deref()))
+        .await
+        .map_err(join_failed)?
+}
+
+#[tauri::command]
 pub async fn delete_document(
     session: State<'_, Arc<Session>>,
     document_id: u64,
 ) -> Result<(), CommandError> {
     let session = Arc::clone(&session);
     spawn_blocking(move || delete_document_in(&session, document_id))
+        .await
+        .map_err(join_failed)?
+}
+
+#[tauri::command]
+pub async fn delete_documents(
+    session: State<'_, Arc<Session>>,
+    document_ids: Vec<u64>,
+) -> Result<(), CommandError> {
+    let session = Arc::clone(&session);
+    spawn_blocking(move || delete_documents_in(&session, &document_ids))
         .await
         .map_err(join_failed)?
 }
@@ -664,6 +700,38 @@ pub fn unlink_document_in(
     })
 }
 
+pub fn rename_document_in(
+    session: &Session,
+    id: u64,
+    name: &str,
+) -> Result<DocumentDto, CommandError> {
+    let id = DocumentId::from_raw(id);
+    session.with_store(|store, _| {
+        on_documents(store, |tx| {
+            let (documents, properties, leases, tenants) = tx.documents();
+            let document = use_cases::rename_document(documents, id, name)?;
+            let labels = Records::load(properties, leases, tenants)?.link_labels();
+            Ok(document_row(&document, &labels))
+        })
+    })
+}
+
+pub fn set_document_note_in(
+    session: &Session,
+    id: u64,
+    note: Option<&str>,
+) -> Result<DocumentDto, CommandError> {
+    let id = DocumentId::from_raw(id);
+    session.with_store(|store, _| {
+        on_documents(store, |tx| {
+            let (documents, properties, leases, tenants) = tx.documents();
+            let document = use_cases::set_document_note(documents, id, note)?;
+            let labels = Records::load(properties, leases, tenants)?.link_labels();
+            Ok(document_row(&document, &labels))
+        })
+    })
+}
+
 /// The file is removed only after the record is gone, and a failed removal is ignored: an
 /// unreferenced encrypted file is harmless, a record without its file is not.
 pub fn delete_document_in(session: &Session, document_id: u64) -> Result<(), CommandError> {
@@ -671,6 +739,25 @@ pub fn delete_document_in(session: &Session, document_id: u64) -> Result<(), Com
     session.with_store_and_blobs(|store, blobs, _| {
         let released = on_documents(store, |tx| use_cases::delete_document(tx.documents().0, id))?;
         if let Some(address) = released {
+            let _ = blobs.remove(&address);
+        }
+        Ok(())
+    })
+}
+
+/// Every document goes, or on an unknown id none does; files are removed only after the commit,
+/// best-effort, as in `delete_document_in`.
+pub fn delete_documents_in(session: &Session, document_ids: &[u64]) -> Result<(), CommandError> {
+    let ids: Vec<_> = document_ids
+        .iter()
+        .copied()
+        .map(DocumentId::from_raw)
+        .collect();
+    session.with_store_and_blobs(|store, blobs, _| {
+        let released = on_documents(store, |tx| {
+            use_cases::bulk_delete_documents(tx.documents().0, &ids)
+        })?;
+        for address in released {
             let _ = blobs.remove(&address);
         }
         Ok(())
@@ -707,6 +794,7 @@ fn document_row(document: &Document, labels: &BTreeMap<DocumentLink, String>) ->
                     .unwrap_or_else(|| missing_record_label(link.kind).to_owned()),
             })
             .collect(),
+        note: document.note().map(str::to_owned),
     }
 }
 

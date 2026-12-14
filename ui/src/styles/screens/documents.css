@@ -87,6 +87,7 @@
 }
 
 .doc-tile-thumb {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -115,23 +116,43 @@
   font-size: 0.85rem;
 }
 
-.doc-tile-actions {
+.doc-tile-badge {
+  position: absolute;
+  right: 0.4rem;
+  bottom: 0.4rem;
+  padding: 0.1rem 0.4rem;
+  border-radius: 4px;
+  background: rgb(15 23 42 / 0.6);
+  color: #fff;
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+.doc-tile-links {
   display: flex;
   flex-wrap: wrap;
   gap: 0.25rem;
 }
 
-.doc-tile-actions button {
-  padding: 0.25rem 0.5rem;
-  font-size: 0.8rem;
+.doc-tile-link,
+.doc-tile-unlinked {
+  max-width: 100%;
+  overflow: hidden;
+  padding: 0.1rem 0.45rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.doc-tile-confirm {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.35rem;
-  font-size: 0.8rem;
+.doc-tile-link {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.doc-tile-unlinked {
+  background: var(--bg);
+  color: var(--ink-3);
 }
 
 .doc-gallery-toolbar {

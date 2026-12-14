@@ -169,8 +169,8 @@ export function DocumentFilterBar({ browsed, searchText, picks, onSearchText, on
         <input
           type="search"
           className="doc-filter-bar-search"
-          placeholder="Search by name"
-          aria-label="Search documents by name"
+          placeholder="Search by name or note"
+          aria-label="Search documents by name or note"
           value={searchText}
           onChange={(event) => onSearchText(event.currentTarget.value)}
         />

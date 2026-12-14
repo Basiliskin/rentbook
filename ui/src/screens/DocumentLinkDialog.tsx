@@ -1,7 +1,7 @@
 import { useState, type KeyboardEvent } from "react";
 import { errorMessage, type DocumentDto, type LinkChangeInput, type RecordRowDto } from "../ipc/contract";
 import type { Call } from "../ipc/invoke";
-import { keyOf, matchingRecords, type RecordRef } from "./DocumentLinksEditor";
+import { keyOf, matchingRecords, type RecordRef } from "./recordRefs";
 
 interface DocumentLinkDialogProps {
   call: Call;

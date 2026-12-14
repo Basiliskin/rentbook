@@ -13,6 +13,7 @@ function doc(id: number, originalName: string, viewableMime: string | null = "ap
     viewableMime,
     fileType: viewableMime === null ? "other" : "pdf",
     links: [],
+    note: null,
   };
 }
 
@@ -34,20 +35,23 @@ function browsed(documents: DocumentDto[]): BrowseDocumentsDto {
   };
 }
 
-function fakeCall(answers: BrowseDocumentsDto[]) {
+type Answer = () => Promise<unknown>;
+
+function fakeCall(answers: BrowseDocumentsDto[], others: Partial<Record<CommandName, Answer>> = {}) {
   let next = 0;
-  return vi.fn((command: CommandName) => {
+  return vi.fn((command: CommandName, _args?: unknown) => {
     if (command === "browse_documents") {
       const answer = answers[Math.min(next, answers.length - 1)];
       next += 1;
       return Promise.resolve(answer);
     }
-    return Promise.resolve(undefined);
+    if (command === "view_document") return Promise.resolve(new Uint8Array([1, 2, 3]).buffer);
+    return others[command]?.() ?? Promise.resolve(undefined);
   });
 }
 
-function renderScreen(answers: BrowseDocumentsDto[] = [browsed(DOCS)]) {
-  const call = fakeCall(answers);
+function renderScreen(answers: BrowseDocumentsDto[] = [browsed(DOCS)], others: Partial<Record<CommandName, Answer>> = {}) {
+  const call = fakeCall(answers, others);
   render(<DocumentsScreen call={call as unknown as Call} callRaw={vi.fn() as unknown as RawCall} />);
   return call;
 }
@@ -55,6 +59,9 @@ function renderScreen(answers: BrowseDocumentsDto[] = [browsed(DOCS)]) {
 const tickBox = (name: string) => screen.getByRole("checkbox", { name: `Select ${name}` }) as HTMLInputElement;
 const card = (name: string) => screen.getByRole("button", { name: `Open ${name}` });
 const tray = () => screen.queryByRole("region", { name: "Selection" });
+const confirmBox = (within_: HTMLElement) => within(within_).getByRole("group", { name: "Confirm delete" });
+const callsOf = (call: ReturnType<typeof fakeCall>, name: CommandName) =>
+  call.mock.calls.filter(([command]) => command === name);
 const ticked = () =>
   DOCS.map((document) => document.originalName).filter((name) => screen.queryByRole("checkbox", { name: `Select ${name}` }) && tickBox(name).checked);
 
@@ -142,7 +149,6 @@ test("the tray offers Select all shown, then Deselect shown, and Clear hides it"
 
   fireEvent.click(tickBox("meter-photo.pdf"));
   const bar = tray()!;
-  expect(within(bar).queryByRole("button", { name: /Delete/ })).toBeNull();
 
   fireEvent.click(within(bar).getByRole("button", { name: "Select all 5 shown" }));
   expect(within(bar).getByText("5 selected")).not.toBeNull();
@@ -177,22 +183,114 @@ test("a reload that narrows the list drops the ids no longer shown", async () =>
   expect(screen.queryByRole("checkbox", { name: "Select deposit-receipt.pdf" })).toBeNull();
 });
 
-test("deleting a selected Document drops it from the selection", async () => {
-  const afterDelete = browsed([DOCS[0], DOCS[1], DOCS[3], DOCS[4]]);
-  const call = renderScreen([browsed(DOCS), afterDelete]);
+test("Delete in the tray asks first, and Cancel deletes nothing and keeps the Selection", async () => {
+  const call = renderScreen();
   await shown();
-
   fireEvent.click(tickBox("meter-photo.pdf"));
   fireEvent.click(tickBox("notice.pdf"));
-  const tile = card("meter-photo.pdf").closest("li") as HTMLElement;
-  fireEvent.click(within(tile).getByRole("button", { name: "Delete" }));
+
+  fireEvent.click(within(tray()!).getByRole("button", { name: "Delete" }));
+  const confirm = confirmBox(tray()!);
+  expect(within(confirm).getByText("Delete 2 documents and their links?")).not.toBeNull();
+  fireEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
+
+  expect(callsOf(call, "delete_documents")).toEqual([]);
+  expect(within(tray()!).queryByRole("group", { name: "Confirm delete" })).toBeNull();
+  expect(within(tray()!).getByText("2 selected")).not.toBeNull();
+  expect(ticked()).toEqual(["meter-photo.pdf", "notice.pdf"]);
+});
+
+test("the confirm counts one Document in the singular", async () => {
+  renderScreen();
+  await shown();
+  fireEvent.click(tickBox("notice.pdf"));
+
+  fireEvent.click(within(tray()!).getByRole("button", { name: "Delete" }));
+
+  expect(within(confirmBox(tray()!)).getByText("Delete 1 document and its links?")).not.toBeNull();
+});
+
+test("Yes in the tray deletes the selected Documents in one call, clears the Selection and reloads", async () => {
+  const afterDelete = browsed([DOCS[0], DOCS[1], DOCS[3]]);
+  const call = renderScreen([browsed(DOCS), afterDelete]);
+  await shown();
+  fireEvent.click(tickBox("meter-photo.pdf"));
+  fireEvent.click(tickBox("notice.pdf"));
+
+  fireEvent.click(within(tray()!).getByRole("button", { name: "Delete" }));
   await act(async () => {
-    fireEvent.click(within(tile).getByRole("button", { name: "Yes, delete" }));
+    fireEvent.click(within(confirmBox(tray()!)).getByRole("button", { name: "Yes" }));
   });
 
-  expect(call).toHaveBeenCalledWith("delete_document", { documentId: 52 });
-  await screen.findByText("1 selected");
-  expect(tickBox("notice.pdf").checked).toBe(true);
+  expect(callsOf(call, "delete_documents")).toEqual([["delete_documents", { documentIds: [52, 40] }]]);
+  expect(callsOf(call, "delete_document")).toEqual([]);
+  expect(callsOf(call, "browse_documents")).toHaveLength(2);
+  expect(tray()).toBeNull();
+  expect(screen.queryByRole("button", { name: "Open notice.pdf" })).toBeNull();
+  expect(ticked()).toEqual([]);
+});
+
+test("a refused bulk delete is shown as an alert and keeps the Selection", async () => {
+  const refuse = () => Promise.reject({ kind: "DocumentNotFound", message: "that document no longer exists" });
+  const call = renderScreen([browsed(DOCS)], { delete_documents: refuse });
+  await shown();
+  fireEvent.click(tickBox("gas-cert.pdf"));
+  fireEvent.click(tickBox("inventory.ods"));
+
+  fireEvent.click(within(tray()!).getByRole("button", { name: "Delete" }));
+  await act(async () => {
+    fireEvent.click(within(confirmBox(tray()!)).getByRole("button", { name: "Yes" }));
+  });
+
+  expect((await screen.findByRole("alert")).textContent).toBe("that document no longer exists");
+  expect(within(tray()!).getByText("2 selected")).not.toBeNull();
+  expect(ticked()).toEqual(["gas-cert.pdf", "inventory.ods"]);
+  expect(callsOf(call, "browse_documents")).toHaveLength(1);
+});
+
+test("deleting the Selection from the preview footer closes the preview on a deleted Document", async () => {
+  const afterDelete = browsed([DOCS[0], DOCS[1], DOCS[3]]);
+  const call = renderScreen([browsed(DOCS), afterDelete]);
+  await shown();
+  fireEvent.click(card("notice.pdf"));
+  await screen.findByRole("dialog", { name: "notice.pdf" });
+  fireEvent.keyDown(document.body, { key: " " });
+  fireEvent.click(screen.getByRole("button", { name: "Previous" }));
+  fireEvent.click(screen.getByRole("button", { name: "Previous" }));
+  expect(within(screen.getByRole("dialog")).getByRole("heading", { level: 2 }).textContent).toBe("meter-photo.pdf");
+  fireEvent.keyDown(document.body, { key: " " });
+
+  const footer = within(screen.getByRole("dialog")).getByRole("region", { name: "Selection" });
+  fireEvent.click(within(footer).getByRole("button", { name: "Delete" }));
+  const confirm = confirmBox(footer);
+  expect(within(confirm).getByText("Delete 2 documents and their links?")).not.toBeNull();
+  await act(async () => {
+    fireEvent.click(within(confirm).getByRole("button", { name: "Yes" }));
+  });
+
+  expect(callsOf(call, "delete_documents")).toEqual([["delete_documents", { documentIds: [52, 40] }]]);
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(tray()).toBeNull();
+  expect(screen.queryByRole("button", { name: "Open meter-photo.pdf" })).toBeNull();
+});
+
+test("a tile selected from the keyboard can be linked from the tray", async () => {
+  renderScreen([
+    {
+      ...browsed(DOCS),
+      records: [{ kind: "tenant", id: 9, label: "Odile Marsh", depth: 0, count: 0, parentLabel: null }],
+    },
+  ]);
+  await shown();
+  const box = tickBox("deposit-receipt.pdf");
+
+  box.focus();
+  expect(document.activeElement).toBe(box);
+  expect(box.tabIndex).toBe(0);
+  fireEvent.click(box);
+
+  fireEvent.click(within(tray()!).getByRole("button", { name: "Link to…" }));
+  expect(screen.getByRole("dialog", { name: "Link 1 documents" })).not.toBeNull();
 });
 
 test("Link to… in the tray links the selected Documents in one call, reloads and keeps the selection", async () => {

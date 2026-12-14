@@ -8,7 +8,7 @@ use rentbook_vault::{
     begin_setup, confirm_setup_with, import_with_password_with, unlock_with_password_with,
     Argon2Params, Migration, UnlockedVault,
 };
-use rusqlite::Connection;
+use rusqlite::{params, Connection};
 use tempfile::TempDir;
 use time::macros::date;
 use time::Date;
@@ -79,6 +79,7 @@ fn document(
         },
         added_at,
         links: links.to_vec(),
+        note: None,
     })
 }
 
@@ -88,10 +89,33 @@ fn with_links(document: &Document, links: &[DocumentLink]) -> Document {
     Document::restore(parts)
 }
 
+/// Raw SQL in the pre-0010 columns: the repository writes columns a schema this old lacks.
 fn store(vault: &UnlockedVault, documents: &[Document]) {
-    let mut repo = SqliteDocumentRepository::new(vault.connection());
+    let conn = vault.connection();
     for document in documents {
-        repo.save(document).unwrap();
+        let id = document.id().raw() as i64;
+        conn.execute(
+            "INSERT INTO documents_document \
+             (id, blob_address, size, mime, original_name, added_at, viewable_kind) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL)",
+            params![
+                id,
+                document.blob_address().as_str(),
+                document.size() as i64,
+                document.mime(),
+                document.original_name(),
+                document.added_at().to_string(),
+            ],
+        )
+        .unwrap();
+        for link in document.links() {
+            conn.execute(
+                "INSERT INTO documents_link (document_id, entity_kind, entity_id) \
+                 VALUES (?1, ?2, ?3)",
+                params![id, link.kind.as_text(), link.entity_id as i64],
+            )
+            .unwrap();
+        }
     }
 }
 
@@ -197,7 +221,10 @@ fn inv_d13_copies_merge_into_the_oldest_document_with_every_link_once() {
     let real = old.store_parts().1.put(content).unwrap();
     let Copies { before, merged } = copies(&real);
     store(&old, &before);
-    assert_eq!(stored(&old).len(), before.len());
+    assert_eq!(
+        count(old.connection(), "SELECT COUNT(*) FROM documents_document"),
+        before.len() as i64
+    );
 
     let mut vault = upgraded(old);
     assert_eq!(stored(&vault), merged);
