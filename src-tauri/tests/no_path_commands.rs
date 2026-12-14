@@ -65,14 +65,58 @@ fn sources_in(dir: &Path) -> BTreeMap<String, String> {
     files
 }
 
-/// Drops `//` comments and attribute lines, which never hold a field or a parameter.
+/// Drops `//` comments and every attribute (`#[..]`, `#![..]`), which never hold a field or a
+/// parameter. Attributes are removed by matching brackets, so one spread over several lines or
+/// written inline (`Period(#[from] RentPeriodError)`) goes whole; brackets inside string
+/// literals in them do not count.
 fn code_only(source: &str) -> String {
-    source
+    let source = source
         .lines()
         .map(|line| line.split_once("//").map_or(line, |(code, _)| code))
-        .filter(|line| !line.trim_start().starts_with("#["))
         .collect::<Vec<_>>()
-        .join("\n")
+        .join("\n");
+    let chars: Vec<char> = source.chars().collect();
+    let mut out = String::with_capacity(source.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let attribute_open = match chars[i..] {
+            ['#', '[', ..] => Some(i + 1),
+            ['#', '!', '[', ..] => Some(i + 2),
+            _ => None,
+        };
+        let Some(open) = attribute_open else {
+            out.push(chars[i]);
+            i += 1;
+            continue;
+        };
+        let mut depth = 0;
+        let mut j = open;
+        while j < chars.len() {
+            match chars[j] {
+                '"' => {
+                    j += 1;
+                    while j < chars.len() && chars[j] != '"' {
+                        if chars[j] == '\\' {
+                            j += 1;
+                        }
+                        j += 1;
+                    }
+                }
+                '[' => depth += 1,
+                ']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                _ => {}
+            }
+            j += 1;
+        }
+        assert!(j < chars.len(), "unclosed attribute");
+        i = j + 1;
+    }
+    out
 }
 
 fn commands_in(source: &str) -> Vec<Command> {
@@ -377,6 +421,14 @@ fn g3_the_check_catches_a_path_in_a_parameter_a_result_or_a_nested_field() {
         (
             "a type this test does not know",
             "#[tauri::command]\npub async fn info(\n) -> Result<Mystery, CommandError> {\n}",
+        ),
+        (
+            "a multi-line attribute before a path-named field",
+            "#[tauri::command]\npub async fn info(\n) -> Result<InfoDto, CommandError> {\n}\npub struct InfoDto {\n    #[serde(\n        default\n    )]\n    pub a: String,\n    pub vault_dir: String,\n}",
+        ),
+        (
+            "an inline attribute and brackets in an attribute string before a path",
+            "#[tauri::command]\npub async fn info(\n) -> Result<Where, CommandError> {\n}\npub enum Where {\n    #[error(\"bad ] [ value\")]\n    Bad(#[from] Mystic),\n    There(PathBuf),\n}\npub struct Mystic;",
         ),
     ] {
         let commands = BTreeMap::from([("case.rs".to_owned(), source.to_owned())]);

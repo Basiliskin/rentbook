@@ -77,8 +77,10 @@ Architecture rules:
 - **Ledger is append-only** (INV-B1). Corrections are reversals and adjustments.
 - **Leasing and Billing** talk only through read ports (`LeaseTermsQuery`, and
   `LastPostedRentPeriodQuery` in the other direction). There is no SQL outside store and vault.
-- **Store mapping** uses fixed match strings, never `Display`/`to_string` (h6). Never use `time`'s
-  local offset (h10).
+- **Store mapping** uses fixed match strings, never `Display`/`to_string` (h6).
+- **The local date** comes only from `LocalDateClock` (`src-tauri/src/clock.rs`), through
+  `time`'s `local-offset` feature. Nothing else reads the local offset; everything else takes
+  the injected Clock. chrono is not used (decision of 2026-12-14, replacing h10's chrono line).
 - **Every invariant** `INV-X#` that is in scope has a test named `inv_x#_…` (g11).
 - **Confirmation follows the decisions, action by action** (spec §12 as narrowed by later decisions):
   - typed phrase, inline (`TypedConfirmation`): cancel a lease (h13), discard a draft lease (h16),
