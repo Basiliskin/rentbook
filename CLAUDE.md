@@ -11,7 +11,7 @@ TypeScript UI. **It holds tenants' personal data and money records, encrypted, o
 - `crates/rentbook-vault`: keys, Argon2, recovery words, encrypted blobs, SQLCipher open/backup.
 - `crates/rentbook-store`: SQLite repositories and migrations (`static MIGRATIONS: [Migration; N]`).
 - `src-tauri`: Tauri commands (`src/commands/`), capabilities and CSP. The tests in
-  `src-tauri/tests/` pin the command list, CSP and no-path rules.
+  `src-tauri/tests/` pin the command list, CSP and no-path rules (`no_path_commands.rs`).
 - `ui/`: React screens (`src/screens/`), IPC contract (`src/ipc/contract.ts`) and styles (`src/styles/`).
 - `docs/`: the spec (`Rentbook — Personal Lease & Rent Manager.md`), ADRs,
   `design-guide.md` (read it before touching a screen), and roadmaps
@@ -63,6 +63,11 @@ Architecture rules:
 - **Commands:** each one is in `build.rs` COMMANDS, `generate_handler!` and capabilities, and is a
   `pub async fn` using `spawn_blocking` (g1, `src-tauri/tests/commands.rs`). Mirror it in
   `ui/src/ipc/contract.ts` (g2). No command takes or returns a filesystem path (g3).
+  `src-tauri/tests/no_path_commands.rs` checks the source of every `#[tauri::command]` in
+  `src/commands/*.rs`: no parameter, result or field in them (followed through the structs and
+  enums of `src-tauri/src` and rentbook-core) has a path type (`Path`, `PathBuf`, `OsStr`,
+  `OsString`, `FilePath`, `Url`) or a path-like name (`path`, `dir`, `folder`). It cannot see a
+  path hidden in a plain `String` with another name, so review those by hand.
   Errors are redacted and carry no ids.
 - **CSP** is pinned by `src-tauri/tests/csp.rs` (g4). `blob:` goes only in img-src and frame-src.
   Style with `className`. Don't use inline `style` except for data-driven widths.

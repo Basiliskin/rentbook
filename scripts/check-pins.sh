@@ -19,10 +19,31 @@ for manifest in Cargo.toml crates/*/Cargo.toml src-tauri/Cargo.toml; do
       if (mode == "single" && !single_ok) fail(single_line, "no exact version", single_head)
       mode = ""
     }
+    # A heading as TOML reads it: whitespace around keys and dots dropped, quoted keys
+    # ("dependencies", '\''cfg(unix)'\'') unquoted. Dots inside quotes become "_" so they never
+    # split a key. [ dependencies ], ["dependencies"] and [target . "x" . dependencies] all count.
+    function key_of(text,    out, i, c, quote) {
+      out = ""; quote = ""
+      for (i = 1; i <= length(text); i++) {
+        c = substr(text, i, 1)
+        if (quote != "") {
+          if (quote == "\"" && c == "\\") { i++; c = substr(text, i, 1); out = out (c == "." ? "_" : c) }
+          else if (c == quote) quote = ""
+          else if (c == ".") out = out "_"
+          else out = out c
+        } else if (c == "\"" || c == "'\''") {
+          quote = c
+        } else if (c !~ /[[:space:]]/) {
+          out = out c
+        }
+      }
+      return out
+    }
     /^[[:space:]]*\[/ {
       close_single()
       in_array = 0
       head = $0; sub(/^[[:space:]]*\[/, "", head); sub(/\][[:space:]]*(#.*)?$/, "", head)
+      head = key_of(head)
       if (head ~ /(^|\.)([a-z]+-)?dependencies$/) { mode = "table" }
       else if (head ~ /(^|\.)([a-z]+-)?dependencies\.[^.]+$/) {
         mode = "single"; single_ok = 0; single_line = NR; single_head = $0

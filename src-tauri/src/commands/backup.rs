@@ -1,12 +1,12 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use chrono::Utc;
 use rentbook_core::documents::domain::Document;
 use serde::Serialize;
 use tauri::async_runtime::spawn_blocking;
 use tauri::{AppHandle, Manager, State, Wry};
 use tauri_plugin_dialog::{DialogExt, FileDialogBuilder, FilePath};
+use time::OffsetDateTime;
 use zeroize::Zeroizing;
 
 use super::join_failed;
@@ -45,7 +45,9 @@ pub async fn export_vault(
     spawn_blocking(move || {
         let file_name = suggested_file_name_in(&session)?;
         match choose_export_file(&app, file_name)? {
-            Some(file) => export_vault_in(&session, &file, Utc::now().timestamp()),
+            Some(file) => {
+                export_vault_in(&session, &file, OffsetDateTime::now_utc().unix_timestamp())
+            }
             None => Ok(ExportVaultDto::Cancelled),
         }
     })
