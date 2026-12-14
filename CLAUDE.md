@@ -47,8 +47,9 @@ Never do these:
 - **No network** except future Google Drive backup (spec C1/C5). Don't add HTTP clients,
   telemetry, CDN assets or web fonts. `deny.toml` bans reqwest, hyper and ureq.
 - **Only one Tauri plugin: `tauri-plugin-dialog`** (h24). `src-tauri/tests/plugins.rs` checks
-  that `src-tauri/Cargo.toml` depends on no other `tauri-plugin-*` crate and that `.plugin(` is
-  called once, for the dialog. `deny.toml` also bans the riskiest plugins (shell, http, fs outside
+  that `Cargo.lock` holds no `tauri-plugin*` package except `tauri-plugin`, `tauri-plugin-dialog`
+  and `tauri-plugin-fs` (the last only as the dialog's dependency), so renamed dependencies are
+  caught too. It also checks that `.plugin(` is called once, for the dialog. `deny.toml` also bans the riskiest plugins (shell, http, fs outside
   dialog, and others) anywhere in the dependency tree.
 - **No real personal data** in tests or fixtures (h1). Use invented names, and emails on
   `example.test` or `example.invalid`. gitleaks checks emails and IBANs.
