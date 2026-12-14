@@ -50,10 +50,16 @@ add it to a Rust command (and to `ui/src/ipc/contract.ts`), and don't derive it 
 
 ## 4. Behaviour
 
-- **Destructive actions** (cancel a lease, restore, replacing the vault) require typed
-  confirmation with `TypedConfirmation`, shown inline next to what it destroys (spec §12).
-  Bulk delete uses `BulkDeleteConfirm` (deliberately lighter, h27). Write-off asks for a
-  required reason instead. Never use `window.confirm`, `alert` or `prompt` (g12).
+- **Destructive actions** confirm the way their decision says (spec §12, narrowed later):
+  - **Typed phrase** with `TypedConfirmation`, shown inline next to what it destroys:
+    cancel a lease (h13), discard a draft lease (h16), restore, which replaces the vault, and
+    deleting the safety copy (h25).
+  - **End lease** (h14): no typed phrase. The panel takes a date and shows a can't-be-undone
+    warning naming the lease, and Save ends it.
+  - **Bulk delete** of Documents (h27): a simple in-page Yes / Cancel (`BulkDeleteConfirm`).
+  - **Write-off** (h20): a required reason instead of a typed phrase.
+  - A new destructive action gets its confirmation style from a decision; don't pick one alone.
+  Never use `window.confirm`, `alert` or `prompt` (g12).
 - **Busy:** while a command runs, disable the form's buttons and show progress in a
   `role="status"` line. Don't let the same action be sent twice.
 - **Errors:** a refusal shows in a `role="alert"` paragraph at the top of the panel or

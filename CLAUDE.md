@@ -75,7 +75,16 @@ Architecture rules:
 - **Store mapping** uses fixed match strings, never `Display`/`to_string` (h6). Never use `time`'s
   local offset (h10).
 - **Every invariant** `INV-X#` that is in scope has a test named `inv_x#_…` (g11).
-- **Destructive UI actions** need typed confirmation. Never use `window.confirm`, `alert` or `prompt` (g12).
+- **Confirmation follows the decisions, action by action** (spec §12 as narrowed by later decisions):
+  - typed phrase, inline (`TypedConfirmation`): cancel a lease (h13), discard a draft lease (h16),
+    restore, which replaces the vault, and deleting the safety copy (h25);
+  - End lease: no typed phrase. A date, a can't-be-undone warning naming the lease, then Save (h14);
+  - bulk delete of Documents: a simple in-page Yes / Cancel (`BulkDeleteConfirm`, h27);
+  - write-off: a required reason, no typed phrase (h20);
+  - closing a slide-over drops unsaved input without asking (h13).
+
+  A new destructive action needs a decision before it is built. Never use `window.confirm`,
+  `alert` or `prompt` (g12).
 - **Dependencies** are pinned exactly: Rust `"=x.y.z"`, npm exact versions, lockfiles committed,
   `--locked` and `npm ci` (h6). `scripts/check-pins.sh` checks this.
 
