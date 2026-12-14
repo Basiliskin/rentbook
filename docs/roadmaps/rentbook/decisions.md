@@ -188,3 +188,4 @@
 - 2026-12-13 | horizon 27 | Per-tile Link…/Delete buttons and the Documents page's single-document link slide-over are removed; linking and deleting on that page act on the Selection or the preview
 - 2026-12-13 | horizon 27 | Bulk delete confirm is a simple in-page Yes / Cancel; all or nothing — one missing id refuses the whole batch; blobs removed after commit, best-effort
 - 2026-12-13 | horizon 27 | delete_documents takes document_ids: Vec<u64> (key documentIds), matching bulk_link_documents
+- 2026-12-14 | board setup | The app's local date comes from time (=0.3.55, local-offset feature) in src-tauri's LocalDateClock only; chrono is removed — supersedes the 2026-12-08 horizon 10 chrono line, because chrono is unmaintained (RUSTSEC-2026-0543, no safe upgrade) and time >=0.3.37 reads the offset with the thread-safe localtime_r, so it works in a multi-threaded process; UTC fallback still logged — user-decided on the setup-gaps card

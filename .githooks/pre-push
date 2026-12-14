@@ -8,6 +8,10 @@ cd "$(git rev-parse --show-toplevel)"
 step() { printf '\n== %s\n' "$1"; }
 
 step "pins";      scripts/check-pins.sh
+step "core deps (g9)"
+deps=$(cargo tree -p rentbook-core -e normal --depth 1 --prefix none --locked | tail -n +2 | awk '{print $1}' | sort | tr '\n' ' ')
+echo "rentbook-core deps: $deps"
+test "$deps" = "thiserror time "
 step "fmt";       cargo fmt --all --check
 step "clippy";    cargo clippy --workspace --all-targets --locked -- -D warnings
 step "test";      cargo test --workspace --locked

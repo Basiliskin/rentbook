@@ -87,6 +87,8 @@ jobs:
 
   security:
     name: Security and dependency scan
+    # Every step after checkout runs even when an earlier one failed, so one run shows every
+    # finding (a cargo deny failure must not hide npm audit or gitleaks).
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -96,33 +98,41 @@ jobs:
           persist-credentials: false
 
       - uses: actions/cache@v4
+        if: ${{ !cancelled() }}
         with:
           path: ~/.cargo/bin/cargo-deny
           key: cargo-deny-0.22.3-${{ runner.os }}
 
       - name: Install cargo-deny 0.22.3
+        if: ${{ !cancelled() }}
         run: command -v cargo-deny || cargo install cargo-deny --version =0.22.3 --locked
 
       - name: cargo deny (advisories, bans, licenses, sources)
+        if: ${{ !cancelled() }}
         run: cargo deny --locked check advisories bans licenses sources
 
       - uses: actions/setup-node@v4
+        if: ${{ !cancelled() }}
         with:
           node-version: "24"
 
       - name: npm audit (root, Tauri CLI)
+        if: ${{ !cancelled() }}
         run: npm audit --audit-level=moderate
 
       - name: npm audit (ui)
+        if: ${{ !cancelled() }}
         working-directory: ui
         run: npm audit --audit-level=moderate
 
       - uses: actions/setup-go@v5
+        if: ${{ !cancelled() }}
         with:
           go-version: "stable"
           cache: false
 
       - name: gitleaks (secrets and real-looking personal data)
+        if: ${{ !cancelled() }}
         run: |
           go install github.com/zricethezav/gitleaks/v8@v8.21.2
           "$(go env GOPATH)/bin/gitleaks" git --config .gitleaks.toml --redact --verbose .

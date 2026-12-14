@@ -11,7 +11,7 @@ TypeScript UI. **It holds tenants' personal data and money records, encrypted, o
 - `crates/rentbook-vault`: keys, Argon2, recovery words, encrypted blobs, SQLCipher open/backup.
 - `crates/rentbook-store`: SQLite repositories and migrations (`static MIGRATIONS: [Migration; N]`).
 - `src-tauri`: Tauri commands (`src/commands/`), capabilities and CSP. The tests in
-  `src-tauri/tests/` pin the command list, CSP and no-path rules.
+  `src-tauri/tests/` pin the command list, CSP and no-path rules (`no_path_commands.rs`).
 - `ui/`: React screens (`src/screens/`), IPC contract (`src/ipc/contract.ts`) and styles (`src/styles/`).
 - `docs/`: the spec (`Rentbook — Personal Lease & Rent Manager.md`), ADRs,
   `design-guide.md` (read it before touching a screen), and roadmaps
@@ -63,6 +63,14 @@ Architecture rules:
 - **Commands:** each one is in `build.rs` COMMANDS, `generate_handler!` and capabilities, and is a
   `pub async fn` using `spawn_blocking` (g1, `src-tauri/tests/commands.rs`). Mirror it in
   `ui/src/ipc/contract.ts` (g2). No command takes or returns a filesystem path (g3).
+  `src-tauri/tests/no_path_commands.rs` checks the source of every `#[tauri::command]` in
+  `src/commands/*.rs`: no parameter, result or field in them (followed through the structs and
+  enums of `src-tauri/src` and rentbook-core) has a path type (`Path`, `PathBuf`, `OsStr`,
+  `OsString`, `FilePath`, `Url`) or a name holding `path`, `dir` or `folder` anywhere, ignoring
+  case and separators (`pathname`, `filePath`, `outdir`). It checks the Rust name and every name
+  the webview sees (serde `rename`, `alias`, `rename_all`, `rename_all_fields`, and Tauri's
+  camelCase parameters). It cannot see a path hidden in a plain `String` with another name, so
+  review those by hand.
   Errors are redacted and carry no ids.
 - **CSP** is pinned by `src-tauri/tests/csp.rs` (g4). `blob:` goes only in img-src and frame-src.
   Style with `className`. Don't use inline `style` except for data-driven widths.
@@ -72,8 +80,10 @@ Architecture rules:
 - **Ledger is append-only** (INV-B1). Corrections are reversals and adjustments.
 - **Leasing and Billing** talk only through read ports (`LeaseTermsQuery`, and
   `LastPostedRentPeriodQuery` in the other direction). There is no SQL outside store and vault.
-- **Store mapping** uses fixed match strings, never `Display`/`to_string` (h6). Never use `time`'s
-  local offset (h10).
+- **Store mapping** uses fixed match strings, never `Display`/`to_string` (h6).
+- **The local date** comes only from `LocalDateClock` (`src-tauri/src/clock.rs`), through
+  `time`'s `local-offset` feature. Nothing else reads the local offset; everything else takes
+  the injected Clock. chrono is not used (decision of 2026-12-14, replacing h10's chrono line).
 - **Every invariant** `INV-X#` that is in scope has a test named `inv_x#_…` (g11).
 - **Confirmation follows the decisions, action by action** (spec §12 as narrowed by later decisions):
   - typed phrase, inline (`TypedConfirmation`): cancel a lease (h13), discard a draft lease (h16),
