@@ -90,6 +90,8 @@ Architecture rules:
     restore, which replaces the vault, and deleting the safety copy (h25);
   - End lease: no typed phrase. A date, a can't-be-undone warning naming the lease, then Save (h14);
   - bulk delete of Documents: a simple in-page Yes / Cancel (`BulkDeleteConfirm`, h27);
+  - delete an Expense, and delete a vendor no Expense names: a simple in-page Yes / Cancel
+    (D28). A vendor an Expense names is never deleted, only hidden (INV-E3);
   - write-off: a required reason, no typed phrase (h20);
   - closing a slide-over drops unsaved input without asking (h13).
 

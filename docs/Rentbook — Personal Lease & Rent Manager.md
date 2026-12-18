@@ -1,5 +1,5 @@
 # Rentbook — Personal Lease & Rent Manager
-**Spec v0.4 · 2026-12-06 · Status: Draft · Owner: (you)**
+**Spec v0.5 · 2026-12-18 · Status: Draft · Owner: (you)**
 
 > One-liner: *who owes me what, what's expiring, and where are my documents.*
 > Single-user, local-first desktop app for a private landlord managing their own units.
@@ -70,6 +70,7 @@ cash or check payments, loan/mortgage principal tracking, index-linked rent, ext
 | GeneralExpense | An Expense with no property (e.g. accountant fee, bank fee) |
 | Carry-over | Moving a held deposit from a lease to its renewal |
 | Expense | Cost of owning/operating (repair, tax, insurance) |
+| Vendor | Anyone the landlord pays: a tradesperson, company, bank, city or accountant |
 | Document | A scanned file linked to any entity |
 | Snapshot | An encrypted backup of the database plus a list of referenced blobs |
 | Arrears | Overdue outstanding balance (a projection, not stored state) |
@@ -271,7 +272,7 @@ Events: `RentPosted`, `PaymentRecorded`, `DepositSettled`.
 
 ### 6.3 Expenses (Supporting)
 
-**`Expense` AR** — id, propertyId?, unitId?, category, amount: Money, date, note,
+**`Expense` AR** — id, propertyId?, unitId?, vendorId?, category, amount: Money, date, note,
 documentIds[].
 - No propertyId = **general expense** (accountant fee, bank fee). Not split across
   properties; reported in its own section.
@@ -283,6 +284,29 @@ documentIds[].
   principal and balances are out of scope.
 - Repairs are ordinary Expenses (category `Repair`) with photos/invoices attached.
   There is no work-order or repairs board in v1.
+- The vendor is optional: a small shop purchase needs none.
+- Until a Settings screen exists, categories are the seeded list only; adding and renaming
+  come with Settings (D24 unchanged, only its timing).
+- An Expense is the landlord's own note of money paid, not a ledger: it can be **edited**
+  in place, and **deleted** after a simple in-page Yes / Cancel (D28). Deleting it leaves
+  its Documents in place, only unlinked from it.
+
+**`Vendor` AR** — id, name, phone?, email?, address?, businessNumber?, note?, hidden.
+- Anyone the landlord pays is a vendor: a plumber, a cleaning firm, the bank (mortgage
+  interest), the city (property tax), the insurer, the accountant.
+- **No bank details** are stored. The vendor holds personal data and lives in the vault
+  like a tenant does.
+- A vendor stands alone: it is not linked to a Tenant (paying a tenant for a repair means
+  a separate vendor) and not tied to a Property (each Expense says where the money went).
+- **INV-E2** Vendor names are unique, compared case-insensitively after trimming.
+- **INV-E3** A vendor named by any Expense cannot be deleted, only hidden. A vendor no
+  Expense names can be deleted after a simple in-page Yes / Cancel (D28).
+- **INV-E4** A hidden vendor cannot be chosen for a new Expense or a changed vendorId;
+  Expenses that already name it keep it. Hidden vendors can be shown and unhidden.
+- Renaming a vendor changes the name everywhere it appears (it is the same business).
+- Documents can be linked to a vendor (`EntityKind` vendor, per the h21 link decision).
+- Vendor page totals are per calendar year by the date paid, the same basis as the
+  AnnualReport (D18).
 
 Events: `ExpenseRecorded`.
 
@@ -589,6 +613,11 @@ CSV import of units/tenants/opening balances (SHOULD).
 - [ ] Deposit held never goes negative under any operation sequence (INV-B6).
 - [ ] Renewal carries the deposit over; no settlement is prompted for the old lease.
 - [ ] General expense (no property) appears only in the General section.
+- [ ] A vendor name that matches another ignoring case is rejected (INV-E2).
+- [ ] Deleting a vendor that an Expense names is rejected; hiding it keeps that Expense
+      and the vendor's yearly totals unchanged (INV-E3).
+- [ ] A hidden vendor cannot be picked for a new Expense; unhiding makes it pickable (INV-E4).
+- [ ] Deleting an Expense leaves its Documents in place, unlinked.
 - [ ] AnnualReport totals match stored entries for a property/year; December rent paid
       in January lands in January's year; deposit Holds are excluded.
 - [ ] Write-off on an Active lease is rejected; on an Ended lease it clears it from Arrears.
@@ -636,6 +665,8 @@ CSV import of units/tenants/opening balances (SHOULD).
 | D24 | Seeded, extendable expense categories | DECIDED | Mortgage = interest only |
 | D25 | UI in React | DECIDED | Known library; avoid a second new technology alongside Rust |
 | D26 | Optional notice period per lease | DECIDED | Reminder keyed to notice deadline when set |
+| D27 | Vendors as their own records | DECIDED | Anyone paid; contact details, no bank details; optional on an Expense; unique names; hidden, not deleted, once used |
+| D28 | Expenses are editable; deletes need a simple Yes / Cancel | DECIDED | Expense delete, and delete of an unused vendor; no typed phrase |
 | D7 | No proration engine in v1 | DECIDED | Manual Adjustment covers it |
 | D8 | Lease states Draft/Signed/Active/Ended | DECIDED | Signed = future-dated commitment; activation by date |
 | D9 | Billing reads lease terms via query port | DECIDED | Replaces the event-synced RentTerms copy (v0.1) |
@@ -658,6 +689,11 @@ CSV import of units/tenants/opening balances (SHOULD).
 
 ---
 *Changelog:*
+- *v0.5 (2026-12-18) — Vendors grilling: Vendor aggregate in Expenses (contact details,
+  no bank details, unique names, hide instead of delete once used, Vendors page with
+  yearly totals, documents linkable); Expense gains optional vendorId, is editable and
+  deletable (D27, D28, INV-E2–E4). Expenses and vendors are built before the rest of
+  Slice 1 (decisions.md, 2026-12-18).*
 - *v0.4 (2026-12-06) — Core crate split: domain modules (shared, leasing, billing and
   later expenses, properties, documents) move to the `crates/rentbook-core` library
   crate; `/src-tauri` becomes the app crate (commands, crypto, backup adapters) that

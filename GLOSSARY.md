@@ -128,6 +128,14 @@ _Avoid_: Overhead, shared expense
 Money the landlord paid to own or run the rentals, including repairs and mortgage interest (never loan principal).
 _Avoid_: Cost, bill, work order
 
+**Vendor**:
+Anyone the landlord pays to own or run the rentals: a tradesperson, a company, the bank, the city, the accountant. An Expense may name one.
+_Avoid_: Supplier, contractor, payee (as the general term)
+
+**Hidden vendor**:
+A vendor no longer offered when recording an Expense. Its page, documents and totals stay; it can be unhidden. A vendor that any Expense names is hidden, never deleted.
+_Avoid_: Archived, deleted, inactive vendor
+
 **Notice Deadline**:
 The last day, set by a lease's notice period, on which landlord or tenant can say they will not renew.
 _Avoid_: Expiry, end date (when meaning the notice deadline)
