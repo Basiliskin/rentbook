@@ -333,7 +333,8 @@ test("an Unlinked drop of a stored file shows already stored, and See existing f
   const tile = (await screen.findByRole("button", { name: "Open contract.pdf" })).closest("li") as HTMLElement;
   await vi.waitFor(() => expect(tile.className).toContain("doc-tile-highlight"));
   expect(callsOf(call, "browse_documents").slice(browsesBefore)).toEqual([["browse_documents", ALL_ARGS]]);
-  expect(scrollIntoView).toHaveBeenCalledTimes(1);
+  // The scroll runs in the tile's effect, which React may run after the class is committed.
+  await vi.waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1));
   expect(scrollIntoView.mock.contexts[0]).toBe(tile);
   expect(linkedButton("All").getAttribute("aria-pressed")).toBe("true");
 });
