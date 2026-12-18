@@ -171,9 +171,9 @@ fn inv_d19_an_export_with_notes_is_refused_by_an_older_schema() {
     assert!(matches!(
         refused,
         Err(VaultError::SchemaTooNew {
-            found: NOTE_VERSION,
+            found,
             supported: 10
-        })
+        }) if found >= NOTE_VERSION
     ));
     assert!(!target.join("rentbook.db").exists());
 }

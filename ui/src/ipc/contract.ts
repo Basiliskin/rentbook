@@ -240,7 +240,7 @@ export interface ArrearsViewDto {
   inCredit: InCreditRowDto[];
 }
 
-export type DocumentEntityKind = "property" | "unit" | "lease" | "tenant";
+export type DocumentEntityKind = "property" | "unit" | "lease" | "tenant" | "expense";
 
 // addedAt is YYYY-MM-DD; viewableMime is null when the app cannot show the file.
 // label names the record on its own: a unit or lease starts with its property's address.
@@ -370,6 +370,52 @@ export interface DraftLeaseTerms extends LeaseTerms {
   openingBalance?: number;
 }
 
+// Accepted as typed, in this order; Rust refuses any other text.
+export const EXPENSE_CATEGORIES = [
+  "Repair",
+  "Insurance",
+  "Property tax",
+  "Building fees",
+  "Agent fees",
+  "Accountant",
+  "Bank fees",
+  "Mortgage interest",
+  "Other",
+] as const;
+export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number];
+
+// The labels are null for a General Expense, and unitLabel also for a whole-property one.
+export interface ExpenseRowDto {
+  id: number;
+  category: ExpenseCategory;
+  propertyId: number | null;
+  unitId: number | null;
+  propertyLabel: string | null;
+  unitLabel: string | null;
+  amountMinor: number;
+  paidOn: string;
+  note: string | null;
+}
+
+// years always holds today's year; expenses are newest paid first and totalMinor sums them.
+export interface ExpensesYearDto {
+  year: number;
+  years: number[];
+  expenses: ExpenseRowDto[];
+  totalMinor: number;
+  currency: Currency;
+}
+
+// Without a property it is a General Expense; a unit needs its property.
+export interface ExpenseInput {
+  category: ExpenseCategory;
+  propertyId: number | null;
+  unitId: number | null;
+  amountMinor: number;
+  paidOn: string;
+  note: string | null;
+}
+
 // Argument keys are camelCase: Tauri 2 renames snake_case Rust parameters by default.
 export interface Commands {
   session_state: { args: NoArgs; result: SessionStatus };
@@ -449,6 +495,12 @@ export interface Commands {
   delete_document: { args: { documentId: number }; result: void };
   // All or nothing: one unknown id deletes no document.
   delete_documents: { args: { documentIds: number[] }; result: void };
+  // Without a year, today's year.
+  list_expenses: { args: { year: number | null }; result: ExpensesYearDto };
+  record_expense: { args: { details: ExpenseInput }; result: number };
+  edit_expense: { args: { expenseId: number; details: ExpenseInput }; result: void };
+  // Its documents stay, unlinked from it.
+  delete_expense: { args: { expenseId: number }; result: void };
   export_vault: { args: NoArgs; result: ExportVaultDto };
   // The chosen file's name, or null if the landlord cancelled, which keeps an earlier choice.
   choose_import_file: { args: NoArgs; result: string | null };
@@ -516,6 +568,10 @@ export const COMMAND_ARG_KEYS: {
   set_document_note: ["id", "note"],
   delete_document: ["documentId"],
   delete_documents: ["documentIds"],
+  list_expenses: ["year"],
+  record_expense: ["details"],
+  edit_expense: ["expenseId", "details"],
+  delete_expense: ["expenseId"],
   export_vault: [],
   choose_import_file: [],
   import_vault_with_password: ["password"],

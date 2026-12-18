@@ -255,6 +255,23 @@ fn unit_lookup_finds_units_on_any_property_and_not_invented_ids() {
 }
 
 #[test]
+fn unit_lookup_names_the_property_a_unit_is_on_and_which_properties_exist() {
+    let mut properties = Properties::default();
+    let north = add_property(&mut properties, address("1 North Lane")).unwrap();
+    let south = add_property(&mut properties, address("2 South Lane")).unwrap();
+    let north_flat = add_unit(&mut properties, north, "Apt 1", no_specs()).unwrap();
+    let south_flat = add_unit(&mut properties, south, "Apt 1", no_specs()).unwrap();
+
+    let lookup = RepositoryUnitLookup(&properties);
+
+    assert_eq!(lookup.unit_property(north_flat), Ok(Some(north)));
+    assert_eq!(lookup.unit_property(south_flat), Ok(Some(south)));
+    assert_eq!(lookup.unit_property(UnitId::from_raw(404)), Ok(None));
+    assert_eq!(lookup.property_exists(south), Ok(true));
+    assert_eq!(lookup.property_exists(PropertyId::from_raw(404)), Ok(false));
+}
+
+#[test]
 fn storage_faults_surface_as_storage_errors_not_as_missing_rows() {
     let mut broken = BrokenProperties;
 
@@ -269,6 +286,18 @@ fn storage_faults_surface_as_storage_errors_not_as_missing_rows() {
     assert_eq!(
         RepositoryUnitLookup(&broken)
             .unit_exists(UnitId::from_raw(1))
+            .map_err(AppError::from),
+        Err(AppError::Storage("disk unplugged".into()))
+    );
+    assert_eq!(
+        RepositoryUnitLookup(&broken)
+            .unit_property(UnitId::from_raw(1))
+            .map_err(AppError::from),
+        Err(AppError::Storage("disk unplugged".into()))
+    );
+    assert_eq!(
+        RepositoryUnitLookup(&broken)
+            .property_exists(PropertyId::from_raw(1))
             .map_err(AppError::from),
         Err(AppError::Storage("disk unplugged".into()))
     );

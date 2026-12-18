@@ -8,14 +8,15 @@ pub const MAX_DOCUMENT_BYTES: u64 = 25 * 1024 * 1024;
 pub const MAX_NAME_CHARS: usize = 255;
 pub const MAX_NOTE_CHARS: usize = 2000;
 
-/// The kinds of record a document can be filed against. Adding one (a vendor, an expense) is one
-/// more variant here and one more arm wherever existence is checked.
+/// The kinds of record a document can be filed against. Adding one (a vendor) is one more variant
+/// here and one more arm wherever existence is checked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum EntityKind {
     Property,
     Unit,
     Lease,
     Tenant,
+    Expense,
 }
 
 impl EntityKind {
@@ -25,6 +26,7 @@ impl EntityKind {
             EntityKind::Unit => "unit",
             EntityKind::Lease => "lease",
             EntityKind::Tenant => "tenant",
+            EntityKind::Expense => "expense",
         }
     }
 
@@ -34,6 +36,7 @@ impl EntityKind {
             "unit" => Ok(EntityKind::Unit),
             "lease" => Ok(EntityKind::Lease),
             "tenant" => Ok(EntityKind::Tenant),
+            "expense" => Ok(EntityKind::Expense),
             _ => Err(DocumentsError::UnknownEntityKind),
         }
     }
@@ -471,6 +474,7 @@ mod tests {
             EntityKind::Unit,
             EntityKind::Lease,
             EntityKind::Tenant,
+            EntityKind::Expense,
         ] {
             assert_eq!(EntityKind::parse(kind.as_text()), Ok(kind));
         }

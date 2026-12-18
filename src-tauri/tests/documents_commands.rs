@@ -17,9 +17,13 @@ use rentbook_app_lib::commands::properties::{
 use rentbook_app_lib::commands::tenants::add_tenant_in;
 use rentbook_app_lib::error::{CommandError, ErrorKind};
 use rentbook_app_lib::session::Session;
+use rentbook_core::application::{AppError, UnitOfWorkTransaction};
 use rentbook_core::documents::domain::{DocumentLink, EntityKind, MAX_DOCUMENT_BYTES};
+use rentbook_core::expenses::application::record_expense;
+use rentbook_core::expenses::domain::{ExpenseCategory, ExpenseDetails};
 use rentbook_core::leasing::domain::TenantDetails;
-use rentbook_core::shared::{DocumentId, FixedClock};
+use rentbook_core::properties::application::RepositoryUnitLookup;
+use rentbook_core::shared::{Currency, DocumentId, FixedClock, Money, PropertyId};
 use rentbook_vault::Argon2Params;
 use serde_json::json;
 use tauri::http::{HeaderMap, HeaderName, HeaderValue};
@@ -1940,4 +1944,67 @@ fn renaming_or_noting_an_unknown_document_is_not_found() {
         kind(set_document_note_in(&profile.session, 90, None)),
         ErrorKind::DocumentNotFound
     );
+}
+
+fn on_the_store<T>(
+    profile: &Profile,
+    command: impl FnOnce(&mut dyn UnitOfWorkTransaction) -> Result<T, AppError>,
+) -> T {
+    profile
+        .session
+        .with_store(|store, _| {
+            store
+                .run(|tx| Ok((command(tx)?, Vec::<()>::new())), &[])
+                .map_err(CommandError::from)
+        })
+        .unwrap()
+}
+
+#[test]
+fn an_expense_link_is_named_by_category_date_paid_and_amount() {
+    let profile = open_profile();
+    let property = property(&profile.session);
+    let expense = on_the_store(&profile, |tx| {
+        let ils = Currency::new("ILS").unwrap();
+        let (expenses, properties) = tx.expenses();
+        record_expense(
+            expenses,
+            &RepositoryUnitLookup(properties),
+            ExpenseDetails {
+                property_id: Some(PropertyId::from_raw(property)),
+                unit_id: None,
+                category: ExpenseCategory::PropertyTax,
+                amount: Money::new(12_500, ils, ils).unwrap(),
+                paid_on: Date::from_calendar_date(2026, Month::March, 10).unwrap(),
+                note: None,
+            },
+        )
+    });
+    let receipt = attach(&profile, EntityKind::Expense, expense.raw(), PDF);
+
+    let listed = list_documents_in(&profile.session, "expense", expense.raw()).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, receipt);
+    let label = &listed[0].links[0].label;
+    assert_eq!(label, "Property tax — 2026-03-10 — 125.00 ILS");
+
+    let browse = browse(&profile, every_file()).unwrap();
+    assert!(browse.records.iter().all(|row| row.kind != "expense"));
+    assert_eq!(browse.documents[0].links[0].label, *label);
+
+    on_the_store(&profile, |tx| Ok(tx.expenses().0.remove(expense)?));
+    let listed = list_documents_in(&profile.session, "expense", expense.raw()).unwrap();
+    assert_eq!(listed[0].links[0].label, "An expense no longer on file");
+}
+
+#[test]
+fn inv_d2_a_document_is_not_filed_under_an_expense_never_recorded() {
+    let profile = open_profile();
+    let refused = attach_document_in(
+        &profile.session,
+        upload(EntityKind::Expense, 9, "scan", PDF),
+    );
+    assert_eq!(kind(refused), ErrorKind::UnknownLinkedEntity);
+    assert!(listed(&profile, "expense", 9).is_empty());
+    assert!(profile.blob_files().is_empty());
 }

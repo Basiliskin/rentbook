@@ -1,0 +1,57 @@
+import { render } from "@testing-library/react";
+import { createElement } from "react";
+import { vi } from "vitest";
+import type { CommandName, ExpenseRowDto, ExpensesYearDto, PropertyDto } from "../ipc/contract";
+import type { Call } from "../ipc/invoke";
+import { ExpensesScreen } from "./ExpensesScreen";
+import { noRawCall, PROPERTY } from "./leaseFixture";
+
+export const SECOND_PROPERTY: PropertyDto = {
+  id: 2,
+  address: { ...PROPERTY.address, street: "Made-up Rd", houseNumber: "9" },
+  units: [{ id: 20, label: "Top floor", specs: { beds: null, baths: null, areaSqm: null, notes: null } }],
+};
+
+export const ROOF: ExpenseRowDto = {
+  id: 7,
+  category: "Repair",
+  propertyId: 1,
+  unitId: 10,
+  propertyLabel: "Invented St 1, Haifa, IL",
+  unitLabel: "A",
+  amountMinor: 45050,
+  paidOn: "2026-03-02",
+  note: "roof leak",
+};
+
+export const ACCOUNTANT: ExpenseRowDto = {
+  id: 8,
+  category: "Accountant",
+  propertyId: null,
+  unitId: null,
+  propertyLabel: null,
+  unitLabel: null,
+  amountMinor: 120000,
+  paidOn: "2026-11-20",
+  note: null,
+};
+
+export function yearOf(year: number, expenses: ExpenseRowDto[], totalMinor: number): ExpensesYearDto {
+  return { year, years: [2026, 2025], expenses, totalMinor, currency: "ILS" };
+}
+
+type Answer = (args: unknown) => Promise<unknown>;
+
+export function renderExpenses(
+  listExpenses: Answer,
+  answers: Partial<Record<CommandName, Answer>> = {},
+  openRequest = 0,
+) {
+  const call = vi.fn((command: CommandName, args?: unknown) => {
+    if (command === "list_expenses") return listExpenses(args);
+    if (command === "list_properties") return Promise.resolve([PROPERTY, SECOND_PROPERTY]);
+    return answers[command]?.(args) ?? Promise.resolve([]);
+  });
+  render(createElement(ExpensesScreen, { call: call as unknown as Call, callRaw: noRawCall, openRequest }));
+  return call;
+}

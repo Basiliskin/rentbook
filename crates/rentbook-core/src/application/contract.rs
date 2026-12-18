@@ -6,7 +6,7 @@ use time::{Date, Month};
 
 use crate::billing::application::LeaseLedgerRepository;
 use crate::billing::domain::{LeaseLedger, LeaseTracking};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use crate::documents::application::{
     browse_documents, bulk_delete_documents, bulk_link_documents, rename_document,
@@ -34,6 +34,8 @@ use crate::shared::{
 };
 
 use super::{AppError, EventHandler, UnitOfWorkTransaction};
+
+pub use super::contract_expenses::*;
 
 /// A fresh unit of work plus read access to what it has committed.
 pub trait UnitOfWorkHarness: Sized {
@@ -122,6 +124,17 @@ macro_rules! unit_of_work_contract {
             inv_d18_a_missing_id_deletes_nothing,
             inv_d20_search_matches_name_or_note_ignoring_case,
             inv_d21_rename_and_note_are_checked_on_save_and_persist,
+            expenses_saved_and_removed_in_a_run_are_read_back_and_committed,
+            failing_run_leaves_expenses_unchanged,
+            expense_next_id_counts_removals_staged_in_the_same_run,
+            inv_e1_a_refused_expense_saves_nothing_and_staged_properties_are_seen,
+            a_general_expense_round_trips_with_no_property,
+            an_edited_expense_is_replaced_in_place,
+            inv_d2_a_document_cannot_link_to_an_expense_never_recorded,
+            a_document_links_to_an_expense_recorded_earlier_in_the_same_run,
+            deleting_an_expense_leaves_its_documents_unlinked,
+            deleting_an_expense_not_on_record_changes_nothing,
+            a_new_expense_reusing_a_deleted_id_inherits_no_documents,
         );
     };
     (@cases $harness:ty; $($case:ident),+ $(,)?) => {
@@ -993,18 +1006,33 @@ pub fn pending_opening_balances_list_only_pending_in_lease_id_order<H: UnitOfWor
         .unwrap();
 }
 
-/// A unit lookup that knows exactly the given unit ids.
-pub struct KnownUnits(BTreeSet<UnitId>);
+/// A unit lookup that knows exactly the given units, each on its property.
+pub struct KnownUnits(BTreeMap<UnitId, PropertyId>);
 
 impl KnownUnits {
+    /// The property `new` puts every unit on.
+    pub const PROPERTY: PropertyId = PropertyId::from_raw(1);
+
     pub fn new(ids: impl IntoIterator<Item = UnitId>) -> Self {
-        Self(ids.into_iter().collect())
+        Self::on_properties(ids.into_iter().map(|id| (id, Self::PROPERTY)))
+    }
+
+    pub fn on_properties(units: impl IntoIterator<Item = (UnitId, PropertyId)>) -> Self {
+        Self(units.into_iter().collect())
     }
 }
 
 impl UnitLookup for KnownUnits {
     fn unit_exists(&self, unit_id: UnitId) -> Result<bool, UnitLookupError> {
-        Ok(self.0.contains(&unit_id))
+        Ok(self.0.contains_key(&unit_id))
+    }
+
+    fn unit_property(&self, unit_id: UnitId) -> Result<Option<PropertyId>, UnitLookupError> {
+        Ok(self.0.get(&unit_id).copied())
+    }
+
+    fn property_exists(&self, property_id: PropertyId) -> Result<bool, UnitLookupError> {
+        Ok(self.0.values().any(|owner| *owner == property_id))
     }
 }
 
@@ -1062,7 +1090,7 @@ impl TenantRepository for InMemoryTenants {
     }
 }
 
-fn document_on(raw: u64, links: Vec<DocumentLink>) -> Document {
+pub(super) fn document_on(raw: u64, links: Vec<DocumentLink>) -> Document {
     Document::restore(DocumentParts {
         id: DocumentId::from_raw(raw),
         file: DocumentFile {
@@ -1095,7 +1123,7 @@ fn unlinked_in_a_run<H: UnitOfWorkHarness>(
 }
 
 /// The document as committed, and the ids of every Unlinked document.
-fn committed_document<H: UnitOfWorkHarness>(
+pub(super) fn committed_document<H: UnitOfWorkHarness>(
     harness: &mut H,
     document: DocumentId,
 ) -> (Option<Document>, Vec<DocumentId>) {
@@ -1667,11 +1695,12 @@ fn bulk_linked<H: UnitOfWorkHarness>(
     let ids: Vec<_> = ids.iter().copied().map(DocumentId::from_raw).collect();
     harness.run(
         |tx| {
-            let (documents, properties, leases, tenants) = tx.documents();
+            let (documents, properties, leases, tenants, expenses) = tx.document_linking();
             let linked = RepositoryLinkedEntities {
                 properties,
                 leases,
                 tenants,
+                expenses,
             };
             bulk_link_documents(documents, &linked, &ids, changes)?;
             Ok(((), no_events()))

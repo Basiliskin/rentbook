@@ -3,7 +3,8 @@ use std::sync::Arc;
 
 use rentbook_core::application::{AppError, UnitOfWorkTransaction};
 use rentbook_core::billing::application::{record_new_lease_tracking, LedgerLastPostedRentPeriod};
-use rentbook_core::documents::application::remove_lease_documents;
+use rentbook_core::documents::application::remove_record_documents;
+use rentbook_core::documents::domain::EntityKind;
 use rentbook_core::leasing::application::{self as use_cases, LeaseRepository};
 use rentbook_core::leasing::domain::{
     suggested_renewal_term, EndReason, Lease, LeaseStatus, LeasingError, LeasingEvent, NewLease,
@@ -297,7 +298,7 @@ pub fn discard_lease_in(session: &Session, lease_id: u64) -> Result<(), CommandE
         on_leases(store, |tx| {
             let events = use_cases::discard_lease(tx.parts().0, lease_id)?;
             tx.rent_posting().2.remove(lease_id)?;
-            remove_lease_documents(tx.documents().0, lease_id)?;
+            remove_record_documents(tx.documents().0, EntityKind::Lease, lease_id.raw())?;
             Ok(((), events))
         })
     })

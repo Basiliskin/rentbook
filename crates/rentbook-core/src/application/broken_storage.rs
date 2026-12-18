@@ -1,5 +1,7 @@
 use crate::billing::application::{LeaseLedgerRepository, LedgerRepositoryError};
 use crate::billing::domain::LeaseLedger;
+use crate::expenses::application::{ExpenseRepository, ExpenseRepositoryError};
+use crate::expenses::domain::Expense;
 use crate::leasing::application::{
     LeaseRepository, LeaseRepositoryError, TenantRepository, TenantRepositoryError,
 };
@@ -8,7 +10,7 @@ use crate::properties::application::{
     PropertyRepository, PropertyRepositoryError, UnitLookup, UnitLookupError,
 };
 use crate::properties::domain::Property;
-use crate::shared::{LeaseId, PropertyId, TenantId, UnitId};
+use crate::shared::{ExpenseId, LeaseId, PropertyId, TenantId, UnitId};
 
 use super::AppError;
 
@@ -61,10 +63,37 @@ impl LeaseLedgerRepository for BrokenLedgers {
 }
 
 /// Fails every call, as a database that cannot be reached would.
+pub struct BrokenExpenses;
+
+impl ExpenseRepository for BrokenExpenses {
+    fn next_id(&self) -> Result<ExpenseId, ExpenseRepositoryError> {
+        Err(ExpenseRepositoryError::Storage(FAULT.into()))
+    }
+    fn get(&self, _: ExpenseId) -> Result<Option<Expense>, ExpenseRepositoryError> {
+        Err(ExpenseRepositoryError::Storage(FAULT.into()))
+    }
+    fn save(&mut self, _: &Expense) -> Result<(), ExpenseRepositoryError> {
+        Err(ExpenseRepositoryError::Storage(FAULT.into()))
+    }
+    fn remove(&mut self, _: ExpenseId) -> Result<(), ExpenseRepositoryError> {
+        Err(ExpenseRepositoryError::Storage(FAULT.into()))
+    }
+    fn list(&self) -> Result<Vec<Expense>, ExpenseRepositoryError> {
+        Err(ExpenseRepositoryError::Storage(FAULT.into()))
+    }
+}
+
+/// Fails every call, as a database that cannot be reached would.
 pub struct BrokenUnitLookup;
 
 impl UnitLookup for BrokenUnitLookup {
     fn unit_exists(&self, _: UnitId) -> Result<bool, UnitLookupError> {
+        Err(UnitLookupError::Storage(FAULT.into()))
+    }
+    fn unit_property(&self, _: UnitId) -> Result<Option<PropertyId>, UnitLookupError> {
+        Err(UnitLookupError::Storage(FAULT.into()))
+    }
+    fn property_exists(&self, _: PropertyId) -> Result<bool, UnitLookupError> {
         Err(UnitLookupError::Storage(FAULT.into()))
     }
 }

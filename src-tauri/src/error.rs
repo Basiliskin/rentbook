@@ -1,6 +1,7 @@
 use rentbook_core::application::AppError;
 use rentbook_core::billing::domain::BillingError;
 use rentbook_core::documents::domain::DocumentsError;
+use rentbook_core::expenses::domain::ExpensesError;
 use rentbook_core::leasing::domain::LeasingError;
 use rentbook_core::properties::domain::PropertiesError;
 use rentbook_vault::VaultError;
@@ -264,6 +265,7 @@ impl From<AppError> for CommandError {
             AppError::UnitNotFound(_) => Self::domain("that unit is not on record"),
             AppError::TenantNotFound(_) => Self::domain("that tenant is not on record"),
             AppError::LeaseNotFound(_) => Self::domain("that lease is not on record"),
+            AppError::ExpenseNotFound(_) => Self::domain("that expense is not on record"),
             AppError::DocumentNotFound(_) => Self::new(
                 ErrorKind::DocumentNotFound,
                 "that document is not on record",
@@ -273,6 +275,7 @@ impl From<AppError> for CommandError {
                 "the record to file this document under is not on record",
             ),
             AppError::Documents(error) => documents_refusal(error),
+            AppError::Expenses(error) => expenses_refusal(error),
             AppError::PropertyAlreadyExists(_)
             | AppError::TenantAlreadyExists(_)
             | AppError::LeaseAlreadyExists(_) => {
@@ -440,6 +443,28 @@ fn documents_refusal(error: DocumentsError) -> CommandError {
     }
 }
 
+fn expenses_refusal(error: ExpensesError) -> CommandError {
+    match error {
+        ExpensesError::NonPositiveAmount => {
+            CommandError::validation("an expense amount must be above zero")
+        }
+        ExpensesError::NoteTooLong => {
+            CommandError::validation("an expense note can be at most two thousand characters")
+        }
+        ExpensesError::UnitWithoutProperty => {
+            CommandError::domain("choose the property the unit is on")
+        }
+        ExpensesError::UnitNotOnProperty => {
+            CommandError::domain("that unit is not on the chosen property")
+        }
+        ExpensesError::UnknownUnit => CommandError::domain("that unit is not on record"),
+        ExpensesError::UnknownProperty => CommandError::domain("that property is not on record"),
+        ExpensesError::Money(_) => {
+            CommandError::domain("the change breaks one of the rules for these records")
+        }
+    }
+}
+
 fn transition_refusal(operation: &str) -> &'static str {
     match operation {
         "sign" => "only a draft lease can be signed",
@@ -492,6 +517,41 @@ mod tests {
     use std::io;
 
     use super::*;
+
+    #[test]
+    fn expense_refusals_reuse_existing_kinds_and_name_no_id() {
+        use rentbook_core::shared::{ExpenseId, MoneyError};
+
+        let cases = [
+            (
+                AppError::ExpenseNotFound(ExpenseId::from_raw(731)),
+                ErrorKind::Domain,
+            ),
+            (
+                ExpensesError::NonPositiveAmount.into(),
+                ErrorKind::Validation,
+            ),
+            (ExpensesError::NoteTooLong.into(), ErrorKind::Validation),
+            (ExpensesError::UnitWithoutProperty.into(), ErrorKind::Domain),
+            (ExpensesError::UnitNotOnProperty.into(), ErrorKind::Domain),
+            (ExpensesError::UnknownUnit.into(), ErrorKind::Domain),
+            (ExpensesError::UnknownProperty.into(), ErrorKind::Domain),
+            (
+                AppError::Expenses(ExpensesError::Money(MoneyError::Overflow)),
+                ErrorKind::Domain,
+            ),
+        ];
+        for (error, kind) in cases {
+            let shown = CommandError::from(error);
+            assert_eq!(shown.kind, kind, "{}", shown.message);
+            assert!(
+                !shown.message.chars().any(|c| c.is_ascii_digit()),
+                "{}",
+                shown.message
+            );
+            assert!(!shown.message.contains("Expense"), "{}", shown.message);
+        }
+    }
 
     #[test]
     fn a_failed_export_write_talks_about_the_chosen_disk_and_names_no_path() {

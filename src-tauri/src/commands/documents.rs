@@ -11,6 +11,8 @@ use rentbook_core::documents::domain::{
     Document, DocumentFile, DocumentLink, DocumentsError, EntityKind, FileType, ViewableKind,
     MAX_DOCUMENT_BYTES,
 };
+use rentbook_core::expenses::application::ExpenseRepository;
+use rentbook_core::expenses::domain::Expense;
 use rentbook_core::leasing::application::{LeaseRepository, TenantRepository};
 use rentbook_core::leasing::domain::{Lease, Tenant};
 use rentbook_core::properties::application::PropertyRepository;
@@ -23,6 +25,7 @@ use tauri::http::HeaderMap;
 use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::State;
 
+use super::expenses::expense_label;
 use super::join_failed;
 use super::leases::iso_date;
 use crate::error::CommandError;
@@ -310,11 +313,12 @@ pub fn attach_document_in(
     session.with_store_and_blobs(|store, blobs, today| {
         if let Some(link) = upload.link {
             on_documents(store, |tx| {
-                let (_, properties, leases, tenants) = tx.documents();
+                let (_, properties, leases, tenants, expenses) = tx.document_linking();
                 let linked = RepositoryLinkedEntities {
                     properties,
                     leases,
                     tenants,
+                    expenses,
                 };
                 if linked.exists(link)? {
                     Ok(())
@@ -331,11 +335,12 @@ pub fn attach_document_in(
             viewable_kind: ViewableKind::sniff(&upload.bytes),
         };
         on_documents(store, |tx| {
-            let (documents, properties, leases, tenants) = tx.documents();
+            let (documents, properties, leases, tenants, expenses) = tx.document_linking();
             let linked = RepositoryLinkedEntities {
                 properties,
                 leases,
                 tenants,
+                expenses,
             };
             use_cases::attach_document(documents, &linked, file, upload.link, today)
         })
@@ -363,9 +368,9 @@ pub fn list_documents_in(
     let kind = EntityKind::parse(kind).map_err(AppError::from)?;
     session.with_store(|store, _| {
         on_documents(store, |tx| {
-            let (documents, properties, leases, tenants) = tx.documents();
+            let (documents, properties, leases, tenants, expenses) = tx.document_linking();
             let listed = use_cases::list_documents(documents, kind, entity_id)?;
-            let labels = Records::load(properties, leases, tenants)?.link_labels();
+            let labels = Records::load(properties, leases, tenants, expenses)?.link_labels();
             Ok(listed
                 .iter()
                 .map(|document| document_row(document, &labels))
@@ -381,9 +386,9 @@ pub fn browse_documents_in(
     let query = document_query(filter)?;
     session.with_store(|store, _| {
         on_documents(store, |tx| {
-            let (documents, properties, leases, tenants) = tx.documents();
+            let (documents, properties, leases, tenants, expenses) = tx.document_linking();
             let browse = use_cases::browse_documents(documents, properties, leases, query)?;
-            let records = Records::load(properties, leases, tenants)?;
+            let records = Records::load(properties, leases, tenants, expenses)?;
             let labels = records.link_labels();
             Ok(BrowseDocumentsDto {
                 documents: browse
@@ -460,11 +465,12 @@ fn record_link(record: &RecordInput) -> Result<DocumentLink, CommandError> {
 }
 
 /// Every record a document can be filed against, in display order: properties by id, leases
-/// oldest first, tenants by name.
+/// oldest first, tenants by name, expenses by id.
 struct Records {
     properties: Vec<Property>,
     leases: Vec<Lease>,
     tenants: Vec<Tenant>,
+    expenses: Vec<Expense>,
 }
 
 impl Records {
@@ -472,11 +478,13 @@ impl Records {
         properties: &dyn PropertyRepository,
         leases: &dyn LeaseRepository,
         tenants: &dyn TenantRepository,
+        expenses: &dyn ExpenseRepository,
     ) -> Result<Self, AppError> {
         let mut records = Self {
             properties: properties.all()?,
             leases: leases.all()?,
             tenants: tenants.all()?,
+            expenses: expenses.list()?,
         };
         records
             .properties
@@ -525,6 +533,13 @@ impl Records {
         for tenant in &self.tenants {
             let label = tenant.display_name().to_owned();
             name(EntityKind::Tenant, tenant.id().raw(), label);
+        }
+        for expense in &self.expenses {
+            name(
+                EntityKind::Expense,
+                expense.id().raw(),
+                expense_label(expense),
+            );
         }
         labels
     }
@@ -629,14 +644,15 @@ pub fn link_document_in(
     };
     session.with_store(|store, _| {
         on_documents(store, |tx| {
-            let (documents, properties, leases, tenants) = tx.documents();
+            let (documents, properties, leases, tenants, expenses) = tx.document_linking();
             let linked = RepositoryLinkedEntities {
                 properties,
                 leases,
                 tenants,
+                expenses,
             };
             let document = use_cases::link_document(documents, &linked, id, link)?;
-            let labels = Records::load(properties, leases, tenants)?.link_labels();
+            let labels = Records::load(properties, leases, tenants, expenses)?.link_labels();
             Ok(document_row(&document, &labels))
         })
     })
@@ -668,11 +684,12 @@ pub fn bulk_link_documents_in(
         .map_err(AppError::from)?;
     session.with_store(|store, _| {
         on_documents(store, |tx| {
-            let (documents, properties, leases, tenants) = tx.documents();
+            let (documents, properties, leases, tenants, expenses) = tx.document_linking();
             let linked = RepositoryLinkedEntities {
                 properties,
                 leases,
                 tenants,
+                expenses,
             };
             use_cases::bulk_link_documents(documents, &linked, &ids, &changes)
         })
@@ -692,9 +709,9 @@ pub fn unlink_document_in(
     };
     session.with_store(|store, _| {
         on_documents(store, |tx| {
-            let (documents, properties, leases, tenants) = tx.documents();
+            let (documents, properties, leases, tenants, expenses) = tx.document_linking();
             let document = use_cases::unlink_document(documents, id, link)?;
-            let labels = Records::load(properties, leases, tenants)?.link_labels();
+            let labels = Records::load(properties, leases, tenants, expenses)?.link_labels();
             Ok(document_row(&document, &labels))
         })
     })
@@ -708,9 +725,9 @@ pub fn rename_document_in(
     let id = DocumentId::from_raw(id);
     session.with_store(|store, _| {
         on_documents(store, |tx| {
-            let (documents, properties, leases, tenants) = tx.documents();
+            let (documents, properties, leases, tenants, expenses) = tx.document_linking();
             let document = use_cases::rename_document(documents, id, name)?;
-            let labels = Records::load(properties, leases, tenants)?.link_labels();
+            let labels = Records::load(properties, leases, tenants, expenses)?.link_labels();
             Ok(document_row(&document, &labels))
         })
     })
@@ -724,9 +741,9 @@ pub fn set_document_note_in(
     let id = DocumentId::from_raw(id);
     session.with_store(|store, _| {
         on_documents(store, |tx| {
-            let (documents, properties, leases, tenants) = tx.documents();
+            let (documents, properties, leases, tenants, expenses) = tx.document_linking();
             let document = use_cases::set_document_note(documents, id, note)?;
-            let labels = Records::load(properties, leases, tenants)?.link_labels();
+            let labels = Records::load(properties, leases, tenants, expenses)?.link_labels();
             Ok(document_row(&document, &labels))
         })
     })
@@ -804,6 +821,7 @@ fn missing_record_label(kind: EntityKind) -> &'static str {
         EntityKind::Unit => "A unit no longer on file",
         EntityKind::Lease => "A lease no longer on file",
         EntityKind::Tenant => "A tenant no longer on file",
+        EntityKind::Expense => "An expense no longer on file",
     }
 }
 

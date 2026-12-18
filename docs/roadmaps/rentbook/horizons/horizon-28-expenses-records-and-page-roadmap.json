@@ -1,0 +1,1343 @@
+{
+  "task": "Horizon 28 of Rentbook: Expenses without vendors — Expense record and INV-E1, storage and migration 0012, Expense as a Documents record kind (delete keeps documents unlinked), four Tauri commands, and an Expenses sidebar page with Rust-computed year list and yearly total.",
+  "analysis": {
+    "objective": "Build Horizon 28 of Rentbook, the first of two Expenses-and-Vendors rounds: an Expense record (spec v0.5 §6.3, without vendorId) running from rentbook-core through store migration, Tauri commands and an Expenses sidebar page. The landlord can record, edit in place and delete Expenses, link Documents to them as a new Expense EntityKind, and see Rust-computed yearly totals per calendar year by date paid.",
+    "successDefinition": "Done and correct means: (1) rentbook-core has an Expense aggregate (ExpenseId, optional PropertyId, optional UnitId, ExpenseCategory limited to the nine seeded values Repair, Insurance, PropertyTax, BuildingFees, AgentFees, Accountant, BankFees, MortgageInterest, Other, a positive Money amount in the installation currency, a date paid and an optional note) with record and edit use cases behind an ExpenseRepository port, and a core delete_expense use case that removes the Expense and unlinks its Documents in one run, refusing ExpenseNotFound when the id is missing. Leasing and Billing are not touched, and core deps stay thiserror and time. (2) INV-E1 (unitId set ⇒ propertyId set and the unit belongs to that property) is enforced on record and on edit through a Properties-owned lookup port. Tests named inv_e1_… cover a unit without a property, a unit on another property and an unknown unit/property, and each is refused with nothing saved. (3) A new store migration 0012 (expenses_* table) is added and MIGRATIONS goes from [Migration; 10] to [Migration; 11]. No applied migration is edited. Category is mapped by fixed match strings, the date by 'YYYY-MM-DD' and money as INTEGER minor units plus currency. The existing schema_migrations version-list asserts are extended, and an old-vault upgrade test opens a vault built with migrations up to 0011. The shared unit-of-work contract suite covers the expense repository in both InMemory and SQLite. (4) EntityKind gains Expense ('expense' by fixed match). The documents existence check (RepositoryLinkedEntities, fed by a separate read-only document_linking() accessor so documents() and its destructuring sites stay unchanged), the Rust record labels, the no-roll-up arm and the 'no longer on file' text know it, and the UI DocumentEntityKind union mirrors it. The Documents filter bar gets no Expense row this horizon (record_rows emits no expense rows and RECORD_KINDS is unchanged). A Document can be attached or linked to an Expense, and linking to an unknown expense is refused (inv_d2 still holds). (5) Deleting an Expense goes through the core delete_expense use case, which in one unit-of-work run refuses a missing id with ExpenseNotFound, removes the Expense and calls remove_record_documents(Expense, id) (remove_lease_documents generalised to any record kind, with discard_lease_in rewired to it), so a Document linked nowhere else becomes Unlinked and no Document or blob is deleted. A named test proves the Slice 3 criterion 'Deleting an Expense leaves its Documents in place, unlinked'. (6) A General Expense (no propertyId) is stored and returned with propertyId absent and is distinguishable in the yearly read model, so a later AnnualReport can put it only in the General section. A named test proves the data supports 'General expense appears only in the General section'. (7) New Tauri commands (list_expenses for a year, record_expense, edit_expense, and delete_expense, which makes the single delete_expense use-case call) are each a pub async fn using spawn_blocking and appear in build.rs COMMANDS, generate_handler! and capabilities. They take and return no path, return redacted id-free errors, and are mirrored in ui/src/ipc/contract.ts, with the command-list test updated. list_expenses returns the expenses newest first by date paid, the years that have expenses, and the yearly total, all computed in Rust (cash basis, by date paid). (8) An Expenses page in the sidebar shows the list newest first with a year picker and a total that are only displayed. It has a slide-over add/edit form (category from the seeded list, property/unit pickers, amount parsed by money.ts only, date, note), a simple in-page Yes / Cancel delete (no typed phrase, no window.confirm) and access to the expense's Documents through the shared DocumentsPanel. The UI does no money or date math. It follows design-guide.md and uses className styling, and Vitest screen tests cover list, year switch, add, edit, delete-confirm and a refusal. (9) The full g10 gate passes: check-pins, fmt, clippy -D warnings, cargo test --workspace --locked, npm ci, typecheck, test, build.",
+    "assumptions": [
+      "Vendors are fully out of scope. The Expense has no vendorId field or column this horizon, and horizon 29 adds it with a new migration (a nullable column), not by editing 0012.",
+      "Categories are a fixed Rust enum stored by fixed text (decision 2026-12-18 'Expense categories start as the spec's seeded list'). No category table and no Settings screen. The UI category list is mirrored from Rust (a contract constant with a sync test, like SUPPORTED_CURRENCIES/countries) or returned by a command. It is never invented in the UI.",
+      "An Expense amount must be strictly positive (money paid). Refunds or negative expenses are not modelled. Like other Money, it is in the installation's single currency, and a currency mismatch is refused (INV-B5-style checked Money).",
+      "The date paid may be any valid calendar date, including a future date (planned payment) or a long-past date. There is no date-range rule because the spec states none, and the UI does no date math.",
+      "Note follows the documents note convention: trimmed, empty becomes none, ≤2000 chars. Validation refusals reuse an existing validation ErrorKind or add one new redacted ErrorKind for the expense screen (h10: ErrorKinds are added per screen as first used).",
+      "Yearly totals and the year list are a read-only Rust query (a plain application fn over the ExpenseRepository and the year) that writes nothing. The year picker defaults to the current year from the injected Clock, returned by Rust. A year with no expenses shows an empty list and a zero total in the installation currency, not an error.",
+      "Edit replaces every editable field in place (category, property/unit, amount, date, note) and re-checks INV-E1. There is no edit history because an Expense is not a ledger (spec §6.3, D28). The append-only INV-B1 rule applies only to LeaseLedger.",
+      "Expense ids come from next_id() on the repository port inside the unit of work (h10 decision). The expense table has no FK to properties, matching the no-FK documents_link style. INV-E1 is checked in core at save time, and restore re-checks only structural invariants, so old rows always load (h11 save-time-rule pattern).",
+      "Properties and units are never deleted today (h10: add+edit, no delete), so an Expense cannot be orphaned by a property removal this horizon.",
+      "Expenses travel in encrypted export/import automatically because they live in the SQLCipher database copy. Expense documents travel through the existing v2 export blob path. No export format change is needed.",
+      "Within the Documents page filters, an Expense appears as its own record kind. Whether a Property filter rolls up to that property's Expenses (like Property→Units+Leases) is left to planning. The default assumption is no roll-up, so expense documents are found by an Expense filter or the record's own panel.",
+      "confirmed: split into two rounds, expenses first, vendors next",
+      "confirmed: expenses accept linked documents this round",
+      "confirmed: own Expenses page in the sidebar, newest first, year picker",
+      "confirmed: page kept in this round; unit-to-property lookup merged into the expense step (5 steps)",
+      "confirmed: the 8 planner choices at the preview (amount > 0, any date, note ≤2000, existing error kinds, no Expense filter, no property roll-up, no vendor field, Rust filters the year)"
+    ],
+    "risks": [
+      "The new destructive action (expense delete) is covered by the binding decision 2026-12-18 'Expenses are editable in place and deleted after a simple in-page Yes / Cancel', so no new decision is needed. Using a typed phrase or window.confirm would contradict it (g12).",
+      "Adding EntityKind::Expense touches every exhaustive match in src-tauri/src/commands/documents.rs (record labels ~:518-583 and the 'no longer on file' text ~:803) and the browse/roll-up code in documents use_cases.rs. A missed arm or a UI DocumentEntityKind not mirrored breaks g2 or shows a raw kind, and the Documents filter bar may need a new Expense drop-down, which widens the UI blast radius.",
+      "Migration 0012 must extend the hard-coded schema_migrations version-list asserts in crates/rentbook-store/tests (lease_repository.rs:482, ledger_repository.rs:184) and needs a g7 upgrade test from a 0011 vault. The user must copy the vault folder before the first unlock with this build (no undo, g14). The agent must never open the real vault.",
+      "Deleting an Expense must unlink its Documents in the same transaction as the expense removal, and must not delete Documents or release blobs. Reusing delete_document by mistake would destroy receipts. This needs an inv/acceptance test like inv_d5_discarded_lease_leaves_no_dangling_document.",
+      "The INV-E1 check needs a read of Properties (does the unit belong to the property?) from the Expenses module. Doing it through direct SQL or an import from inside the properties module, rather than a lookup port, would break the read-port-only boundary rule. The existing UnitLookup port from h10 should be reused or widened.",
+      "The yearly total is computed by Rust per calendar year by date paid. If the UI sums rows or filters by year itself, that breaks ADR 0001/g8. The year boundary must use the stored date, never time's local offset (h10).",
+      "A future vendorId column and Vendors page (h29) will modify the same Expense aggregate, table and page. Choices made now (DTO shape, form layout, list columns) should leave room for an optional vendor without a rewrite, but nothing vendor-specific may be built now.",
+      "The phase size and file count may exceed the 10-file guideline because a full vertical slice (core, store migration, commands, contract, page, documents kind) is needed. It may need splitting into several phases or explicit user acceptance, as in h23.",
+      "The Expenses page with property/unit pickers needs the existing list_properties/units data. The unit picker must offer only units of the chosen property, which is a UI filter over Rust-returned data (allowed, since it is not money or dates). Rust still enforces INV-E1, which is authoritative.",
+      "The GLOSSARY _Avoid_ terms (Cost, bill, work order, Overhead, shared expense) must not appear in UI text or code names.",
+      "The planning branch carries a reworded decisions.md line (docs/roadmaps/rentbook/decisions.md, plus next-horizon-brief.md), uncommitted today. It must be committed with the plan, not swept into an implementation commit by a broad `git add`; each phase commit stages only its own filesAffected."
+    ],
+    "outOfScope": [
+      "The Vendor record, vendorId on Expense, INV-E2..E4, hide/unhide, vendor delete and the Vendors page are horizon 29 by the user's confirmed two-round split.",
+      "The AnnualReport itself (per-property sections plus a General section, income, write-offs, accountant export) is a later Slice 3 piece. This horizon only makes the data support it.",
+      "Adding, renaming or deleting expense categories waits for a Settings screen (decision 2026-12-18 and D24).",
+      "Expense totals on the Overview dashboard, the Cashflow metric and per-property expense summaries were not requested, and their consumers do not exist yet.",
+      "Splitting a General Expense across properties is never done (D21). The accountant splits it.",
+      "Recurring or scheduled expenses, mortgage principal and loan balances are excluded by the spec (mortgage = interest only).",
+      "A repairs board or work orders are excluded by D22. Repairs are Expense rows with category Repair plus Documents.",
+      "CSV/PDF export of expenses would come with the AnnualReport exports later.",
+      "An ExpenseRecorded event has no consumer yet (h3 'no consumer, no event' precedent).",
+      "Bulk expense actions (multi-select delete or edit) were not requested.",
+      "The remaining Slice 1 pieces (MAP rows 28–31) come after expenses and vendors (decision 2026-12-18).",
+      "Hand-checking in the running app (tauri:dev) is done by the user (g14, h16 decision). The agent never launches the app."
+    ],
+    "domainShape": "business",
+    "domainShapeReason": "The horizon models landlord bookkeeping rules a domain expert recognizes: what an Expense is, which property or unit it belongs to (INV-E1), General Expenses, categories, cash-basis yearly totals, and how deleting an Expense treats its receipts.",
+    "ubiquitousLanguage": [
+      {
+        "term": "Expense",
+        "meaning": "Money the landlord paid to own or run the rentals (repairs, insurance, tax, mortgage interest), recorded with a category, an amount, a date paid and an optional property/unit and note. It can be edited in place and deleted."
+      },
+      {
+        "term": "General Expense",
+        "meaning": "An Expense with no property (for example an accountant or bank fee). It is never split and is reported later only in the AnnualReport's General section."
+      },
+      {
+        "term": "Expense Category",
+        "meaning": "One of the nine seeded values (Repair, Insurance, PropertyTax, BuildingFees, AgentFees, Accountant, BankFees, MortgageInterest, Other). It is fixed this horizon."
+      },
+      {
+        "term": "Date paid",
+        "meaning": "The calendar date the money left the landlord. It is the only date on an Expense and the basis for yearly totals (cash basis)."
+      },
+      {
+        "term": "Yearly total",
+        "meaning": "The Rust-computed sum of a calendar year's Expenses by date paid, in the installation currency, shown by the Expenses page's year picker."
+      },
+      {
+        "term": "INV-E1",
+        "meaning": "If an Expense names a unit, it must also name a property, and that unit must belong to that property. Checked in Rust on record and edit."
+      },
+      {
+        "term": "Expense EntityKind",
+        "meaning": "The new 'expense' kind of Document link, so receipts and invoices can be linked to an Expense like a property, unit, lease or tenant."
+      },
+      {
+        "term": "Unlinked",
+        "meaning": "The state of a Document with no links. Deleting an Expense removes only its links, so its Documents stay stored and become Unlinked if they were linked nowhere else."
+      }
+    ]
+  },
+  "discoveryFindings": [
+    {
+      "area": "needs: UnitLookup port shape for INV-E1",
+      "finding": "present but too narrow. Properties owns a read port `UnitLookup` that has one method, `unit_exists(&self, UnitId) -> Result<bool, UnitLookupError>` (unit_lookup.rs:14-16). Its adapter is `RepositoryUnitLookup<'a>(pub &'a dyn PropertyRepository)` (:18-24). The port cannot say which property a unit belongs to, and it cannot say whether a property exists. PropertyRepository already has `property_with_unit(UnitId) -> Option<Property>` and `get(PropertyId)` (ports.rs:17,21). Today's users of the port: leasing use_cases.rs:31 (draft_lease), broken_storage.rs:64-68 (BrokenUnitLookup), contract.rs:814 and tests/properties_use_cases.rs:251-271.",
+      "filePath": "crates/rentbook-core/src/properties/application/unit_lookup.rs",
+      "implication": "INV-E1 needs a wider Properties-owned read port, so the Expenses module never touches PropertyRepository or Property. Either add methods to UnitLookup, e.g. `unit_property(UnitId) -> Result<Option<PropertyId>, _>` and `property_exists(PropertyId)`, or add a sibling port such as PropertyLookup. Implement it on RepositoryUnitLookup and BrokenUnitLookup. Leave unit_exists alone so draft_lease is not touched. Keep the port returning ids only (the comment says 'no Property or Unit crosses it')."
+    },
+    {
+      "area": "needs: UoW accessor pattern (UnitOfWorkTransaction trait)",
+      "finding": "present. `UnitOfWorkTransaction` (unit_of_work.rs:42-79) is a supertrait of LeaseRepository + LeaseLedgerRepository + PropertyRepository + TenantRepository. It has these accessors: parts(), properties(), tenants(), lease_drafting() (which returns &mut lease plus &dyn property and tenant, :53-59), rent_posting() and documents(). documents() returns the tuple (&mut DocumentRepository, &dyn PropertyRepository, &dyn LeaseRepository, &dyn TenantRepository) (:71-78). No expense repository exists.",
+      "filePath": "crates/rentbook-core/src/application/unit_of_work.rs",
+      "implication": "Add an accessor such as `expenses(&mut self) -> (&mut dyn ExpenseRepository, &dyn PropertyRepository)`, in the lease_drafting style, so the record and edit use cases can check INV-E1 against properties staged in the same run. Delete also needs &mut ExpenseRepository and &mut DocumentRepository together, e.g. `expense_removal() -> (&mut dyn ExpenseRepository, &mut dyn DocumentRepository)`. Prefer new accessors over widening documents(): 57 call sites use tx.documents(), and 13 of them destructure the 4-tuple."
+    },
+    {
+      "area": "needs: InMemoryUnitOfWork staging for a new store",
+      "finding": "present (pattern). InMemoryUnitOfWork keeps one BTreeMap per aggregate (:84-91). run() builds `Stage::over` for each one (:106-113) and applies each change set (:120-131). The Transaction struct holds Stage fields (:155-162). Stage<K,V> gives get, contains, put, merged, values and highest_key (:319-371), and highest_key counts staged removals. Each repository is implemented on Stage, e.g. DocumentRepository at :567-645 with next_id via after(highest_key) (:568-572).",
+      "filePath": "crates/rentbook-core/src/application/unit_of_work.rs",
+      "implication": "Adding expenses means: a new `expenses: BTreeMap<ExpenseId, Expense>` field, a Stage in run() and in Transaction, an apply() call, an `impl ExpenseRepository for Stage<'_, ExpenseId, Expense>`, and the new accessor arms. The file is already 692 lines."
+    },
+    {
+      "area": "needs: SqliteUnitOfWork (second UoW impl)",
+      "finding": "present. SqliteUnitOfWork::run (store unit_of_work.rs:37-66) builds a SqliteTransaction from six repository views (:47-54, struct at :72-79) and implements UnitOfWorkTransaction (:81-129). Repositories that need money take `(&tx, self.installation)` (:48-50).",
+      "filePath": "crates/rentbook-store/src/unit_of_work.rs",
+      "implication": "Add SqliteExpenseRepository::new(&tx, installation), because the amount is Money checked against the installation currency. Add it to SqliteTransaction and add the same new accessor(s) as the in-memory UoW. Export it from store lib.rs:17-24."
+    },
+    {
+      "area": "needs: shared unit-of-work contract suite",
+      "finding": "present. The `UnitOfWorkHarness` trait (contract.rs:39-63) requires committed_leases, ledgers, tracking, properties and tenants. It has no committed_documents; documents are read back through a run (committed_document, :1098-1119). The `unit_of_work_contract!` macro lists cases by name (:88-124) and expands them (:125-134). It is run for InMemory at unit_of_work.rs:689-691 (the harness impl is at :652-687) and for SQLite at store tests/unit_of_work_contract.rs:97 (SqliteHarness at :46-95). The whole module sits behind the core feature `test-support` (application/mod.rs:5-6, Cargo.toml features).",
+      "filePath": "crates/rentbook-core/src/application/contract.rs",
+      "implication": "Add expense contract cases as `pub fn ...<H: UnitOfWorkHarness>()` and add their names to the macro list: staged insert/save/remove read back, a failed run leaves expenses unchanged, next_id counts staged removals, delete unlinks documents in one run, inv_e1_*. Read results back through a run (the committed_document pattern) so neither harness needs a new required method. contract.rs is already 2045 lines, so consider a sibling contract module per area."
+    },
+    {
+      "area": "needs: next_id on repository port",
+      "finding": "present (pattern), with one subtlety. Ports expose `next_id()`: Document (ports.rs:64), Lease and Tenant. SQLite computes it as MAX(id)+1 (document_repository.rs:375-387). SqliteLeaseRepository also tracks `highest_removed` inside the transaction (lease_repository.rs:279-305) so that the contract case next_ids_count_committed_and_staged_rows_including_staged_removals (contract.rs:748-788) passes. Across transactions, a deleted id with the highest value is reused.",
+      "filePath": "crates/rentbook-store/src/lease_repository.rs",
+      "implication": "The expense repository needs next_id. If a contract case removes an expense and asks for next_id in the same run, the SQLite adapter needs the same highest_removed field. Reusing an id across transactions is safe only because delete removes every documents_link row for ('expense', id) in the same transaction. A test should prove that a new expense reusing an id inherits no documents (the same reason discard_lease gives at leases.rs:291-293)."
+    },
+    {
+      "area": "needs: Money / currency checks",
+      "finding": "present. `Money::new(minor, currency, installation)` refuses a mismatch with MoneyError::CurrencyMismatch (money.rs:47-55, INV-B5). Also present: `zero(installation)` (:57), `checked_add` with currency check and overflow (:72-75), `is_positive` (:86). Store mapping uses money_to_sql/money_from_sql, which re-check the installation currency (mapping/mod.rs:113-122). In commands, `installation_money(minor, store.installation())` maps any failure to Internal (commands/leases.rs:379-381).",
+      "filePath": "crates/rentbook-core/src/shared/money.rs",
+      "implication": "The yearly total should fold with Money::zero(installation) and checked_add, and Overflow needs an AppError path. The Expense constructor should refuse a non-positive amount with a new domain error, as the payment and rent precedents do (LeasingError::NonPositiveRent becomes Validation; Billing NonPositivePayment has its own ErrorKind). The command should build Money through installation_money (pub(super) in leases.rs) or a shared helper."
+    },
+    {
+      "area": "needs: core AppError mapping for a new module",
+      "finding": "present (pattern). AppError (application/error.rs:14-47) has #[from] variants for each module's domain error (Leasing, Billing, Properties, Period, Documents) plus NotFound variants per aggregate. Each repository error has a From impl (:49-110). No Expenses variant exists.",
+      "filePath": "crates/rentbook-core/src/application/error.rs",
+      "implication": "Add `Expenses(#[from] ExpensesError)`, `ExpenseNotFound(ExpenseId)`, possibly `ExpenseAlreadyExists`, and `From<ExpenseRepositoryError>`. Adding them makes the exhaustive match in src-tauri error.rs `From<AppError>` (:259-289) fail to compile until it is mapped, which is useful."
+    },
+    {
+      "area": "needs: ErrorKind mapping and UI mirror",
+      "finding": "present. ErrorKind enum: src-tauri/src/error.rs:10-70, last variant DocumentAlreadyStored. From<AppError> at :259-289, documents_refusal at :410-440, properties_refusal at :455+. CommandError::validation and domain are helpers (:141-147). ui contract.ts ERROR_KINDS (:11-72) must equal the enum in the same order: contract.test.ts:52-57 compares the arrays with toEqual.",
+      "filePath": "src-tauri/src/error.rs",
+      "implication": "Add new kinds (e.g. UnitNotOnProperty, NonPositiveExpense, ExpenseNotFound, or reuse Validation/UnknownUnit) at the end of the enum and at the end of ERROR_KINDS in the same order. Add an `expenses_refusal(ExpensesError)` fn with redacted, id-free text."
+    },
+    {
+      "area": "needs: EntityKind exhaustive matches — core",
+      "finding": "present. EntityKind {Property, Unit, Lease, Tenant} (document.rs:14-19). Exhaustive matches: as_text (:22-29) and parse (:31-39). The doc comment at :11-12 already says 'Adding one (a vendor, an expense) is one more variant here and one more arm wherever existence is checked.' Other exhaustive matches: RepositoryLinkedEntities::exists (linked_entities.rs:21-29) and documents use_cases rolled_up (use_cases.rs:238-245, arm `EntityKind::Lease | EntityKind::Tenant`). The round-trip test lists the kinds at document.rs:468-484 and use_cases.rs:511-514.",
+      "filePath": "crates/rentbook-core/src/documents/domain/document.rs",
+      "implication": "Add EntityKind::Expense ('expense'). Add an exists arm, which needs RepositoryLinkedEntities to gain an `expenses: &dyn ExpenseRepository` (or an expense-lookup port) field. RepositoryLinkedEntities is built at 9 sites (core use_cases.rs:444,745,815; contract.rs:1671; store tests document_repository.rs:259; src-tauri documents.rs:314,335,633,672), so every site must supply it. That in turn means the documents() accessor, or a separate one, must expose an expense reader. In rolled_up, Expense joins the Lease|Tenant arm (no roll-up). Extend both round-trip tests."
+    },
+    {
+      "area": "needs: EntityKind exhaustive matches — store",
+      "finding": "present, with no exhaustive match. The store maps kinds only through EntityKind::parse and as_text (document_repository.rs:86-88,121,311). documents_link has no FK and no CHECK on entity_kind (0008_documents.sql:11-15).",
+      "filePath": "crates/rentbook-store/src/document_repository.rs",
+      "implication": "Linking to 'expense' needs no store or migration change beyond the new expenses table."
+    },
+    {
+      "area": "needs: EntityKind exhaustive matches — src-tauri documents commands",
+      "finding": "present. missing_record_label is an exhaustive match (commands/documents.rs:801-808). Records::load reads only properties, leases and tenants (:464-491). link_labels (:507-532) and record_rows (:535-587) build labels and filter rows only for those kinds, so a linked expense would show the 'no longer on file' text and appear in no filter row. browse_documents_in and list_documents_in destructure `tx.documents()` into four parts (:368,383).",
+      "filePath": "src-tauri/src/commands/documents.rs",
+      "implication": "Add the missing_record_label arm ('An expense no longer on file'). Extend Records with expenses (an expense reader inside the run) so link_labels gives each expense a label, e.g. category, date and amount from Rust. Decide whether record_rows lists expense rows, which needs a new filter-bar dropdown. The file is 845 lines, so consider putting the expense label helpers in the new expenses command module."
+    },
+    {
+      "area": "needs: EntityKind union — UI",
+      "finding": "present. `export type DocumentEntityKind = 'property' | 'unit' | 'lease' | 'tenant'` (contract.ts:243). RECORD_KINDS in DocumentFilterBar.tsx:23-28 lists four kinds, each with label and rollsUp. recordRefs.ts and DocumentsPanel props use the union type.",
+      "filePath": "ui/src/ipc/contract.ts",
+      "implication": "Add 'expense' to the union. Decide whether RECORD_KINDS gets an { kind: 'expense', label: 'Expense', rollsUp: false } entry. If it does, the Rust record_rows must emit expense rows, or the dropdown shows 'Nothing to pick yet.'."
+    },
+    {
+      "area": "needs: remove-links-on-record-delete pattern",
+      "finding": "present. `remove_lease_documents(documents, lease_id)` (documents use_cases.rs:379-389) runs list_for(Lease, id), then remove_links_to, then save for each document. It deletes no document and frees no blob. discard_lease_in calls it in the same on_leases transaction (src-tauri commands/leases.rs:294-304). Document::remove_links_to is at document.rs:276.",
+      "filePath": "crates/rentbook-core/src/documents/application/use_cases.rs",
+      "implication": "Generalise it into `remove_record_documents(documents, kind, id)`, or add `remove_expense_documents` next to it. Call it from the delete_expense use case or command inside one run. Never call delete_document or bulk_delete_documents. Add a named test, e.g. inv_..._deleting_an_expense_leaves_its_documents_unlinked, in the contract suite so both UoWs prove it."
+    },
+    {
+      "area": "needs: migration registry and version-list asserts",
+      "finding": "present. `static MIGRATIONS: [Migration; 10]` covers versions 2..=11 (migrations/mod.rs:3-14). The last migration is 0011_document_note.sql, a one-line ALTER. The hard-coded asserts `[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]` are at tests/lease_repository.rs:482 and tests/ledger_repository.rs:184. The upgrade-test template is tests/document_note_migration.rs (BEFORE_NOTE_MIGRATION=9 slice index, NOTE_VERSION=11, :17-18; it builds a vault with `&migrations()[..N]` and checks schema_migrations). Other migration tests count a single version and need no change.",
+      "filePath": "crates/rentbook-store/src/migrations/mod.rs",
+      "implication": "Add 0012_expenses.sql (e.g. expenses_expense: id INTEGER PRIMARY KEY, property_id NULL, unit_id NULL, category TEXT, amount_minor INTEGER, currency TEXT, paid_on TEXT, note TEXT NULL, with no FK and possibly an index on paid_on). Bump to [Migration; 11], extend both asserts to 12, and add tests/expense_migration.rs that opens a vault built with `&migrations()[..10]` (up to 0011) and upgrades on unlock."
+    },
+    {
+      "area": "needs: store row mapping helpers",
+      "finding": "present. mapping/mod.rs has id_to_sql/id_from_sql (:50-56), date_to_sql/date_from_sql for 'YYYY-MM-DD' (:80-110), money_to_sql/money_from_sql (:113-122) and MappingError (:16-48). Per-module fixed-string maps live in mapping/leasing.rs and mapping/billing.rs.",
+      "filePath": "crates/rentbook-store/src/mapping/mod.rs",
+      "implication": "Add mapping/expenses.rs with category_text/category_from_text using fixed match strings (g15), and a MappingError::UnknownCategory variant. Reuse the date and money helpers."
+    },
+    {
+      "area": "needs: command count tests",
+      "finding": "present. There are 53 commands. registered_declared_and_permitted_commands_are_the_same_list asserts `declared.len() == 53` (src-tauri/tests/commands.rs:671). every_command_waits_for_the_vault_off_the_window_thread asserts 53 and that each is `pub async fn` with `spawn_blocking(move ||` (:712-716). no_path_commands.rs:613 asserts count 53. Commands are listed in build.rs COMMANDS (:1-55), lib.rs generate_handler! (:37-91) and capabilities/default.json ('allow-<kebab>'). command_functions scans every file in src/commands.",
+      "filePath": "src-tauri/tests/commands.rs",
+      "implication": "Four commands (list_expenses, record_expense, edit_expense, delete_expense) means bumping all three counts to 57. Add each command to build.rs, lib.rs and capabilities, plus `pub mod expenses;` in commands/mod.rs. Avoid argument or field names containing path, dir or folder."
+    },
+    {
+      "area": "needs: UI command contract mirror",
+      "finding": "present. The `interface Commands` (contract.ts ~372-470) and `COMMAND_ARG_KEYS` (:473-529) must match lib.rs. contract.test.ts:42-50 checks the registered names and that argument keys equal the Rust parameter names in camelCase.",
+      "filePath": "ui/src/ipc/contract.ts",
+      "implication": "Add the four commands with DTO types (ExpenseRowDto, ExpensesYearDto { expenses, years, total, currency, year }) and matching arg keys. If categories come from a Rust constant, add a sync test in the style of SUPPORTED_CURRENCIES/countries (contract.test.ts:59-72)."
+    },
+    {
+      "area": "needs: current year/date from Rust",
+      "finding": "missing. No command returns today or a current year to the UI. Session::with_store hands `today` from the injected date clock only to Rust work (session.rs:250-268, LocalDateClock in src-tauri/src/clock.rs). Tests pin the date with Session::with_date_clock (session.rs:137). design-guide.md:16-18 forbids new Date() for logic and lists DraftLeaseForm.tsx (localToday) and leaseDisplay.ts (termRemaining) as known exceptions to remove.",
+      "filePath": "src-tauri/src/session.rs",
+      "implication": "list_expenses must take an optional year and return the year it chose. When none is given, it defaults to today.year() from the session clock. It returns the selected year, the list of years with expenses (including the current year even if empty), and the total. The UI must not compute a default year, and it must not copy the DraftLeaseForm localToday exception. The record form's date field may start empty or take a Rust-supplied default."
+    },
+    {
+      "area": "needs: date input parsing in commands",
+      "finding": "present. `pub(super) fn parse_date(text) -> Result<Date, CommandError>` gives Validation 'enter each date as YYYY-MM-DD' (commands/leases.rs:448-460). `iso_date` is imported from leases by documents.rs:26.",
+      "filePath": "src-tauri/src/commands/leases.rs",
+      "implication": "Reuse parse_date and iso_date from the expenses command module (both are pub(super) and in the same commands module). Do not copy them."
+    },
+    {
+      "area": "needs: Sidebar / ShellScreen page registration",
+      "finding": "present. `PAGES` const and an `ICONS: Record<Page,string>` (Sidebar.tsx:1-12). ShellScreen renders pages by `page === 'X' &&` (ShellScreen.tsx:158-164). PAGE_ACTIONS gives the header primary action labels and passes `openRequest` to a screen (:17-21,45-48). ShellScreen.test.tsx:9 keeps its own copy of the PAGES array, which expectActivePage loops over (:84-90).",
+      "filePath": "ui/src/screens/ShellScreen.tsx",
+      "implication": "Add 'Expenses' to PAGES and ICONS (position is a design choice, e.g. after Arrears), add PAGE_ACTIONS Expenses: '+ Record expense' (no 'Add cost' wording), render <ExpensesScreen call callRaw openRequest/>, and update the PAGES list in ShellScreen.test.tsx."
+    },
+    {
+      "area": "needs: SlideOver",
+      "finding": "present. Props are { title, onClose, refusal?, children }. It closes on Escape and scrim click, focuses the first input/select/textarea, and shows refusal in role=alert (SlideOver.tsx:3-55). PropertiesScreen.tsx:280-291 and TenantsScreen.tsx:158-168 put DocumentsPanel inside a SlideOver titled 'Documents'.",
+      "filePath": "ui/src/screens/SlideOver.tsx",
+      "implication": "Reuse as is for the add/edit form and the Documents panel."
+    },
+    {
+      "area": "needs: BulkDeleteConfirm reuse",
+      "finding": "present but document-specific. The props are { count, busy, onYes, onCancel }. The question text is hard-coded: 'Delete 1 document and its links?' or 'Delete N documents and their links?' (BulkDeleteConfirm.tsx:8-10). It is used by DocumentSelectionTray and PreviewWindow, and has a CSS file at components/bulk-delete-confirm.css.",
+      "filePath": "ui/src/screens/BulkDeleteConfirm.tsx",
+      "implication": "For the expense delete, give the component a `question` prop (keep the document wording at the current call sites so their tests still pass) or add a small sibling component. The wording must say the documents stay, e.g. 'Delete this expense? Its documents are kept.' Keep the Yes / Cancel buttons (CLAUDE.md D28 line)."
+    },
+    {
+      "area": "needs: DocumentsPanel props",
+      "finding": "present. Props are { call, callRaw, entityKind: DocumentEntityKind, entityId: number, onRefusal } (DocumentsPanel.tsx:8-14). It loads with list_documents { kind, entityId } (:50-58).",
+      "filePath": "ui/src/screens/DocumentsPanel.tsx",
+      "implication": "It works for expenses as soon as 'expense' is in DocumentEntityKind and the Rust EntityKind parses it. No panel change is needed."
+    },
+    {
+      "area": "needs: money.ts parse/format",
+      "finding": "present. toMinorUnits(text) returns non-negative integer minor units or null (money.ts:13-20). formatMinor(minor, currency) is at :1-4, and minorToInput, which prefills an edit form, at :7-10.",
+      "filePath": "ui/src/screens/money.ts",
+      "implication": "The form reads the amount only with toMinorUnits and prefills an edit with minorToInput. Totals are displayed with formatMinor only. Rust enforces positivity; toMinorUnits still accepts '0'."
+    },
+    {
+      "area": "needs: form Field component",
+      "finding": "present but private. `function Field({ label, currency, hint, children })` is defined locally in DraftLeaseForm.tsx:289 and not exported. The design guide points to it as the label pattern (design-guide.md:69-70).",
+      "filePath": "ui/src/screens/DraftLeaseForm.tsx",
+      "implication": "Either copy the pattern into the expense form or extract Field to a shared module. Extracting touches DraftLeaseForm, so keep it a deliberate, small step."
+    },
+    {
+      "area": "needs: property/unit picker data",
+      "finding": "present. list_properties returns PropertyDto { id, address, units: UnitDto[] } (contract.ts ~86-117). address_label is exported from core application (application/mod.rs:12), so Rust can build labels.",
+      "filePath": "ui/src/ipc/contract.ts",
+      "implication": "The expense form can load list_properties for its pickers. Filtering units by the chosen property in the UI is allowed. List rows should get their property and unit labels from Rust in the ExpenseRowDto, not be joined in TypeScript."
+    },
+    {
+      "area": "needs: style file layout and sizes",
+      "finding": "present. styles/index.css imports tokens, base, components/* and screens/* (index.css:1-33). design-guide.md:43-44: one file per component or page. Sizes for reference: screens/properties.css 97, tenants.css 25, arrears.css 108 lines. The largest screen files are PropertiesScreen.tsx 469 and LeasesScreen.tsx 399 lines.",
+      "filePath": "ui/src/styles/index.css",
+      "implication": "Add styles/screens/expenses.css with an @import, plus components/<form>.css only if a new component is made. Use className only (g6). Keep ExpensesScreen.tsx, ExpenseForm.tsx and their tests split, about 150-300 lines each."
+    },
+    {
+      "area": "needs: note convention",
+      "finding": "present. MAX_NOTE_CHARS = 2000 (document.rs:9). Document::set_note trims and turns empty into None (document.rs:299-306). DocumentsError::NoteTooLong is mapped to Validation (error.rs:420-422).",
+      "filePath": "crates/rentbook-core/src/documents/domain/document.rs",
+      "implication": "The Expense note should copy the rule (trim, empty becomes None, at most 2000 chars) in its own ExpensesError::NoteTooLong. The documents constant should not be imported across modules unless it moves to shared."
+    },
+    {
+      "area": "needs: core dependency boundary",
+      "finding": "present. rentbook-core depends only on thiserror and time (crates/rentbook-core/Cargo.toml). The test-support feature has no deps.",
+      "filePath": "crates/rentbook-core/Cargo.toml",
+      "implication": "The Expense aggregate, category enum and yearly-total query must use only time::Date and shared Money. Category text mapping belongs in the store (fixed strings), not in serde."
+    },
+    {
+      "area": "needs: export/import carries expenses",
+      "finding": "present (structural). The vault exports the SQLCipher database copy whole plus a blob manifest (rentbook-vault/src/snapshot.rs:19-43). No table list is kept anywhere. The v1 fixture test imports a schema-9 export and migrates it with migrations() (store tests/export_v1_fixture.rs:193-204), so 0012 will run on it.",
+      "filePath": "crates/rentbook-vault/src/snapshot.rs",
+      "implication": "No export format change. Optionally extend export_import_round_trip.rs with an expense row."
+    },
+    {
+      "area": "guard g3: command count 53 must be bumped",
+      "finding": "The three exact-count asserts are at src-tauri/tests/commands.rs:671, :712 and no_path_commands.rs:613. All commands must be pub async fn with spawn_blocking.",
+      "filePath": "src-tauri/tests/commands.rs",
+      "implication": "The commands phase must update all three counts (53 to 57 for four commands) and register each command in build.rs, lib.rs and capabilities/default.json in the same phase."
+    },
+    {
+      "area": "guard g9: migration 0012 and version asserts",
+      "finding": "There is no CHECK or FK on documents_link. Version-list asserts exist only at lease_repository.rs:482 and ledger_repository.rs:184.",
+      "filePath": "crates/rentbook-store/tests/lease_repository.rs",
+      "implication": "The store phase must add 0012, bump the array to 11 entries, extend both asserts and add the upgrade-from-0011 test. Never edit 0011."
+    },
+    {
+      "area": "guard g11: inv_e1 tests",
+      "finding": "No inv_e* test exists yet. The naming convention is inv_d11_... in the contract suite and inv_d3_... in domain tests.",
+      "implication": "Name the tests inv_e1_unit_without_property_is_refused, inv_e1_unit_on_another_property_is_refused and inv_e1_unknown_unit_or_property_is_refused. Each asserts that nothing is saved, ideally as a contract case so both UoWs run it."
+    },
+    {
+      "area": "guard g10: UI never computes money/dates",
+      "finding": "The known exceptions are listed in design-guide.md:16-18 (DraftLeaseForm localToday, leaseDisplay termRemaining).",
+      "filePath": "docs/design-guide.md",
+      "implication": "The year list, default year and yearly total come from list_expenses, and rows arrive sorted newest first by date paid. The UI must not sort by date or use new Date()."
+    },
+    {
+      "area": "guard g12: delete confirmation",
+      "finding": "CLAUDE.md lists 'delete an Expense ... a simple in-page Yes / Cancel (D28)'. Decision 2026-12-18 at decisions.md:196.",
+      "filePath": "CLAUDE.md",
+      "implication": "Use an in-page Yes / Cancel (a BulkDeleteConfirm variant). No TypedConfirmation and no window.confirm."
+    },
+    {
+      "area": "guard g14: Expenses reads Properties only through a read port",
+      "finding": "Leasing reads units through UnitLookup (leasing use_cases.rs:9,31). No expenses module exists.",
+      "implication": "The new core module (e.g. crates/rentbook-core/src/expenses/) imports only the Properties lookup port and shared types, never PropertyRepository or Property. Commands must not hold SQL."
+    },
+    {
+      "area": "guard g5: no path-like names in commands",
+      "finding": "no_path_commands.rs scans every command's argument and DTO field names.",
+      "filePath": "src-tauri/tests/no_path_commands.rs",
+      "implication": "Choose field names such as paidOn, propertyId, unitId, amount, category and note. Avoid names containing 'path', 'dir' or 'folder'."
+    },
+    {
+      "area": "guard missing from guards file: ErrorKind order sync test",
+      "finding": "ui/src/ipc/contract.test.ts:52-57 requires ERROR_KINDS to equal the Rust ErrorKind variants in the same order. Lines :42-50 require COMMAND_ARG_KEYS to equal the registered commands and their camelCase Rust parameter names. This works like g4 but is an enforced test, not only a written rule.",
+      "filePath": "ui/src/ipc/contract.test.ts",
+      "implication": "Every new ErrorKind goes at the same position in both lists, and every new command's arg keys must match its Rust parameter names exactly."
+    },
+    {
+      "area": "guard missing from guards file: ShellScreen test PAGES copy",
+      "finding": "ShellScreen.test.tsx:9 hard-codes the page list used by expectActivePage.",
+      "filePath": "ui/src/screens/ShellScreen.test.tsx",
+      "implication": "Update it when Expenses is added to PAGES so the active-page check covers the new page."
+    },
+    {
+      "area": "conflict: spec Expense.documentIds[] vs link model",
+      "finding": "Spec §6.3 lists `documentIds[]` on the Expense AR ('docs/Rentbook — Personal Lease & Rent Manager.md':275-276). Decision h21 (decisions.md:138) says documents link by (entity kind, entity id) with no FK, so an expense is 'one EntityKind variant'.",
+      "filePath": "docs/Rentbook — Personal Lease & Rent Manager.md",
+      "implication": "The Expense aggregate and table hold no document ids. Documents are found through list_documents('expense', id). Record this in the plan so no phase adds a documentIds column."
+    },
+    {
+      "area": "conflict: existing 'vendor' unknown-kind tests",
+      "finding": "Several tests use 'vendor' as the example unknown kind: document.rs:478, use_cases.rs:536, and src-tauri/tests/documents_commands.rs:334,339,730,813,914-916,1301,1760. None uses 'expense'.",
+      "filePath": "src-tauri/tests/documents_commands.rs",
+      "implication": "Adding Expense breaks none of them. Horizon 29, which adds vendor, will need to switch them to another made-up kind; leave them alone now."
+    },
+    {
+      "area": "conflict: uncommitted change in decisions.md",
+      "finding": "git status shows docs/roadmaps/rentbook/decisions.md modified: two decision lines from 2026-12-14 and 2026-12-18 were reworded, with the same meaning.",
+      "filePath": "docs/roadmaps/rentbook/decisions.md",
+      "implication": "The plan's first commit should not sweep this unrelated edit in by accident. Tell the user."
+    },
+    {
+      "area": "needs: test doubles for broken storage",
+      "finding": "present. application/broken_storage.rs (cfg(test)) provides BrokenProperties, BrokenLeases, BrokenTenants and BrokenUnitLookup (:64-68) for storage-fault tests.",
+      "filePath": "crates/rentbook-core/src/application/broken_storage.rs",
+      "implication": "Add a BrokenExpenses double and widen BrokenUnitLookup when the lookup port grows, so the use cases can test their storage-fault paths."
+    }
+  ],
+  "repoGuards": [
+    {
+      "id": "g1",
+      "mechanism": "ci-gate",
+      "source": ".github/workflows/ci.yml (job gate)",
+      "trigger": "on pull request, push to main, workflow_dispatch",
+      "effect": "blocks",
+      "enforces": "The g10 gate must pass on macOS: check-pins, rentbook-core deps exactly 'thiserror time', cargo fmt --check, clippy -D warnings, cargo test --workspace --locked, ui npm ci/typecheck/test/build.",
+      "paths": []
+    },
+    {
+      "id": "g2",
+      "mechanism": "ci-gate",
+      "source": ".github/workflows/ci.yml (core deps step)",
+      "trigger": "on pull request / push to main",
+      "effect": "blocks",
+      "enforces": "rentbook-core's normal dependencies must be exactly thiserror and time; no IO, SQL, crypto or Tauri in the core.",
+      "paths": [
+        "crates/rentbook-core/"
+      ]
+    },
+    {
+      "id": "g3",
+      "mechanism": "ci-gate",
+      "source": "src-tauri/tests/commands.rs",
+      "trigger": "cargo test",
+      "effect": "requires",
+      "enforces": "Every command is in build.rs COMMANDS, generate_handler! and capabilities/default.json, is a pub async fn using spawn_blocking; the count is asserted exactly (53 today) and must be bumped for each new command.",
+      "paths": [
+        "src-tauri/"
+      ]
+    },
+    {
+      "id": "g4",
+      "mechanism": "written-rule",
+      "source": "CLAUDE.md (g2)",
+      "trigger": "always",
+      "effect": "requires",
+      "enforces": "Each command is mirrored in ui/src/ipc/contract.ts; errors are redacted and carry no ids.",
+      "paths": [
+        "ui/src/ipc/contract.ts",
+        "src-tauri/src/commands/"
+      ]
+    },
+    {
+      "id": "g5",
+      "mechanism": "ci-gate",
+      "source": "src-tauri/tests/no_path_commands.rs",
+      "trigger": "cargo test",
+      "effect": "blocks",
+      "enforces": "No command takes or returns a filesystem path, and no command field name holds path, dir or folder.",
+      "paths": [
+        "src-tauri/"
+      ]
+    },
+    {
+      "id": "g6",
+      "mechanism": "ci-gate",
+      "source": "src-tauri/tests/csp.rs",
+      "trigger": "cargo test",
+      "effect": "blocks",
+      "enforces": "CSP is pinned; blob: only in img-src and frame-src; style via className, inline style only for data-driven widths.",
+      "paths": [
+        "src-tauri/tauri.conf.json",
+        "ui/src/"
+      ]
+    },
+    {
+      "id": "g7",
+      "mechanism": "ci-gate",
+      "source": "src-tauri/tests/plugins.rs + deny.toml",
+      "trigger": "cargo test / cargo deny",
+      "effect": "blocks",
+      "enforces": "Only tauri-plugin-dialog may be a Tauri plugin; no network crates.",
+      "paths": [
+        "Cargo.lock",
+        "src-tauri/"
+      ]
+    },
+    {
+      "id": "g8",
+      "mechanism": "ci-gate",
+      "source": "scripts/check-pins.sh",
+      "trigger": "CI gate, cargo test",
+      "effect": "blocks",
+      "enforces": "Every dependency pinned exactly; lockfiles committed.",
+      "paths": [
+        "Cargo.toml",
+        "crates/*/Cargo.toml",
+        "src-tauri/Cargo.toml",
+        "package.json",
+        "ui/package.json"
+      ]
+    },
+    {
+      "id": "g9",
+      "mechanism": "written-rule",
+      "source": "CLAUDE.md (g7) + store version-list tests",
+      "trigger": "always / cargo test",
+      "effect": "requires",
+      "enforces": "A schema change is a new migration file (next is 0012) with MIGRATIONS bumped (now [Migration; 10]); applied migrations never edited; each gets an upgrade test from an old vault; version-list assertions in lease_repository.rs and ledger_repository.rs must be extended.",
+      "paths": [
+        "crates/rentbook-store/src/migrations/",
+        "crates/rentbook-store/tests/"
+      ]
+    },
+    {
+      "id": "g10",
+      "mechanism": "written-rule",
+      "source": "CLAUDE.md (g8, ADR 0001)",
+      "trigger": "always",
+      "effect": "blocks",
+      "enforces": "The UI never computes money or dates; it renders command results; totals come from Rust.",
+      "paths": [
+        "ui/src/"
+      ]
+    },
+    {
+      "id": "g11",
+      "mechanism": "written-rule",
+      "source": "CLAUDE.md (g11)",
+      "trigger": "always",
+      "effect": "requires",
+      "enforces": "Every in-scope invariant INV-X# has a test named inv_x#_… (INV-E1..E4 here).",
+      "paths": [
+        "crates/",
+        "src-tauri/tests/"
+      ]
+    },
+    {
+      "id": "g12",
+      "mechanism": "written-rule",
+      "source": "CLAUDE.md (g12)",
+      "trigger": "always",
+      "effect": "blocks",
+      "enforces": "Confirmations follow decisions action by action; never window.confirm, alert or prompt.",
+      "paths": [
+        "ui/src/"
+      ]
+    },
+    {
+      "id": "g13",
+      "mechanism": "written-rule",
+      "source": "CLAUDE.md (g5)",
+      "trigger": "always",
+      "effect": "requires",
+      "enforces": "#![forbid(unsafe_code)] stays in every crate root.",
+      "paths": [
+        "crates/*/src/lib.rs",
+        "src-tauri/src/lib.rs"
+      ]
+    },
+    {
+      "id": "g14",
+      "mechanism": "written-rule",
+      "source": "CLAUDE.md",
+      "trigger": "always",
+      "effect": "blocks",
+      "enforces": "Leasing and Billing talk only through read ports; no SQL outside rentbook-store and rentbook-vault.",
+      "paths": [
+        "crates/rentbook-core/",
+        "src-tauri/"
+      ]
+    },
+    {
+      "id": "g15",
+      "mechanism": "written-rule",
+      "source": "CLAUDE.md (h6)",
+      "trigger": "always",
+      "effect": "blocks",
+      "enforces": "Store row mapping uses fixed match strings, never Display/to_string; dates 'YYYY-MM-DD'; money INTEGER minor + TEXT currency.",
+      "paths": [
+        "crates/rentbook-store/"
+      ]
+    },
+    {
+      "id": "g16",
+      "mechanism": "written-rule",
+      "source": "CLAUDE.md (INV-B1)",
+      "trigger": "always",
+      "effect": "blocks",
+      "enforces": "The rent ledger is append-only.",
+      "paths": [
+        "crates/rentbook-core/src/billing/"
+      ]
+    },
+    {
+      "id": "g17",
+      "mechanism": "written-rule",
+      "source": "CLAUDE.md (g13)",
+      "trigger": "always",
+      "effect": "blocks",
+      "enforces": "Never push; commit only when asked; subjects 'Horizon N — <what> (Rentbook)'.",
+      "paths": []
+    },
+    {
+      "id": "g18",
+      "mechanism": "written-rule",
+      "source": "CLAUDE.md (g14)",
+      "trigger": "always",
+      "effect": "blocks",
+      "enforces": "Never launch the app or touch the vault folder; the user does hand checks.",
+      "paths": []
+    },
+    {
+      "id": "g19",
+      "mechanism": "ci-gate",
+      "source": "ci.yml security + .gitleaks.toml",
+      "trigger": "on pull request / push to main",
+      "effect": "blocks",
+      "enforces": "cargo deny, npm audit, gitleaks must pass; fixtures use invented names and example.test/example.invalid emails.",
+      "paths": []
+    },
+    {
+      "id": "g20",
+      "mechanism": "lint-rule",
+      "source": "ui/tsconfig.json",
+      "trigger": "typecheck / build",
+      "effect": "blocks",
+      "enforces": "TypeScript strict with noUnusedLocals and noUnusedParameters.",
+      "paths": [
+        "ui/src/"
+      ]
+    },
+    {
+      "id": "g21",
+      "mechanism": "git-hook",
+      "source": ".githooks/pre-push",
+      "trigger": "pre-push (hooksPath not set in this clone)",
+      "effect": "blocks",
+      "enforces": "Runs the CI gate before a push.",
+      "paths": []
+    },
+    {
+      "id": "g22",
+      "mechanism": "written-rule",
+      "source": "CLAUDE.md + docs/design-guide.md + GLOSSARY.md",
+      "trigger": "always",
+      "effect": "requires",
+      "enforces": "Read decisions before behaviour changes; read design-guide before a screen; use glossary terms (Hidden vendor, not archived).",
+      "paths": [
+        "ui/src/screens/",
+        "docs/"
+      ]
+    }
+  ],
+  "requiredMaterials": [],
+  "phases": [
+    {
+      "id": "expense-core-module",
+      "order": 0,
+      "name": "Add Expense record and its rules",
+      "goal": "Widen the Properties lookup so other modules can ask, by id only, which property a unit belongs to and whether a property exists; then create the rentbook-core expenses module on top of it: the Expense aggregate, its category list, its repository port, record and edit use cases that enforce INV-E1, and a read-only yearly query that returns the chosen year, the year list, rows newest first and the yearly total.",
+      "rationale": "An Expense that names a unit must also name the property that unit belongs to (INV-E1). Today the Properties module only answers 'does this unit exist?', and the repo rule is that one module reads another only through a small read-only interface (a 'read port'), so that interface needs two more questions before Expenses can use it. An Expense is money the landlord paid (a repair, insurance, tax), and its rules must live in the pure Rust core so the UI and the database only follow them. An 'aggregate' here is the Expense type that guards its own rules (positive amount, note length) and a 'port' is the trait the database layer will implement later. The yearly query belongs here because the UI is forbidden to sum money, pick a default year or sort by date.",
+      "filesAffected": [
+        "crates/rentbook-core/src/properties/application/unit_lookup.rs",
+        "crates/rentbook-core/src/properties/application/mod.rs",
+        "crates/rentbook-core/src/application/broken_storage.rs",
+        "crates/rentbook-core/tests/properties_use_cases.rs",
+        "crates/rentbook-core/src/expenses/ (new: mod.rs, domain/expense.rs, domain/errors.rs, application/ports.rs, application/use_cases.rs, application/year.rs)",
+        "crates/rentbook-core/src/lib.rs",
+        "crates/rentbook-core/src/shared/ (ExpenseId next to the other ids)",
+        "crates/rentbook-core/src/application/error.rs",
+        "src-tauri/src/error.rs",
+        "crates/rentbook-core/src/application/contract.rs (KnownUnits (line 1005) implements UnitLookup; the two new trait methods must be implemented there or the test-support build fails)"
+      ],
+      "changes": [
+        "Add `unit_property(&self, UnitId) -> Result<Option<PropertyId>, UnitLookupError>` to the UnitLookup trait, returning the owning property's id or None for an unknown unit",
+        "Add `property_exists(&self, PropertyId) -> Result<bool, UnitLookupError>` to the same trait",
+        "Implement both on RepositoryUnitLookup using the existing PropertyRepository::property_with_unit and PropertyRepository::get; return ids only, never a Property or Unit",
+        "Implement both on BrokenUnitLookup so they return a storage fault",
+        "Leave unit_exists and its callers (draft_lease) unchanged",
+        "Add tests: a unit maps to its own property, an unknown unit gives None, an unknown property gives false, and a storage fault keeps its message",
+        "Add ExpenseId to the shared ids and an Expense aggregate with optional PropertyId, optional UnitId, ExpenseCategory, Money amount, paid_on date and optional note; no vendor field and no document ids",
+        "Add ExpenseCategory with exactly Repair, Insurance, PropertyTax, BuildingFees, AgentFees, Accountant, BankFees, MortgageInterest, Other, plus an ALL list in that order",
+        "Refuse a zero or negative amount (ExpensesError::NonPositiveAmount) and a note over 2000 chars (NoteTooLong); trim the note and turn empty into None; add a restore constructor that checks only these structural rules",
+        "Add the ExpenseRepository port: get, save, remove, next_id, list, with ExpenseRepositoryError::Storage",
+        "Add record_expense and edit_expense use cases taking &mut dyn ExpenseRepository and &dyn UnitLookup; both check INV-E1 (unit set needs a property, the unit must belong to that property, unknown unit or property refused) before saving; edit replaces every field in place and returns ExpenseNotFound for a missing id",
+        "Add expenses_for_year(expenses, requested_year: Option<i32>, today: Date, installation) returning the chosen year (default today's year), the years that have expenses plus today's year sorted newest first, that year's rows sorted newest first by paid_on then id, and the total folded from Money::zero with checked_add (overflow becomes an error)",
+        "Add AppError::Expenses(#[from] ExpensesError), AppError::ExpenseNotFound and From<ExpenseRepositoryError>; add the matching arms in src-tauri/src/error.rs From<AppError> using the existing Validation and Domain kinds with redacted, id-free text (no new ErrorKind, so ui ERROR_KINDS is unchanged)",
+        "Add a BrokenExpenses double and in-file fakes, and tests inv_e1_unit_without_property_is_refused, inv_e1_unit_on_another_property_is_refused, inv_e1_unknown_unit_or_property_is_refused, each asserting nothing was saved, plus tests for a General Expense (no property) kept with property absent, the default year, an empty year with zero total, and newest-first order"
+      ],
+      "boundedContext": "Expenses",
+      "layer": "application",
+      "blastRadius": "medium",
+      "inputs": [
+        "Existing UnitLookup port and RepositoryUnitLookup adapter (unit_lookup.rs)",
+        "Shared Money with Money::zero and checked_add (shared/money.rs)",
+        "Binding decisions 2026-12-18 on seeded categories and editable expenses (docs/roadmaps/rentbook/decisions.md)"
+      ],
+      "expectedResult": "A tested rentbook-core expenses module (aggregate, port, record/edit use cases with inv_e1_* tests, and the expenses_for_year query), built on a UnitLookup that now also answers unit_property and property_exists.",
+      "dependsOn": [],
+      "guardNotes": [
+        "g11: INV-E1 has tests named inv_e1_unit_without_property_is_refused, inv_e1_unit_on_another_property_is_refused and inv_e1_unknown_unit_or_property_is_refused",
+        "g11: no new INV id here; INV-E1 tests land with the expenses module",
+        "g13: #![forbid(unsafe_code)] stays in crates/rentbook-core/src/lib.rs",
+        "g13: #![forbid(unsafe_code)] stays in rentbook-core lib.rs",
+        "g14: Expenses reads Properties only through UnitLookup, never PropertyRepository or Property",
+        "g14: the port carries ids only, so no Property type crosses into another module and no SQL is added",
+        "g16: no file under billing/ is touched; the ledger rule does not apply to Expense",
+        "g1: the full g10 gate (fmt, clippy -D warnings, cargo test, ui checks) runs green before the phase is done",
+        "g1: the full g10 gate runs green, including src-tauri compiling with the new AppError arms",
+        "g2: only std, thiserror and time are used in rentbook-core",
+        "g2: the module uses only time::Date, shared Money and thiserror; no serde, IO or SQL",
+        "g3: no command is added here; only src-tauri/src/error.rs gains AppError arms",
+        "g4: the new AppError arms in src-tauri/src/error.rs give redacted text with no ids",
+        "g5: no command signature changes",
+        "g7: no plugin or network crate is added",
+        "g8: no dependency is added"
+      ],
+      "rubric": [
+        {
+          "id": "inv-e1-refusals-save-nothing",
+          "label": "INV-E1 is enforced on record and edit, with nothing saved on refusal",
+          "ruleStatement": "record_expense and edit_expense refuse every INV-E1 break (unit without property, unit on another property, unknown unit, unknown property) before calling ExpenseRepository::save, and the three g11-named tests prove it for both use cases. 10 = every break covered for record AND edit with a 'nothing saved' assertion; 8 = all breaks covered for record, edit covered for at least the cross-property case; below 7 = any break reachable without a refusal.",
+          "passCriteria": [
+            "`cargo test -p rentbook-core inv_e1_` runs at least the three tests inv_e1_unit_without_property_is_refused, inv_e1_unit_on_another_property_is_refused and inv_e1_unknown_unit_or_property_is_refused, and all pass",
+            "each of those tests asserts the fake ExpenseRepository holds no new or changed Expense after the refusal (e.g. `list()` length unchanged, or `get(id)` still returns the old fields on edit)",
+            "an edit that moves an existing Expense's unit to a unit of a different property is refused and the stored Expense keeps its old property and unit",
+            "an Expense with a property and no unit is accepted, and an unknown property id with no unit is refused (property_exists returns false)",
+            "a storage fault from the UnitLookup (BrokenUnitLookup) surfaces as an error from record_expense, not as a silent accept"
+          ],
+          "failureExamples": [
+            "INV-E1 is checked only in record_expense; edit_expense saves a unit from another property",
+            "the property-only case (no unit) never calls property_exists, so an Expense can name a deleted property id",
+            "the tests assert the Err variant but not that nothing was saved, and the use case saves before validating"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "expense-structural-rules",
+          "label": "Amount above zero, note trimmed and at most 2000 chars, any date paid",
+          "ruleStatement": "The Expense aggregate refuses a zero or negative amount (NonPositiveAmount) and a trimmed note over 2000 characters (NoteTooLong), turns an empty or whitespace note into None, and accepts any calendar date as date paid (past or future, per the user's confirmed choice). 10 = every boundary has its own test; 8 = rules right with boundary tests for amount 0 and note 2000/2001; below 7 = any rule wrong at its boundary.",
+          "passCriteria": [
+            "a unit test shows amount 0 and amount -1 minor units are refused with ExpensesError::NonPositiveAmount and amount 1 is accepted",
+            "a unit test shows a note of exactly 2000 characters is kept and 2001 is refused with NoteTooLong; the count is in chars (a test uses a multi-byte character such as 'é' so byte length differs from char length)",
+            "a note of '   ' becomes None and '  fix boiler  ' is stored as 'fix boiler'",
+            "there is no check comparing paid_on with today: grep for `today` in crates/rentbook-core/src/expenses/domain/ returns nothing, and a test records an Expense dated next year",
+            "the restore constructor used by storage applies the same amount and note checks and no INV-E1 check"
+          ],
+          "failureExamples": [
+            "the note length is checked with `.len()` (bytes), so 1500 Hebrew characters are refused",
+            "the note is length-checked before trimming, so 2000 chars plus trailing spaces is refused",
+            "a 'date paid cannot be in the future' rule is added, contradicting the confirmed choice"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "yearly-query-computed-in-core",
+          "label": "expenses_for_year picks year, years, order and total",
+          "ruleStatement": "expenses_for_year returns the requested year or today's year by default, the distinct years that have Expenses plus today's year newest first, only that year's rows ordered by paid_on descending then id descending, and a total folded from Money::zero with Money::checked_add whose overflow is an error. 10 = all of that with tests for tie order, empty year and overflow; 8 = all behaviour right with tests for default year, empty year and newest-first; below 7 = UI would have to sort, sum or choose the year.",
+          "passCriteria": [
+            "a test with today = 2026-06-01 and requested_year None gets year 2026",
+            "a test with Expenses only in 2024 and today in 2026 gets years [2026, 2024] (no gap years, no duplicates) and, for 2025 requested, an empty row list with total 0",
+            "a test with two Expenses on the same paid_on shows the higher id first",
+            "the total excludes Expenses of other years and is built with `Money::zero(installation)` and `checked_add`; an overflow case returns an error, not a wrapped or saturated sum",
+            "a requested year with no Expenses that is not today's year still returns the year list without inserting the requested year twice"
+          ],
+          "failureExamples": [
+            "rows of the same day come back in insertion order, so the UI order flips after an edit",
+            "the total uses `i64` `+` on minor units and silently wraps",
+            "today's year is missing from the year list when it has no Expenses, so a new landlord sees an empty picker"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "general-expense-supported",
+          "label": "General Expense (no property) is first-class in the data",
+          "ruleStatement": "Derived from the caller's acceptance criterion 'General expense (no property) appears only in the General section [data must support it]': an Expense with no property and no unit is valid, is stored with property absent, and keeps property absent after an edit, so a later AnnualReport can put it only in the General section. 10 = tested through record, edit and expenses_for_year; 8 = tested through record and the yearly query; below 7 = no General Expense test.",
+          "passCriteria": [
+            "a test records an Expense with property None and unit None (e.g. category Accountant) and reads it back with `property_id()` == None and `unit_id()` == None",
+            "a test edits an Expense from a property to no property and the saved Expense has property None",
+            "expenses_for_year includes the General Expense in its year's rows and total"
+          ],
+          "failureExamples": [
+            "the aggregate defaults a missing property to a placeholder id such as 0",
+            "edit_expense keeps the old property when the new input has none, so an Expense cannot be turned into a General Expense"
+          ],
+          "minScore": 7
+        },
+        {
+          "id": "ports-and-layer-boundaries",
+          "label": "Expenses reads Properties only through UnitLookup ids; core stays pure",
+          "ruleStatement": "The expenses module depends on Properties only through UnitLookup, whose two new methods return ids or bools only; it has no PropertyRepository, Property or Unit import, no serde, IO or SQL. Existing UnitLookup implementors all implement the new methods. 10 = no leakage and every implementor updated with tests; 8 = no leakage, tests for unit_property and property_exists on RepositoryUnitLookup; below 7 = an Expense use case takes a PropertyRepository or a Property type.",
+          "passCriteria": [
+            "`grep -rn \"PropertyRepository\\|properties::domain\" crates/rentbook-core/src/expenses/` returns nothing",
+            "`UnitLookup` in crates/rentbook-core/src/properties/application/unit_lookup.rs keeps `fn unit_exists` unchanged and adds `unit_property` returning `Option<PropertyId>` and `property_exists` returning `bool`",
+            "RepositoryUnitLookup, BrokenUnitLookup and the contract.rs KnownUnits double all implement the two new methods (no `unimplemented!()` / `todo!()`)",
+            "tests show a unit maps to its own property id, an unknown unit gives None, an unknown property gives false, and a storage fault keeps its message",
+            "`grep -rn \"serde\\|rusqlite\\|std::fs\" crates/rentbook-core/src/expenses/` returns nothing"
+          ],
+          "failureExamples": [
+            "record_expense takes `&dyn PropertyRepository` to read units directly, bypassing the read port",
+            "unit_property returns the whole Property so Expenses can read its address",
+            "KnownUnits gets `fn unit_property(..) { unimplemented!() }`, which panics in the first contract case that uses it"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "refusals-reuse-error-kinds",
+          "label": "Expense refusals map to existing ErrorKinds with redacted text",
+          "ruleStatement": "Every new AppError arm (Expenses(..), ExpenseNotFound, repository storage) maps in src-tauri/src/error.rs to an existing ErrorKind (Validation, Domain or Storage) with fixed, id-free user text; ErrorKind gains no variant, so ui ERROR_KINDS is unchanged. 10 = a unit test per new arm checks kind and that the text holds no digits of the id; 8 = arms correct with at least one test; below 7 = a new ErrorKind or an id in a message.",
+          "passCriteria": [
+            "`pub enum ErrorKind` in src-tauri/src/error.rs has the same variants as before the phase (Domain and Validation are reused, nothing added)",
+            "ui/src/ipc/contract.ts ERROR_KINDS is unchanged and `npm --prefix ui test` passes the 'error kinds match the ErrorKind enum' test",
+            "AppError::ExpenseNotFound maps to a fixed message such as 'that expense is not on record' with no Debug-formatted id",
+            "INV-E1 refusals and NonPositiveAmount / NoteTooLong map to messages that name the rule in plain words, not the Rust variant name"
+          ],
+          "failureExamples": [
+            "ExpenseNotFound is mapped with `format!(\"{error}\")`, leaking `ExpenseId(7)` to the UI",
+            "an ExpenseNotFound ErrorKind is added, breaking the ERROR_KINDS sync test or the no-new-kinds choice"
+          ],
+          "minScore": 8
+        }
+      ],
+      "healerHint": "The likeliest miss is INV-E1 checked in record but not edit (or edit saving before the check), plus the KnownUnits test double in contract.rs left without the two new UnitLookup methods; add the check in a shared helper called by both use cases and implement the methods on every UnitLookup impl."
+    },
+    {
+      "id": "expense-storage-migration",
+      "order": 1,
+      "name": "Add expense storage and migration 0012",
+      "goal": "Persist Expenses in the encrypted SQLite vault and stage them in both units of work, proven by the shared unit-of-work contract suite and an upgrade test from a vault built up to migration 0011.",
+      "rationale": "Expenses must survive a restart, so they need a table and a SQLite repository. A 'unit of work' is the transaction wrapper every command runs in; it has an in-memory version for tests and a SQLite version for the app, and both must behave the same, which a shared test suite (the contract suite) checks. A new migration file is required because applied migrations are never edited.",
+      "filesAffected": [
+        "crates/rentbook-store/src/migrations/0012_expenses.sql (new)",
+        "crates/rentbook-store/src/migrations/mod.rs",
+        "crates/rentbook-store/src/mapping/expenses.rs (new) and mapping/mod.rs",
+        "crates/rentbook-store/src/expense_repository.rs (new), unit_of_work.rs, lib.rs",
+        "crates/rentbook-core/src/application/unit_of_work.rs",
+        "crates/rentbook-core/src/application/contract_expenses.rs (new sibling of contract.rs) and contract.rs macro list",
+        "crates/rentbook-store/tests/expense_migration.rs (new), lease_repository.rs, ledger_repository.rs, unit_of_work_contract.rs",
+        "crates/rentbook-core/src/application/contract.rs (the unit_of_work_contract! macro (line 88) must list the new expense cases so they run on both units of work)",
+        "crates/rentbook-core/src/application/mod.rs (declares `pub mod contract` under cfg(any(test, feature = \"test-support\")); the new sibling contract_expenses module must be declared here with the same cfg)",
+        "crates/rentbook-store/src/unit_of_work.rs (SqliteTransaction implements UnitOfWorkTransaction (line 81) and must implement the new expenses() accessor)"
+      ],
+      "changes": [
+        "Add 0012_expenses.sql creating expenses_expense (id INTEGER PRIMARY KEY, property_id NULL, unit_id NULL, category TEXT, amount_minor INTEGER, currency TEXT, paid_on TEXT, note TEXT NULL), no foreign keys and no vendor column; bump MIGRATIONS to [Migration; 11]",
+        "Add mapping/expenses.rs mapping ExpenseCategory to and from fixed text with a match (MappingError::UnknownCategory for anything else); reuse date_to_sql/date_from_sql and money_to_sql/money_from_sql",
+        "Add SqliteExpenseRepository::new(&tx, installation) implementing ExpenseRepository, with next_id as MAX(id)+1 and a highest_removed field so a removal in the same run is counted",
+        "Add an `expenses(&mut self) -> (&mut dyn ExpenseRepository, &dyn PropertyRepository)` accessor to UnitOfWorkTransaction (in the lease_drafting style; callers wrap the property reader in RepositoryUnitLookup so INV-E1 sees properties staged in the same run), implemented by an InMemoryUnitOfWork Stage<ExpenseId, Expense> and by SqliteTransaction",
+        "Add expense contract cases in a new contract_expenses.rs and list them in unit_of_work_contract!: staged save/remove read back, a failed run leaves expenses unchanged, next_id counts staged removals, record_expense refuses an INV-E1 break with nothing saved, a General Expense round-trips with no property",
+        "Extend the version-list asserts in tests/lease_repository.rs and tests/ledger_repository.rs to include 12",
+        "Add tests/expense_migration.rs that builds a vault with migrations()[..10] (up to 0011), opens it with all migrations and checks schema_migrations holds 12 and an expense can be saved and read"
+      ],
+      "boundedContext": "Expenses",
+      "layer": "infrastructure",
+      "blastRadius": "medium",
+      "inputs": [
+        "ExpenseRepository port and Expense aggregate from expense-core-module",
+        "Upgrade-test template crates/rentbook-store/tests/document_note_migration.rs",
+        "Store mapping helpers crates/rentbook-store/src/mapping/mod.rs"
+      ],
+      "expectedResult": "Expenses are stored in table expenses_expense by migration 0012 and pass the shared contract suite in both the in-memory and SQLite units of work, with an upgrade-from-0011 test.",
+      "dependsOn": [
+        "expense-core-module"
+      ],
+      "guardNotes": [
+        "g1: the full g10 gate runs green, including the slow cargo test --workspace --locked",
+        "g8: no new dependency is added",
+        "g9: 0012 is a new file, MIGRATIONS becomes [Migration; 11], 0011 is not edited, both version-list asserts are extended and expense_migration.rs upgrades a 0011 vault",
+        "g13: #![forbid(unsafe_code)] stays in crates/rentbook-store/src/lib.rs",
+        "g14: all SQL stays in rentbook-store",
+        "g15: category maps by fixed match strings, the date as 'YYYY-MM-DD' and money as INTEGER minor units plus TEXT currency, never Display or to_string",
+        "g18: tests build temporary vaults only; the real vault folder is never opened",
+        "g2: core changes (UoW accessor, contract cases) use no new dependency",
+        "g11: inv_e1 contract case runs in both units of work"
+      ],
+      "compensation": "Before any user vault has been unlocked with this build, delete 0012_expenses.sql, drop it from MIGRATIONS and revert the asserts. If a vault already applied 0012, never edit or remove it; add a later migration that drops expenses_expense.",
+      "rubric": [
+        {
+          "id": "migration-0012-additive-and-upgrade-tested",
+          "label": "Migration 0012 is a new file with an upgrade test from 0011",
+          "ruleStatement": "0012_expenses.sql is a new file creating expenses_expense with no foreign keys and no vendor column, MIGRATIONS grows by exactly one, no earlier migration file changes, both version-list asserts include 12, and an upgrade test opens a vault built with migrations up to 0011. 10 = upgrade test also proves pre-existing rows (e.g. a Document) survive; 8 = upgrade test saves and reads an expense and checks schema version 12; below 7 = no upgrade test or an applied migration edited.",
+          "passCriteria": [
+            "`git diff --stat main -- crates/rentbook-store/src/migrations/` shows only mod.rs changed and 0012_expenses.sql added; 0001..0011 are untouched",
+            "crates/rentbook-store/src/migrations/mod.rs declares `static MIGRATIONS: [Migration; 11]`",
+            "the asserts in crates/rentbook-store/tests/lease_repository.rs and ledger_repository.rs read `[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]`",
+            "crates/rentbook-store/tests/expense_migration.rs builds a vault with `migrations()[..10]`, reopens it with all migrations, finds version 12 in schema_migrations and saves then reads an Expense",
+            "the expenses_expense table has no REFERENCES clause and no vendor column; property_id, unit_id and note allow NULL"
+          ],
+          "failureExamples": [
+            "the upgrade test builds the old vault with all migrations, so it never actually upgrades",
+            "property_id is declared NOT NULL, so a General Expense cannot be stored",
+            "a FOREIGN KEY to properties is added, so deleting a property later fails on expense rows"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "fixed-string-mapping",
+          "label": "Category, date and money mapping use fixed strings and shared helpers",
+          "ruleStatement": "mapping/expenses.rs maps each of the nine ExpenseCategory values to and from a fixed text with an exhaustive match (unknown text gives MappingError::UnknownCategory), and dates and money go through date_to_sql/date_from_sql and money_to_sql/money_from_sql. 10 = a round-trip test over ExpenseCategory::ALL plus a test that a bad stored category is an error, not a panic; 8 = mapping correct with the round-trip test; below 7 = Display, Debug or to_string used for any stored value.",
+          "passCriteria": [
+            "`grep -n \"to_string\\|format!\" crates/rentbook-store/src/mapping/expenses.rs` finds no use on a category, date or money value",
+            "a test maps every value in ExpenseCategory::ALL to text and back to the same value",
+            "a row whose category column holds 'Plumbing' reads back as an error from the repository, not a panic and not Other",
+            "expense_repository.rs uses `date_to_sql`/`date_from_sql` and `money_to_sql`/`money_from_sql` from mapping/mod.rs, storing amount as INTEGER minor units and currency as TEXT"
+          ],
+          "failureExamples": [
+            "the category is stored with `format!(\"{:?}\", category)`, so renaming a variant silently breaks old rows",
+            "an unknown stored category falls back to Other instead of an error",
+            "the date is written with `date.to_string()`, which is not guaranteed 'YYYY-MM-DD'"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "contract-suite-both-units-of-work",
+          "label": "Expense contract cases run on both units of work",
+          "ruleStatement": "New expense contract cases in contract_expenses.rs are listed in unit_of_work_contract! so they run against InMemoryUnitOfWork and SqliteUnitOfWork, covering staged save/remove, rollback on a failed run, next_id after a staged removal, an INV-E1 refusal with nothing saved, and a General Expense round-trip. 10 = all five cases plus an edit-in-place case pass on both; 8 = all five pass on both; below 7 = any case runs on only one unit of work.",
+          "passCriteria": [
+            "`cargo test -p rentbook-core` and `cargo test -p rentbook-store --test unit_of_work_contract` both run the new expense case names (visible in `--list` output for both)",
+            "the next_id case removes the highest Expense in the same run and shows the next id is not reused (highest_removed is counted)",
+            "a run that saves an Expense and then returns an error leaves `expenses().0.list()` unchanged afterwards in both units of work",
+            "the INV-E1 case uses `RepositoryUnitLookup` over the property reader returned by `expenses()`, so a property and unit staged earlier in the same run are seen",
+            "the General Expense case reads back property None after commit in SQLite"
+          ],
+          "failureExamples": [
+            "next_id is plain MAX(id)+1, so removing the newest Expense and recording another in the same run reuses its id and inherits its document links",
+            "the expense cases are written as #[test]s in contract_expenses.rs but not added to the unit_of_work_contract! list, so SQLite never runs them",
+            "the in-memory Stage for expenses is not discarded on rollback"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "sql-stays-in-store",
+          "label": "Storage concerns stay in rentbook-store",
+          "ruleStatement": "All SQL for Expenses lives in crates/rentbook-store; the core change is only the `expenses()` accessor on UnitOfWorkTransaction and its in-memory Stage, with no new core dependency. 10 = accessor documented in the lease_drafting style and no SQL text anywhere outside store; 8 = no SQL outside store; below 7 = SQL or rusqlite types reach core or src-tauri.",
+          "passCriteria": [
+            "`grep -rn \"expenses_expense\" crates/rentbook-core src-tauri ui` returns nothing",
+            "the `expenses()` accessor in crates/rentbook-core/src/application/unit_of_work.rs returns `(&mut dyn ExpenseRepository, &dyn PropertyRepository)` and is implemented on both `Transaction` and `SqliteTransaction`",
+            "crates/rentbook-core/Cargo.toml [dependencies] still lists only thiserror and time"
+          ],
+          "failureExamples": [
+            "the accessor returns `&mut dyn PropertyRepository`, letting Expenses code write properties",
+            "a rusqlite error type is added to ExpenseRepositoryError in core"
+          ],
+          "minScore": 7
+        }
+      ],
+      "healerHint": "Most likely failure is next_id reusing a removed id in the same run (or the expense contract cases not added to the unit_of_work_contract! list, so SQLite never runs them); mirror the highest_removed pattern of the document repository and register each case in the macro."
+    },
+    {
+      "id": "documents-expense-kind",
+      "order": 2,
+      "name": "Add Expense as a Documents record kind",
+      "goal": "Let a Document be linked to an Expense ('expense' kind), refuse links to unknown expenses through a separate read-only accessor that leaves documents() unchanged, and show a Rust-built label and missing-record text for expense links.",
+      "rationale": "Receipts and invoices for an Expense are kept as Documents, which link to a record by (record kind, record id), so 'expense' must become a known kind everywhere the kind list is matched. The existence check needs to read expenses; a separate accessor next to documents() gives it that read without touching the ~20 places that unpack documents() today. Removing an Expense's links when it is deleted belongs to the delete step (expense-tauri-commands), so this step stays one deliverable: Expense is a Documents record kind.",
+      "filesAffected": [
+        "crates/rentbook-core/src/documents/domain/document.rs",
+        "crates/rentbook-core/src/documents/application/linked_entities.rs",
+        "crates/rentbook-core/src/documents/application/use_cases.rs (rolled_up no-roll-up arm, round-trip tests, and the three RepositoryLinkedEntities constructions at ~444, ~745, ~815)",
+        "crates/rentbook-core/src/application/unit_of_work.rs (new document_linking() accessor on UnitOfWorkTransaction and InMemoryUnitOfWork; documents() unchanged)",
+        "crates/rentbook-store/src/unit_of_work.rs (SqliteTransaction implements document_linking())",
+        "crates/rentbook-core/src/application/contract.rs (the one RepositoryLinkedEntities construction at ~1671 switches to document_linking(); the unit_of_work_contract! list gains the new case; other tx.documents() sites untouched)",
+        "crates/rentbook-core/src/application/contract_expenses.rs (unknown-expense link contract case)",
+        "crates/rentbook-store/tests/document_repository.rs (the one RepositoryLinkedEntities construction at ~259)",
+        "src-tauri/src/commands/documents.rs (four RepositoryLinkedEntities constructions switch to document_linking(); value hop: Records::load and link_labels load no expenses, and missing_record_label has no Expense arm today)",
+        "ui/src/ipc/contract.ts"
+      ],
+      "changes": [
+        "Add EntityKind::Expense with text 'expense' in as_text and parse, and extend the round-trip tests in document.rs and use_cases.rs",
+        "Leave UnitOfWorkTransaction::documents() and every site that destructures it untouched. Add a separate accessor `document_linking(&mut self) -> (&mut dyn DocumentRepository, &dyn PropertyRepository, &dyn LeaseRepository, &dyn TenantRepository, &dyn ExpenseRepository)` in the lease_drafting style (the expense store is read-only there and sees expenses staged in the same run), implemented by InMemoryUnitOfWork and SqliteTransaction",
+        "Give RepositoryLinkedEntities a read-only `expenses: &'a dyn ExpenseRepository` field and an exists arm for Expense; switch only the sites that construct it (core use_cases.rs, contract.rs, crates/rentbook-store/tests/document_repository.rs, src-tauri documents.rs) from documents() to document_linking()",
+        "Put Expense in the no-roll-up arm of rolled_up next to Lease and Tenant",
+        "Add contract cases in contract_expenses.rs, listed in unit_of_work_contract!: linking a Document to an unknown expense is refused (inv_d2 still holds), and linking to an expense recorded earlier in the same run succeeds and survives commit",
+        "In src-tauri documents.rs add the missing_record_label arm 'An expense no longer on file' and load expenses into Records so link_labels gives each expense a label built in Rust from its category, date paid and amount; record_rows emits no expense filter rows this horizon",
+        "Add 'expense' to the DocumentEntityKind union in ui/src/ipc/contract.ts; do not add an Expense entry to RECORD_KINDS in DocumentFilterBar.tsx"
+      ],
+      "boundedContext": "Documents",
+      "layer": "cross-cutting",
+      "blastRadius": "medium",
+      "inputs": [
+        "ExpenseRepository port from expense-core-module, and the expenses() accessor and SqliteExpenseRepository from expense-storage-migration",
+        "documents() and lease_drafting() accessor shapes (crates/rentbook-core/src/application/unit_of_work.rs:53-78)",
+        "Decision h21: documents link by (entity kind, entity id) with no foreign key"
+      ],
+      "expectedResult": "EntityKind::Expense works end to end in Documents (link, existence check through the read-only document_linking() accessor, Rust label, missing-record text), with documents() and its destructuring sites unchanged and no Expense row in the Documents filter bar.",
+      "dependsOn": [
+        "expense-storage-migration"
+      ],
+      "guardNotes": [
+        "g1: the full g10 gate runs green; layer is cross-cutting only because the exhaustive EntityKind matches in core and src-tauri and the UI union must change together to compile and pass the sync tests",
+        "g2: core changes use no new dependency",
+        "g4: DocumentEntityKind in contract.ts mirrors the Rust kind list; the missing-record text carries no id",
+        "g11: inv_d2 tests keep passing with the new kind",
+        "g14: the expense reader is a core port; labels are built in src-tauri from repository data, with no SQL there",
+        "g15: the kind is stored by EntityKind::as_text fixed strings",
+        "g20: ui typecheck passes with the widened union",
+        "g3: no command is added or removed; the command count stays 53",
+        "g5: no command signature gains a path-like name",
+        "g6: no UI style change; only the contract.ts union widens",
+        "g7: no plugin or network crate is added",
+        "g8: no dependency is added",
+        "g9: no migration is added; only document_repository.rs tests supply the expense reader",
+        "g10: the UI computes nothing new; the expense label is built in Rust",
+        "g12: no destructive UI action is added in this step",
+        "g13: #![forbid(unsafe_code)] stays in every crate root",
+        "g14: Documents reads expenses only through the read-only &dyn ExpenseRepository from document_linking(); documents() keeps its four-part shape, so session.rs and the other tx.documents() callers are untouched",
+        "g16: no file under billing/ is touched; remove_lease_documents and commands/leases.rs are not changed in this step"
+      ],
+      "rubric": [
+        {
+          "id": "expense-kind-exhaustive",
+          "label": "EntityKind::Expense is known everywhere the kind list is matched",
+          "ruleStatement": "EntityKind gains Expense with the fixed text 'expense' in as_text and parse; RepositoryLinkedEntities answers exists for Expense from an expense reader, so linking to an unknown expense is refused (inv_d2 holds); rolled_up treats Expense like Lease and Tenant (no roll-up, matching the user's choice that the Property filter does not roll up to expenses). 10 = round-trip, unknown-expense refusal and no-roll-up each tested; 8 = round-trip and refusal tested; below 7 = an unknown expense id can be linked.",
+          "passCriteria": [
+            "round-trip tests in crates/rentbook-core/src/documents/domain/document.rs cover 'expense' through as_text and parse",
+            "a contract case links a Document to EntityKind::Expense with an id that was never recorded and gets a refusal; existing inv_d2_* tests still pass",
+            "linking to an existing Expense succeeds in both units of work and the link survives a SQLite commit (no migration needed: documents_link.entity_kind is plain TEXT)",
+            "rolled_up's no-roll-up arm lists `EntityKind::Lease | EntityKind::Tenant | EntityKind::Expense`, and a test shows filtering Documents by a Property does not return a Document linked only to an Expense on that Property",
+            "every construction of RepositoryLinkedEntities (core use_cases.rs, contract.rs, crates/rentbook-store/tests/document_repository.rs, src-tauri/src/commands/documents.rs) takes the expense reader from document_linking()"
+          ],
+          "failureExamples": [
+            "exists returns true for any Expense id because the reader was stubbed",
+            "Expense is put in the Property roll-up so the Property filter shows expense receipts, contradicting the confirmed choice",
+            "document_linking() in the in-memory unit of work reads committed expenses only, missing ones staged in the same run"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "labels-built-in-rust-no-ui-filter",
+          "label": "Expense link labels come from Rust; Documents page gets no Expense filter",
+          "ruleStatement": "src-tauri/src/commands/documents.rs gives each expense link a label built in Rust from category, date paid and amount, a fixed id-free missing-record text 'An expense no longer on file', and record_rows emits no expense rows; the UI only widens the DocumentEntityKind union and adds no Expense entry to RECORD_KINDS (user choice: no Expense filter on the Documents page). 10 = a documents_commands test checks the label and the missing text; 8 = labels built and RECORD_KINDS untouched; below 7 = an Expense filter added or a label composed in TypeScript.",
+          "passCriteria": [
+            "missing_record_label has an `EntityKind::Expense => \"An expense no longer on file\"` arm with no id in it",
+            "a src-tauri test lists a Document linked to an Expense and sees a label containing the category text and the date paid, not '#<id>'",
+            "`browse_documents` record rows contain no row with kind 'expense'",
+            "ui/src/ipc/contract.ts DocumentEntityKind is `\"property\" | \"unit\" | \"lease\" | \"tenant\" | \"expense\"` and RECORD_KINDS in ui/src/screens/DocumentFilterBar.tsx still has exactly four entries",
+            "no file under ui/src formats an expense label from category, amount or date"
+          ],
+          "failureExamples": [
+            "Records::load does not load expenses, so every expense link shows 'An expense no longer on file' even when the expense exists",
+            "record_rows emits expense rows, which the Documents filter then renders under no heading",
+            "the label formats the amount with `{}` on minor units, showing '12500' instead of a money amount"
+          ],
+          "minScore": 7
+        },
+        {
+          "id": "documents-layer-respected",
+          "label": "Documents reads Expenses only through a core reader port",
+          "ruleStatement": "The Documents module learns whether an expense exists through a read-only reader (the ExpenseRepository as `&dyn`) handed out by the separate document_linking() accessor, never by importing store code or widening documents(), and src-tauri builds labels from repository data with no SQL. 10 = read-only reader, documents() unchanged and only RepositoryLinkedEntities construction sites edited; 8 = read-only `&dyn ExpenseRepository` with documents() unchanged; below 7 = a mutable expense repository in RepositoryLinkedEntities, a widened documents() tuple, or SQL in src-tauri.",
+          "passCriteria": [
+            "RepositoryLinkedEntities' expense field is a shared reference (`&'a dyn ...`), not `&mut`",
+            "`grep -rn \"rentbook_store\\|SELECT\" crates/rentbook-core/src/documents src-tauri/src/commands/documents.rs` finds no new hit",
+            "UnitOfWorkTransaction::documents() keeps its exact four-part signature (the diff shows no change to it), and the only tx.documents() call sites edited are the RepositoryLinkedEntities constructions that move to document_linking(); src-tauri/src/session.rs is not in the diff"
+          ],
+          "failureExamples": [
+            "documents() is widened to a five-part tuple, forcing edits in session.rs, backup tests and ~20 other destructuring sites",
+            "documents use_cases imports crate::expenses::domain internals to build labels in core"
+          ],
+          "minScore": 7
+        }
+      ],
+      "healerHint": "Watch for the existence check reading only committed expenses in the in-memory document_linking(), or someone widening documents() anyway; keep documents() byte-identical, move only RepositoryLinkedEntities constructions to document_linking(), and prove the unknown-expense refusal on both units of work."
+    },
+    {
+      "id": "expense-tauri-commands",
+      "order": 3,
+      "name": "Add Tauri commands for expenses",
+      "goal": "Generalise the lease-only unlink helper into remove_record_documents and add a core delete_expense use case on it, then expose list_expenses, record_expense, edit_expense and delete_expense to the UI, with list_expenses returning the chosen year, the year list, rows newest first with Rust-built property/unit labels, and the yearly total, all computed in Rust, and delete_expense making one call to the core use case.",
+      "rationale": "The React UI can only reach Rust through registered Tauri commands, and the repo pins the exact command list, so each new command must be registered in three places and mirrored in the TypeScript contract. Deleting an Expense must remove only its document links, never a Document or its encrypted file, in the same run as the removal; that rule lives in one core use case (delete_expense) built on the lease helper generalised to any record kind, so the command stays a thin single call. The use case sits in core's shared application layer because Documents already reads Expenses, so the expenses module must not import Documents back. It lands here, after Expense became a Documents record kind, because it needs EntityKind::Expense.",
+      "filesAffected": [
+        "crates/rentbook-core/src/documents/application/use_cases.rs and mod.rs (remove_lease_documents at ~379 becomes remove_record_documents; the mod.rs re-export at line 12 and the inv_d5 tests at ~593-649 follow)",
+        "crates/rentbook-core/src/application/expense_removal.rs (new) and application/mod.rs (core delete_expense use case)",
+        "crates/rentbook-core/src/application/contract_expenses.rs and the unit_of_work_contract! list in contract.rs (delete contract cases)",
+        "src-tauri/src/commands/leases.rs (imports and calls remove_lease_documents at lines 6 and 300 in discard_lease_in; must call remove_record_documents with EntityKind::Lease)",
+        "src-tauri/src/commands/expenses.rs (new) and commands/mod.rs",
+        "src-tauri/build.rs, src-tauri/src/lib.rs, src-tauri/capabilities/default.json",
+        "src-tauri/tests/commands.rs, src-tauri/tests/no_path_commands.rs, src-tauri/tests/expenses_commands.rs (new)",
+        "ui/src/ipc/contract.ts and ui/src/ipc/contract.test.ts"
+      ],
+      "changes": [
+        "Replace remove_lease_documents with remove_record_documents(documents, kind, entity_id) that runs list_for(kind, id), remove_links_to(kind, id) and save, matching links by kind and id, deleting no Document and releasing no blob; update the mod.rs re-export, the existing inv_d5 tests and discard_lease_in in src-tauri/src/commands/leases.rs to call it with EntityKind::Lease",
+        "Add delete_expense(tx: &mut dyn UnitOfWorkTransaction, id: ExpenseId) in a new crates/rentbook-core/src/application/expense_removal.rs: refuse AppError::ExpenseNotFound when tx.expenses() has no such Expense, otherwise remove it and call remove_record_documents(tx.documents().0, EntityKind::Expense, id) in the same run; never call delete_document",
+        "Add contract cases in contract_expenses.rs, listed in unit_of_work_contract!: deleting_an_expense_leaves_its_documents_unlinked (a Document whose only link was the Expense is still stored and Unlinked; a Document also linked to a Property keeps that link), delete of an unknown id returns ExpenseNotFound and changes nothing, and a new Expense that reuses a removed id inherits no Documents",
+        "Add list_expenses(year: Option<i32>) calling expenses_for_year with today from the session's injected date clock, and returning ExpensesYearDto { year, years, expenses: ExpenseRowDto[], totalMinor, currency }; each row carries id, category, propertyId, unitId, propertyLabel, unitLabel (built in Rust with address_label and the unit label, absent for a General Expense), amountMinor, paidOn and note",
+        "Add record_expense and edit_expense taking category, propertyId, unitId, amountMinor, paidOn and note; build Money with the shared installation-money helper, parse the date with the existing parse_date and map unknown category text to a Validation refusal",
+        "Add delete_expense(expenseId) whose body is one unit-of-work run making a single call to the core delete_expense use case; it composes no removal or unlink steps itself and never calls delete_document or bulk delete",
+        "Make each command a pub async fn using spawn_blocking; list it in build.rs COMMANDS, generate_handler! in lib.rs and capabilities/default.json; bump the three exact counts from 53 to 57",
+        "Add an EXPENSE_CATEGORIES: [&str; 9] constant in Rust and mirror it in contract.ts with a sync test in contract.test.ts in the SUPPORTED_CURRENCIES style; add the four commands to the Commands interface and COMMAND_ARG_KEYS with camelCase keys matching the Rust parameter names",
+        "Add src-tauri/tests/expenses_commands.rs with a pinned date clock: default year is the clock's year, years include the current year when empty, rows are newest first, the total sums only that year, a General Expense has no property label, an INV-E1 break is refused with a redacted message, and deleting an expense leaves its linked Document listed as Unlinked"
+      ],
+      "boundedContext": "Expenses",
+      "layer": "interface",
+      "blastRadius": "medium",
+      "inputs": [
+        "expenses_for_year and record/edit use cases from expense-core-module",
+        "expenses() accessor from expense-storage-migration",
+        "EntityKind::Expense and document_linking() from documents-expense-kind",
+        "remove_lease_documents and discard_lease_in precedent (documents use_cases.rs:379, commands/leases.rs:294-304)",
+        "Session date clock (src-tauri/src/session.rs, Session::with_date_clock)"
+      ],
+      "expectedResult": "A core delete_expense use case on remove_record_documents, proven by a contract case on both units of work to leave an expense's Documents stored and Unlinked, and four registered expense commands (57 total) mirrored in ui/src/ipc/contract.ts, with src-tauri/tests/expenses_commands.rs proving the Rust-computed year, list order, total and unlink-on-delete.",
+      "dependsOn": [
+        "expense-core-module",
+        "expense-storage-migration",
+        "documents-expense-kind"
+      ],
+      "guardNotes": [
+        "g1: the full g10 gate runs green, including ui typecheck and contract.test.ts",
+        "g3: all four commands are pub async fn with spawn_blocking, listed in build.rs, generate_handler! and capabilities, and the counts in commands.rs (two asserts) and no_path_commands.rs move from 53 to 57",
+        "g4: every command and DTO is mirrored in contract.ts; refusals are redacted with no ids; contract.test.ts ERROR_KINDS order and COMMAND_ARG_KEYS stay in sync (no new ErrorKind is added)",
+        "g5: names are year, expenseId, category, propertyId, unitId, amountMinor, paidOn, note; none contains path, dir or folder",
+        "g7: no plugin or network crate is added",
+        "g10: default year, year list, sort order and total are computed in Rust and only returned",
+        "g14: commands hold no SQL; they use the unit of work",
+        "g18: tests use a pinned date clock and temporary vaults; the app is never launched",
+        "g19: test data uses invented names and example.test emails",
+        "g6: no UI style or CSP change",
+        "g11: the inv_e1 refusal is also proven at command level",
+        "g12: delete_expense is the D28 action; its Yes / Cancel lands with the page",
+        "g20: contract.ts and contract.test.ts pass strict typecheck",
+        "g1: layer stays interface; the one core use case (delete_expense) and the helper rename are added here so the delete command makes a single use-case call, and dependency arrows still point inward (src-tauri -> core application -> documents/expenses)",
+        "g2: core additions (remove_record_documents, application/expense_removal.rs) use no new dependency",
+        "g9: no migration is added",
+        "g11: the existing inv_d5_* lease-discard tests in documents use_cases.rs and src-tauri/tests/documents_commands.rs keep passing after discard_lease_in moves to remove_record_documents",
+        "g13: #![forbid(unsafe_code)] stays in rentbook-core and src-tauri crate roots",
+        "g14: delete_expense sits in core's shared application layer, so crates/rentbook-core/src/expenses/ gains no import of documents; commands/leases.rs only swaps the helper call and adds no SQL",
+        "g16: no file under billing/ is touched",
+        "g12: discard_lease_in keeps its typed-phrase confirmation (h16); only the helper it calls is renamed"
+      ],
+      "compensation": "Remove the four commands from build.rs, lib.rs, capabilities and contract.ts, restore the counts to 53 and delete commands/expenses.rs; remove application/expense_removal.rs and its contract cases, and rename remove_record_documents back to remove_lease_documents in core and commands/leases.rs. Stored expense rows stay valid for a later retry.",
+      "rubric": [
+        {
+          "id": "command-registration-and-mirror",
+          "label": "Four commands registered everywhere and mirrored in the TypeScript contract",
+          "ruleStatement": "list_expenses, record_expense, edit_expense and delete_expense are pub async fns using spawn_blocking, listed in build.rs COMMANDS, generate_handler! and capabilities/default.json, the pinned counts move from 53 to 57, and contract.ts mirrors each command with COMMAND_ARG_KEYS matching the Rust parameter names in camelCase. 10 = also an EXPENSE_CATEGORIES sync test against Rust in the SUPPORTED_CURRENCIES style; 8 = registration, counts and contract mirror complete; below 7 = a command missing from any list.",
+          "passCriteria": [
+            "src-tauri/tests/commands.rs asserts `declared.len()` and `functions.len()` equal 57 and src-tauri/tests/no_path_commands.rs asserts `count` equals 57, and `cargo test -p rentbook-app` passes",
+            "ui/src/ipc/contract.ts Commands has list_expenses `{ year?: number }` (or `year: number | null`), record_expense, edit_expense and delete_expense `{ expenseId: number }`, and COMMAND_ARG_KEYS lists the same keys",
+            "a test in ui/src/ipc/contract.test.ts reads the Rust `EXPENSE_CATEGORIES: [&str; 9]` and expects the TypeScript EXPENSE_CATEGORIES to equal it in order",
+            "no command parameter or DTO field name contains path, dir or folder"
+          ],
+          "failureExamples": [
+            "the Rust parameter is `expense_id` but contract.ts sends `id`, so delete silently gets a missing-argument error at runtime",
+            "EXPENSE_CATEGORIES is copied by hand into contract.ts with no sync test, so a later rename drifts"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "rust-computes-year-order-total",
+          "label": "list_expenses returns year, years, order, total and labels computed in Rust",
+          "ruleStatement": "list_expenses takes today from the session's injected date clock and returns ExpensesYearDto { year, years, expenses, totalMinor, currency } from expenses_for_year, with each row's propertyLabel and unitLabel built in Rust (absent for a General Expense). 10 = expenses_commands.rs with a pinned clock checks default year, empty-year list, order, total and labels; 8 = default year, order and total checked; below 7 = the command reads the OS clock or leaves sorting or summing to the UI.",
+          "passCriteria": [
+            "src-tauri/tests/expenses_commands.rs builds a Session with `with_date_clock` pinned to a fixed date and shows list_expenses with no year returns that date's year",
+            "with no Expenses, `years` still contains the clock's year and `totalMinor` is 0",
+            "with Expenses in two years, the response for one year has only that year's rows, newest paid_on first, and totalMinor equals their sum",
+            "a General Expense row has propertyLabel and unitLabel null/absent; a unit Expense row has the property address label and the unit label",
+            "`grep -n \"OffsetDateTime::now\\|now_local\\|LocalDateClock\" src-tauri/src/commands/expenses.rs` returns nothing"
+          ],
+          "failureExamples": [
+            "list_expenses calls `OffsetDateTime::now_utc()` instead of the session clock, so the test passes only in the current year",
+            "propertyLabel is filled with the numeric property id as text when the property was not found",
+            "the DTO returns amounts as floats in major units"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "deleting-expense-leaves-documents-unlinked",
+          "label": "Core delete_expense leaves an Expense's Documents in place, unlinked",
+          "ruleStatement": "Verbatim from the caller's acceptance criteria: 'Deleting an Expense leaves its Documents in place, unlinked.' remove_record_documents(documents, kind, id) removes only links to that record (matched by kind and id), deletes no Document and releases no blob; a Document also linked elsewhere keeps its other links. Core delete_expense refuses a missing id with ExpenseNotFound and otherwise removes the Expense and unlinks in the same run. 10 = contract case on both units of work covers the only-link case, the also-linked-elsewhere case, the missing id and id reuse; 8 = only-link and also-linked-elsewhere cases pass on both; below 7 = any Document or blob removed.",
+          "passCriteria": [
+            "a contract case named deleting_an_expense_leaves_its_documents_unlinked calls core delete_expense(tx, id) in one run, then shows the Document still returned by `documents.get(id)` and listed under `LinkedState::Unlinked`, on both InMemory and SQLite units of work",
+            "a Document linked to the Expense and to a Property keeps its Property link and is not Unlinked after the call",
+            "delete_expense on an unknown id returns AppError::ExpenseNotFound and leaves every Expense and link unchanged",
+            "remove_record_documents returns no released blob addresses (its return type is `Result<(), AppError>`) and never calls delete_document",
+            "a new Expense that receives a previously removed id lists no Documents",
+            "remove_lease_documents no longer exists; discard_lease_in in src-tauri/src/commands/leases.rs calls remove_record_documents(.., EntityKind::Lease, ..) and the existing inv_d5 lease discard tests still pass",
+            "delete_expense lives in crates/rentbook-core/src/application/expense_removal.rs and `grep -rn \"crate::documents\" crates/rentbook-core/src/expenses/` returns nothing"
+          ],
+          "failureExamples": [
+            "remove_record_documents deletes Documents whose only link was the Expense, losing the receipt",
+            "the helper removes all links of matching entity_id regardless of kind, so a Property with the same numeric id loses its links",
+            "delete_expense is put in crates/rentbook-core/src/expenses/ and imports documents, creating a two-way module edge",
+            "the case is only an in-memory unit test, so SQLite link removal is unproven"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "delete-unlinks-in-one-run",
+          "label": "delete_expense is one call to the core use case and never deletes Documents",
+          "ruleStatement": "From the caller's acceptance criteria 'Deleting an Expense leaves its Documents in place, unlinked': the delete_expense command makes a single call to the core delete_expense use case inside one unit-of-work run; that use case refuses a missing id with ExpenseNotFound, removes the Expense and calls remove_record_documents(EntityKind::Expense, id). The command never calls delete_document or bulk delete and composes no removal or unlink step itself. 10 = command test shows the Document is listed as Unlinked and its file still opens, and a missing-id refusal changes nothing; 8 = the Unlinked listing is proven and the command is a single use-case call; below 7 = removal and unlink composed in the command or run in separate runs.",
+          "passCriteria": [
+            "src-tauri/tests/expenses_commands.rs attaches a Document, links it to an Expense, calls delete_expense, then browse/list shows that Document under the Unlinked filter and its file still opens",
+            "`grep -n \"delete_document\\|delete_documents\\|remove_record_documents\" src-tauri/src/commands/expenses.rs` returns nothing",
+            "the delete_expense command body calls rentbook_core's delete_expense exactly once inside a single `with_store`/unit-of-work closure and makes no `.remove(` call of its own",
+            "delete_expense on an unknown id returns the Domain kind with id-free text and leaves other Expenses and links unchanged"
+          ],
+          "failureExamples": [
+            "delete_expense removes the expense row but not the links, leaving Documents pointing at a missing expense ('An expense no longer on file')",
+            "the command calls tx.expenses().0.remove and remove_record_documents itself, so the delete rule lives in the interface layer instead of core",
+            "unlinking runs in a second transaction, so a failure after the first leaves links behind"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "input-validation-and-refusals",
+          "label": "Record and edit validate input in Rust and refuse with redacted, existing kinds",
+          "ruleStatement": "record_expense and edit_expense build Money with the shared installation_money helper, parse paidOn with parse_date, reject unknown category text with a Validation refusal, and surface INV-E1 and structural refusals through existing ErrorKinds with no ids. 10 = command tests cover unknown category, bad date, zero amount, INV-E1 break and over-long note; 8 = unknown category, zero amount and INV-E1 covered; below 7 = unknown category accepted or mapped to Other.",
+          "passCriteria": [
+            "commands/expenses.rs calls `installation_money` and `parse_date` from commands/leases.rs (or their shared home) rather than re-implementing them",
+            "record_expense with category 'Plumbing' returns ErrorKind Validation and stores nothing",
+            "record_expense with paidOn '2026-13-01' returns Validation; with amountMinor 0 returns a refusal and stores nothing",
+            "an INV-E1 break at command level returns a message containing no digits from the ids sent",
+            "a paidOn in the future (e.g. one year after the pinned clock) is accepted"
+          ],
+          "failureExamples": [
+            "an unknown category string falls through to ExpenseCategory::Other",
+            "the refusal text echoes the submitted unitId",
+            "the command checks paidOn against today and refuses future dates, against the confirmed choice"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "interface-layer-thin",
+          "label": "Commands stay a thin interface over core use cases",
+          "ruleStatement": "commands/expenses.rs holds no SQL and no business rule: INV-E1, the positive-amount rule, year choice, order and total are only called, not re-implemented. 10 = each command body is parse-input, one use-case call, map-output; 8 = no duplicated rule; below 7 = a rule duplicated in the command.",
+          "passCriteria": [
+            "`grep -n \"SELECT\\|INSERT\\|rusqlite\" src-tauri/src/commands/expenses.rs` returns nothing",
+            "`grep -n \"sort\\|is_positive\\|property_with_unit\" src-tauri/src/commands/expenses.rs` finds no rule re-check outside label building",
+            "record_expense and edit_expense call core record_expense/edit_expense with `RepositoryUnitLookup` over the property reader from `tx.expenses()`"
+          ],
+          "failureExamples": [
+            "the command sorts rows again by paidOn after expenses_for_year, masking a core ordering bug",
+            "the command checks amountMinor > 0 itself and the core check is never reached in tests"
+          ],
+          "minScore": 7
+        }
+      ],
+      "healerHint": "Two usual misses: the delete command composing remove and unlink itself instead of one call to core delete_expense, and a mismatch between Rust parameter names and contract.ts COMMAND_ARG_KEYS (or a count left at 53 in one of the three asserts). Keep the delete rule in application/expense_removal.rs, match links by (kind, id), grep all three 53s and copy the exact camelCase keys from the Rust signatures."
+    },
+    {
+      "id": "expenses-page",
+      "order": 4,
+      "name": "Add the Expenses page",
+      "goal": "Add an Expenses sidebar page that shows the Rust-returned list, year picker and yearly total, records and edits an expense in a slide-over form, deletes after an in-page Yes / Cancel that says the documents are kept, and opens the expense's Documents through the shared DocumentsPanel.",
+      "rationale": "This is where the landlord actually records what they paid. The page only displays what the Rust commands return (year list, default year, order, total) because the repo forbids money and date math in the UI, and it reuses the existing slide-over, documents panel and Yes / Cancel component so it looks and behaves like the other pages.",
+      "filesAffected": [
+        "ui/src/screens/ExpensesScreen.tsx and ExpensesScreen.test.tsx (new)",
+        "ui/src/screens/ExpenseForm.tsx and ExpenseForm.test.tsx (new)",
+        "ui/src/screens/Sidebar.tsx, ShellScreen.tsx, ShellScreen.test.tsx",
+        "ui/src/screens/BulkDeleteConfirm.tsx",
+        "ui/src/styles/screens/expenses.css (new) and ui/src/styles/index.css",
+        "ui/src/screens/ShellScreen.tsx (PAGE_ACTIONS (line 17) needs Expenses: '+ Record expense' and the page switch must render ExpensesScreen with openRequest)"
+      ],
+      "changes": [
+        "Add 'Expenses' to PAGES and ICONS in Sidebar.tsx, add PAGE_ACTIONS Expenses: '+ Record expense' and render <ExpensesScreen call callRaw openRequest/> in ShellScreen.tsx; update the PAGES copy in ShellScreen.test.tsx",
+        "Build ExpensesScreen: call list_expenses with no year first, show rows in the returned order with category label, property/unit labels from Rust (or 'General'), formatMinor amount and paidOn, a year picker over the returned years and the returned total; switching year calls list_expenses with that year; no new Date, sorting, filtering by date or summing",
+        "Build ExpenseForm inside SlideOver: category select from EXPENSE_CATEGORIES, property select from list_properties, unit select limited to the chosen property's units, amount read only with toMinorUnits and prefilled with minorToInput, a YYYY-MM-DD date field, a note; Rust refusals show in the SlideOver refusal area; closing drops input without asking",
+        "Give BulkDeleteConfirm an optional question prop (document wording stays the default so existing tests pass) and use it for 'Delete this expense? Its documents are kept.' with Yes / Cancel; no TypedConfirmation and no window.confirm",
+        "Open a SlideOver titled 'Documents' holding <DocumentsPanel entityKind='expense' entityId={id}/> from each row",
+        "Add expenses.css with className-only styles and import it from styles/index.css, following docs/design-guide.md",
+        "Add Vitest tests for list rendering, year switch, add, edit, delete confirm (Yes and Cancel) and a Rust refusal shown in the form; use glossary words only (no 'cost', 'bill' or 'overhead')"
+      ],
+      "boundedContext": "Expenses",
+      "layer": "interface",
+      "blastRadius": "medium",
+      "inputs": [
+        "Expense commands and DTOs in ui/src/ipc/contract.ts from expense-tauri-commands",
+        "Shared SlideOver, DocumentsPanel and BulkDeleteConfirm components (ui/src/screens/)",
+        "docs/design-guide.md and GLOSSARY.md"
+      ],
+      "expectedResult": "An Expenses sidebar page (ExpensesScreen with ExpenseForm) covered by Vitest tests for list, year switch, add, edit, delete-confirm and a refusal.",
+      "dependsOn": [
+        "expense-tauri-commands"
+      ],
+      "guardNotes": [
+        "g1: the full g10 gate runs green, including npm test and npm run build",
+        "g6: styling is by className in styles/screens/expenses.css; no inline style",
+        "g10: the UI only displays the Rust year list, default year, order and total, and parses money only with money.ts",
+        "g12: delete uses an in-page Yes / Cancel via BulkDeleteConfirm's question prop, never window.confirm, alert or prompt",
+        "g20: strict TypeScript with no unused locals or parameters",
+        "g22: docs/design-guide.md and the expense decisions are read first, and only GLOSSARY terms are used in UI text",
+        "g18: the agent does not launch the app; the user does the hand check"
+      ],
+      "rubric": [
+        {
+          "id": "ui-renders-only-rust-results",
+          "label": "The page shows Rust's year, years, order and total without computing them",
+          "ruleStatement": "ExpensesScreen calls list_expenses with no year first, renders rows in the returned order, the year picker over the returned years, and the returned totalMinor via formatMinor; it never constructs a Date, sorts, filters by date or sums amounts. 10 = a test feeds rows out of date order and asserts they render in the given order, plus year switch; 8 = list and year switch tested; below 7 = any sort, sum or new Date in the screen.",
+          "passCriteria": [
+            "`grep -n \"new Date\\|Date.now\\|\\.sort(\\|\\.reduce(\" ui/src/screens/ExpensesScreen.tsx ui/src/screens/ExpenseForm.tsx` returns nothing",
+            "ExpensesScreen.test.tsx mocks list_expenses with rows deliberately not in date order and asserts the DOM order equals the mock order",
+            "a test selects another year in the picker and asserts list_expenses was called with `{ year: <that year> }` and the shown total is the new response's totalMinor",
+            "the shown total equals formatMinor(totalMinor, currency) from the response, and the first call has no year argument",
+            "a General Expense row shows the word 'General' where the property label would be"
+          ],
+          "failureExamples": [
+            "the total is computed in the UI with `rows.reduce((s, r) => s + r.amountMinor, 0)`",
+            "the year picker defaults to `new Date().getFullYear()` instead of the returned year",
+            "the form pre-fills the date with today's date computed in TypeScript"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "delete-confirm-keeps-documents",
+          "label": "Delete uses the in-page Yes / Cancel and says the documents are kept",
+          "ruleStatement": "Delete uses BulkDeleteConfirm with a new optional question prop showing 'Delete this expense? Its documents are kept.' and Yes / Cancel; no TypedConfirmation and no window.confirm/alert/prompt; existing document wording stays the default. 10 = tests for Yes (delete_expense called, list refreshed) and Cancel (not called), and existing BulkDeleteConfirm callers' tests unchanged; 8 = Yes and Cancel tested; below 7 = window.confirm or a typed phrase.",
+          "passCriteria": [
+            "`grep -rn \"window.confirm\\|alert(\\|prompt(\" ui/src/screens/Expense*` returns nothing",
+            "a test clicks the row's delete control, sees the text 'Its documents are kept', clicks Yes and asserts delete_expense was called with `{ expenseId: <id> }` then list_expenses was called again",
+            "a test clicks Cancel and asserts delete_expense was not called",
+            "BulkDeleteConfirm without the question prop still renders 'Delete 1 document and its links?' for count 1, and DocumentSelectionTray / PreviewWindow tests pass unchanged"
+          ],
+          "failureExamples": [
+            "the question prop is made required, breaking DocumentSelectionTray and PreviewWindow",
+            "Yes stays enabled while delete is busy, so a double click sends two deletes",
+            "TypedConfirmation is reused for delete, contradicting the in-page Yes / Cancel decision"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "form-money-and-refusals",
+          "label": "ExpenseForm parses money with money.ts and shows Rust refusals",
+          "ruleStatement": "ExpenseForm reads the amount only with toMinorUnits, prefills edits with minorToInput, offers EXPENSE_CATEGORIES, limits the unit select to the chosen property's units, sends paidOn as typed YYYY-MM-DD text, shows Rust refusals in the SlideOver refusal area, and drops input on close without asking. 10 = tests for add, edit prefill, a Rust refusal shown, unit list follows property and clearing the property clears the unit; 8 = add, edit and refusal tested; below 7 = amount parsed with parseFloat or refusal swallowed.",
+          "passCriteria": [
+            "`grep -n \"parseFloat\\|Number(\\|\\* 100\" ui/src/screens/ExpenseForm.tsx` returns nothing; toMinorUnits and minorToInput are imported from ./money",
+            "an ExpenseForm test mocks record_expense to reject with a Validation CommandError and asserts its message is visible inside the slide-over and the form stays open",
+            "an edit test opens an existing row and finds the amount input prefilled with minorToInput(amountMinor) and calls edit_expense with the row's id",
+            "choosing property A then property B leaves the unit select showing only B's units and no unit selected; choosing no property sends propertyId and unitId as null",
+            "the category select options equal EXPENSE_CATEGORIES in order"
+          ],
+          "failureExamples": [
+            "switching property keeps the old unitId, so Save sends a unit from another property and the user sees an INV-E1 refusal they did not cause",
+            "a 'Never mind' prompt appears on closing a dirty slide-over, against h13",
+            "the amount input uses `Math.round(parseFloat(v) * 100)`"
+          ],
+          "minScore": 8
+        },
+        {
+          "id": "shell-wiring-and-documents-panel",
+          "label": "Expenses page is in the sidebar and opens its Documents through DocumentsPanel",
+          "ruleStatement": "'Expenses' is added to PAGES and ICONS, PAGE_ACTIONS gives '+ Record expense', ShellScreen renders ExpensesScreen with call, callRaw and openRequest, and each row opens a SlideOver titled 'Documents' with <DocumentsPanel entityKind='expense' entityId={id}/>. 10 = shell test navigates to Expenses and clicks '+ Record expense' to open the form, and a test opens a row's Documents; 8 = navigation and Documents panel tested; below 7 = page unreachable from the sidebar.",
+          "passCriteria": [
+            "ui/src/screens/Sidebar.tsx PAGES includes 'Expenses' and ShellScreen.test.tsx's PAGES copy matches it",
+            "a ShellScreen test clicks the Expenses nav item and then '+ Record expense' and sees the ExpenseForm slide-over",
+            "an ExpensesScreen test opens a row's Documents and asserts list_documents (or the DocumentsPanel's command) is called with kind 'expense' and that row's id"
+          ],
+          "failureExamples": [
+            "PAGES is updated in Sidebar.tsx but not in ShellScreen.test.tsx, so the nav test loop misses Expenses",
+            "openRequest is not passed, so '+ Record expense' in the header does nothing"
+          ],
+          "minScore": 7
+        },
+        {
+          "id": "styling-and-wording",
+          "label": "className-only styles and glossary wording",
+          "ruleStatement": "Styles live in ui/src/styles/screens/expenses.css imported from styles/index.css, using className only (no inline style, no data-driven width needed here), following docs/design-guide.md, and UI text uses glossary words (Expense, Date paid, General) and none of the _Avoid_ terms. 10 = no new colour literals (uses existing CSS variables) and glossary-clean; 8 = className-only and glossary-clean; below 7 = inline style or 'cost'/'bill' in UI text.",
+          "passCriteria": [
+            "`grep -n \"style=\" ui/src/screens/ExpensesScreen.tsx ui/src/screens/ExpenseForm.tsx` returns nothing",
+            "ui/src/styles/index.css imports screens/expenses.css",
+            "`grep -niw \"cost\\|bill\\|overhead\" ui/src/screens/ExpensesScreen.tsx ui/src/screens/ExpenseForm.tsx` returns nothing",
+            "`grep -n \"#[0-9a-fA-F]\\{3,6\\}\" ui/src/styles/screens/expenses.css` finds no raw colour literal (existing CSS variables are used)"
+          ],
+          "failureExamples": [
+            "the amount column is right-aligned with `style={{ textAlign: 'right' }}`",
+            "the column header says 'Cost' instead of 'Amount' and the date column says 'Date' instead of 'Date paid'"
+          ],
+          "minScore": 7
+        }
+      ],
+      "healerHint": "Most likely the form keeps a stale unitId when the property changes or the page derives the default year with new Date(); reset unitId on property change and take year, years and total only from the list_expenses response."
+    }
+  ],
+  "successCriteria": [
+    "Done and correct means: (1) rentbook-core has an Expense aggregate (ExpenseId, optional PropertyId, optional UnitId, ExpenseCategory limited to the nine seeded values Repair, Insurance, PropertyTax, BuildingFees, AgentFees, Accountant, BankFees, MortgageInterest, Other, a positive Money amount in the installation currency, a date paid and an optional note) with record and edit use cases behind an ExpenseRepository port, and a core delete_expense use case that removes the Expense and unlinks its Documents in one run, refusing ExpenseNotFound when the id is missing. Leasing and Billing are not touched, and core deps stay thiserror and time. (2) INV-E1 (unitId set ⇒ propertyId set and the unit belongs to that property) is enforced on record and on edit through a Properties-owned lookup port. Tests named inv_e1_… cover a unit without a property, a unit on another property and an unknown unit/property, and each is refused with nothing saved. (3) A new store migration 0012 (expenses_* table) is added and MIGRATIONS goes from [Migration; 10] to [Migration; 11]. No applied migration is edited. Category is mapped by fixed match strings, the date by 'YYYY-MM-DD' and money as INTEGER minor units plus currency. The existing schema_migrations version-list asserts are extended, and an old-vault upgrade test opens a vault built with migrations up to 0011. The shared unit-of-work contract suite covers the expense repository in both InMemory and SQLite. (4) EntityKind gains Expense ('expense' by fixed match). The documents existence check (RepositoryLinkedEntities, fed by a separate read-only document_linking() accessor so documents() and its destructuring sites stay unchanged), the Rust record labels, the no-roll-up arm and the 'no longer on file' text know it, and the UI DocumentEntityKind union mirrors it. The Documents filter bar gets no Expense row this horizon (record_rows emits no expense rows and RECORD_KINDS is unchanged). A Document can be attached or linked to an Expense, and linking to an unknown expense is refused (inv_d2 still holds). (5) Deleting an Expense goes through the core delete_expense use case, which in one unit-of-work run refuses a missing id with ExpenseNotFound, removes the Expense and calls remove_record_documents(Expense, id) (remove_lease_documents generalised to any record kind, with discard_lease_in rewired to it), so a Document linked nowhere else becomes Unlinked and no Document or blob is deleted. A named test proves the Slice 3 criterion 'Deleting an Expense leaves its Documents in place, unlinked'. (6) A General Expense (no propertyId) is stored and returned with propertyId absent and is distinguishable in the yearly read model, so a later AnnualReport can put it only in the General section. A named test proves the data supports 'General expense appears only in the General section'. (7) New Tauri commands (list_expenses for a year, record_expense, edit_expense, and delete_expense, which makes the single delete_expense use-case call) are each a pub async fn using spawn_blocking and appear in build.rs COMMANDS, generate_handler! and capabilities. They take and return no path, return redacted id-free errors, and are mirrored in ui/src/ipc/contract.ts, with the command-list test updated. list_expenses returns the expenses newest first by date paid, the years that have expenses, and the yearly total, all computed in Rust (cash basis, by date paid). (8) An Expenses page in the sidebar shows the list newest first with a year picker and a total that are only displayed. It has a slide-over add/edit form (category from the seeded list, property/unit pickers, amount parsed by money.ts only, date, note), a simple in-page Yes / Cancel delete (no typed phrase, no window.confirm) and access to the expense's Documents through the shared DocumentsPanel. The UI does no money or date math. It follows design-guide.md and uses className styling, and Vitest screen tests cover list, year switch, add, edit, delete-confirm and a refusal. (9) The full g10 gate passes: check-pins, fmt, clippy -D warnings, cargo test --workspace --locked, npm ci, typecheck, test, build.",
+    "Add Expense record and its rules: A tested rentbook-core expenses module (aggregate, port, record/edit use cases with inv_e1_* tests, and the expenses_for_year query), built on a UnitLookup that now also answers unit_property and property_exists.",
+    "Add expense storage and migration 0012: Expenses are stored in table expenses_expense by migration 0012 and pass the shared contract suite in both the in-memory and SQLite units of work, with an upgrade-from-0011 test.",
+    "Add Expense as a Documents record kind: EntityKind::Expense works end to end in Documents (link, existence check through the read-only document_linking() accessor, Rust label, missing-record text), with documents() and its destructuring sites unchanged and no Expense row in the Documents filter bar.",
+    "Add Tauri commands for expenses: A core delete_expense use case on remove_record_documents, proven by a contract case on both units of work to leave an expense's Documents stored and Unlinked, and four registered expense commands (57 total) mirrored in ui/src/ipc/contract.ts, with src-tauri/tests/expenses_commands.rs proving the Rust-computed year, list order, total and unlink-on-delete.",
+    "Add the Expenses page: An Expenses sidebar page (ExpensesScreen with ExpenseForm) covered by Vitest tests for list, year switch, add, edit, delete-confirm and a refusal."
+  ],
+  "deferred": [
+    "The Vendor record, vendorId on Expense, INV-E2..E4, hide/unhide, vendor delete and the Vendors page are horizon 29 by the user's confirmed two-round split. (out of scope)",
+    "The AnnualReport itself (per-property sections plus a General section, income, write-offs, accountant export) is a later Slice 3 piece. This horizon only makes the data support it. (out of scope)",
+    "Adding, renaming or deleting expense categories waits for a Settings screen (decision 2026-12-18 and D24). (out of scope)",
+    "Expense totals on the Overview dashboard, the Cashflow metric and per-property expense summaries were not requested, and their consumers do not exist yet. (out of scope)",
+    "Splitting a General Expense across properties is never done (D21). The accountant splits it. (out of scope)",
+    "Recurring or scheduled expenses, mortgage principal and loan balances are excluded by the spec (mortgage = interest only). (out of scope)",
+    "A repairs board or work orders are excluded by D22. Repairs are Expense rows with category Repair plus Documents. (out of scope)",
+    "CSV/PDF export of expenses would come with the AnnualReport exports later. (out of scope)",
+    "An ExpenseRecorded event has no consumer yet (h3 'no consumer, no event' precedent). (out of scope)",
+    "Bulk expense actions (multi-select delete or edit) were not requested. (out of scope)",
+    "The remaining Slice 1 pieces (MAP rows 28–31) come after expenses and vendors (decision 2026-12-18). (out of scope)",
+    "Hand-checking in the running app (tauri:dev) is done by the user (g14, h16 decision). The agent never launches the app. (out of scope)",
+    "Expense drop-down in the Documents filter bar (RECORD_KINDS entry plus Rust record_rows for expenses) — gate 1 (asked for): excluded by the prerequisite constraint; expense documents are reached from the expense's own Documents panel this horizon",
+    "Property filter rolling up to that property's expenses on the Documents page — gate 2 (needed now): nothing in this horizon depends on it",
+    "Extracting DraftLeaseForm's private Field component into a shared module — gate 4 (not ceremony) for this horizon: ExpenseForm copies the small label pattern; extraction can come with the Vendors form in horizon 29",
+    "New expense-specific ErrorKinds (e.g. UnitNotOnProperty, NonPositiveExpense) — gate 2 (needed now): refusals map to existing Validation/Domain kinds with clear redacted text; add kinds only if the screen needs to react to them differently",
+    "Expense rows in export_import_round_trip.rs — gate 2 (needed now): the database is exported whole, so expenses travel without a format change; an extra fixture row is optional"
+  ],
+  "revision": 0
+}

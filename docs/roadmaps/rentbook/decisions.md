@@ -188,12 +188,17 @@
 - 2026-12-13 | horizon 27 | Per-tile Link…/Delete buttons and the Documents page's single-document link slide-over are removed; linking and deleting on that page act on the Selection or the preview
 - 2026-12-13 | horizon 27 | Bulk delete confirm is a simple in-page Yes / Cancel; all or nothing — one missing id refuses the whole batch; blobs removed after commit, best-effort
 - 2026-12-13 | horizon 27 | delete_documents takes document_ids: Vec<u64> (key documentIds), matching bulk_link_documents
-- 2026-12-14 | board setup | The app's local date comes from time (=0.3.55, local-offset feature) in src-tauri's LocalDateClock only; chrono is removed — supersedes the 2026-12-08 horizon 10 chrono line, because chrono is unmaintained (RUSTSEC-2026-0543, no safe upgrade) and time >=0.3.37 reads the offset with the thread-safe localtime_r, so it works in a multi-threaded process; UTC fallback still logged — user-decided on the setup-gaps card
+- 2026-12-14 | board setup | The app's local date comes from time (=0.3.55, local-offset feature) in src-tauri's LocalDateClock only; chrono is removed — supersedes the 2026-12-08 horizon 10 chrono line, because chrono is unmaintained
 - 2026-12-18 | vendors grilling | A Vendor is its own record for anyone the landlord pays (tradespeople, companies, bank, city, accountant): name required, plus phone, email, address, business number and note; no bank details — user-decided
 - 2026-12-18 | vendors grilling | The vendor on an Expense is optional; vendors stand alone, linked to no Tenant and no Property — user-decided
 - 2026-12-18 | vendors grilling | Vendor names are unique ignoring case; renaming changes the name everywhere — user-decided
-- 2026-12-18 | vendors grilling | A vendor an Expense names can only be hidden (left out of the pick list, page and totals kept, Show hidden + Unhide); a vendor no Expense names is deleted after a simple in-page Yes / Cancel — new destructive action, user-decided
+- 2026-12-18 | vendors grilling | A vendor an Expense names is only hidden (out of the pick list; page and totals kept; Show hidden + Unhide); an unused vendor is deleted after an in-page Yes / Cancel — new destructive action, user-decided
 - 2026-12-18 | vendors grilling | Expenses are editable in place and deleted after a simple in-page Yes / Cancel; deleting one leaves its Documents, only unlinked — new destructive action, user-decided
 - 2026-12-18 | vendors grilling | A Vendors page in the sidebar shows contact details, linked documents, and expenses with a total per calendar year by date paid; documents link to a vendor as a new EntityKind — user-decided
 - 2026-12-18 | vendors grilling | Expense categories start as the spec's seeded list; adding and renaming wait for a Settings screen — user-decided
 - 2026-12-18 | vendors grilling | Expenses and vendors are built next, before the remaining Slice 1 pieces (MAP rows 28–31) — user-decided
+- 2026-12-18 | horizon 28 | Expenses and Vendors are split into two horizons: expenses first (28), vendors next (29) — user-decided
+- 2026-12-18 | horizon 28 | Expenses accept linked Documents this horizon (EntityKind 'expense'); deleting one leaves its Documents unlinked — user-decided
+- 2026-12-18 | horizon 28 | Expenses get their own sidebar page, newest first, with a year picker; year list, default year and total come from Rust — user-decided
+- 2026-12-18 | horizon 28 | Expense amount above zero; date paid may be any date; note trimmed, at most 2000 chars; refusals reuse existing ErrorKinds — user-confirmed
+- 2026-12-18 | horizon 28 | No Expense filter on the Documents page and no property roll-up to expense receipts this horizon — user-confirmed

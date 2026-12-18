@@ -1,12 +1,18 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import type { ArrearsViewDto, BrowseDocumentsDto, ExportVaultDto, OverviewSummaryDto } from "../ipc/contract";
+import type {
+  ArrearsViewDto,
+  BrowseDocumentsDto,
+  ExpensesYearDto,
+  ExportVaultDto,
+  OverviewSummaryDto,
+} from "../ipc/contract";
 import type { Call, RawCall } from "../ipc/invoke";
 import { ShellScreen } from "./ShellScreen";
 
 afterEach(cleanup);
 
-const PAGES = ["Overview", "Properties", "Tenants", "Leases", "Arrears", "Documents", "Backup"];
+const PAGES = ["Overview", "Properties", "Tenants", "Leases", "Arrears", "Expenses", "Documents", "Backup"];
 
 const SUMMARY: OverviewSummaryDto = {
   monthlyRent: 250000,
@@ -45,6 +51,8 @@ const BROWSED: BrowseDocumentsDto = {
   typeCounts: { image: 0, pdf: 1, other: 0 },
 };
 
+const EXPENSES: ExpensesYearDto = { year: 2026, years: [2026], expenses: [], totalMinor: 0, currency: "ILS" };
+
 function callAnswering(lock: () => Promise<void>, exportVault: () => Promise<ExportVaultDto>) {
   return vi.fn((command: string) => {
     if (command === "lock") return lock();
@@ -52,6 +60,7 @@ function callAnswering(lock: () => Promise<void>, exportVault: () => Promise<Exp
     if (command === "get_overview_summary") return Promise.resolve(SUMMARY);
     if (command === "get_arrears") return Promise.resolve(ARREARS);
     if (command === "browse_documents") return Promise.resolve(BROWSED);
+    if (command === "list_expenses") return Promise.resolve(EXPENSES);
     if (command === "has_safety_copy") return Promise.resolve(false);
     return Promise.resolve([]);
   });
@@ -241,6 +250,15 @@ test("coming back to Properties after using '+ Add property' opens no panel by i
   fireEvent.click(navButton("Properties"));
   await screenHeading("Properties");
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("the Expenses page offers '+ Record expense' in the header, which opens the Record expense panel", async () => {
+  renderShell(() => new Promise(() => {}));
+  fireEvent.click(navButton("Expenses"));
+  expectActivePage("Expenses");
+  await screenHeading("Expenses");
+  fireEvent.click(screen.getByRole("button", { name: "+ Record expense" }));
+  expect(await screen.findByRole("dialog", { name: "Record expense" })).not.toBeNull();
 });
 
 test("the Tenants page offers '+ Add tenant' in the header, which opens the Add tenant panel", async () => {

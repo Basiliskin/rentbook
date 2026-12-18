@@ -255,11 +255,12 @@ fn attach_to_new_tenant(
     SqliteUnitOfWork::new(vault.connection_mut(), installation).run(
         |tx| {
             tx.tenants().insert(invented_tenant(1))?;
-            let (documents, properties, leases, tenants) = tx.documents();
+            let (documents, properties, leases, tenants, expenses) = tx.document_linking();
             let linked = RepositoryLinkedEntities {
                 properties,
                 leases,
                 tenants,
+                expenses,
             };
             let attached = attach_document(
                 documents,

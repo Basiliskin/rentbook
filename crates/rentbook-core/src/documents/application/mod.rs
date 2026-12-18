@@ -9,7 +9,7 @@ pub use linked_entities::{LinkedEntityLookup, RepositoryLinkedEntities};
 pub use ports::{DocumentFilter, DocumentRepository, DocumentRepositoryError, LinkedState};
 pub use use_cases::{
     attach_document, browse_documents, bulk_delete_documents, bulk_link_documents, delete_document,
-    link_document, list_documents, remove_lease_documents, rename_document, set_document_note,
+    link_document, list_documents, remove_record_documents, rename_document, set_document_note,
     unlink_document, AttachOutcome, AttachedDocument, DocumentBrowse, DocumentCounts,
     DocumentQuery, LinkChange,
 };

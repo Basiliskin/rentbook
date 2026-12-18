@@ -1,6 +1,7 @@
 //! Conversions between domain values and their stored column values.
 
 mod billing;
+mod expenses;
 mod leasing;
 
 use rentbook_core::shared::{Currency, DateRangeError, Money, MoneyError, RentPeriodError};
@@ -11,6 +12,7 @@ pub(crate) use billing::{
     allocation_kind_from_text, allocation_kind_text, entry_kind_from_text, entry_kind_text,
     StoredAllocationKind,
 };
+pub(crate) use expenses::{category_from_text, category_text};
 pub(crate) use leasing::{end_reason_from_text, end_reason_text, status_from_text, status_text};
 
 #[derive(Debug, Error)]
@@ -35,6 +37,8 @@ pub(crate) enum MappingError {
     UnknownEntryKind(String),
     #[error("unknown allocation kind {0:?}")]
     UnknownAllocationKind(String),
+    #[error("unknown expense category {0:?}")]
+    UnknownCategory(String),
     #[error("stored position {0} is negative")]
     NegativePosition(i64),
     #[error("stored {column} {value} is out of range")]

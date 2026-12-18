@@ -4,6 +4,7 @@ import type { Call, RawCall } from "../ipc/invoke";
 import { ArrearsScreen } from "./ArrearsScreen";
 import { BackupScreen, type BackupActions, type BackupFailure, type BackupTask, type ExportStatus } from "./BackupScreen";
 import { DocumentsScreen } from "./DocumentsScreen";
+import { ExpensesScreen } from "./ExpensesScreen";
 import { LeasesScreen } from "./LeasesScreen";
 import { OverviewScreen } from "./OverviewScreen";
 import { PageHeader } from "./PageHeader";
@@ -18,6 +19,7 @@ const PAGE_ACTIONS: Partial<Record<Page, string>> = {
   Properties: "+ Add property",
   Tenants: "+ Add tenant",
   Leases: "+ Draft lease",
+  Expenses: "+ Record expense",
 };
 
 interface ShellScreenProps {
@@ -160,6 +162,7 @@ export function ShellScreen({ call, callRaw, activationWarning, onLocked }: Shel
         {page === "Tenants" && <TenantsScreen call={call} callRaw={callRaw} openRequest={openRequest} />}
         {page === "Leases" && <LeasesScreen call={call} callRaw={callRaw} openRequest={openRequest} />}
         {page === "Arrears" && <ArrearsScreen call={call} />}
+        {page === "Expenses" && <ExpensesScreen call={call} callRaw={callRaw} openRequest={openRequest} />}
         {page === "Documents" && <DocumentsScreen call={call} callRaw={callRaw} />}
         {page === "Backup" && <BackupScreen call={call} actions={backupActions} />}
       </div>

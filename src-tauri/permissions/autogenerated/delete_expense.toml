@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-delete-expense"
+description = "Enables the delete_expense command without any pre-configured scope."
+commands.allow = ["delete_expense"]
+
+[[permission]]
+identifier = "deny-delete-expense"
+description = "Denies the delete_expense command without any pre-configured scope."
+commands.deny = ["delete_expense"]

@@ -56,3 +56,5 @@
 - 2026-12-13 | horizon 26 | completed | 7 phases: Rust record/type/linked filters + toolbar, multi-select tray, bulk Link dialog (bulk_link_documents), wide preview window
 - 2026-12-13 | horizon 27 | planned | Bulk delete, rename and note, Unlock restyle: 6 phases, gate pass (1 blocker + 2 major healed), one round (commands merged into rules phase, 7→6)
 - 2026-12-14 | horizon 27 | completed | 6 phases: bulk delete (delete_documents), tile buttons removed, note migration 0011, rename+note rules/commands, preview name/note editing, Unlock split restyle
+- 2026-12-18 | horizon 28 | planned | Expenses (record, store 0012, receipts, commands, page): 5 phases, gate pass (2 major healed), one round (lookup merged into expense step, 6→5)
+- 2026-12-18 | horizon 28 | completed | 5 phases: Expense core + INV-E1, migration 0012, expense document kind, 4 commands, Expenses page; 1 amendment, 0 overrides

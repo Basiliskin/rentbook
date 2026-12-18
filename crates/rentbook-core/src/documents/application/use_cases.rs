@@ -9,7 +9,7 @@ use crate::documents::domain::{
 use crate::leasing::application::LeaseRepository;
 use crate::properties::application::PropertyRepository;
 use crate::properties::domain::Property;
-use crate::shared::{DocumentId, LeaseId, PropertyId, UnitId};
+use crate::shared::{DocumentId, PropertyId, UnitId};
 
 use super::linked_entities::LinkedEntityLookup;
 use super::ports::{DocumentFilter, DocumentRepository, LinkedState};
@@ -241,7 +241,9 @@ fn rolled_up(
             None => Ok(BTreeSet::from([target])),
         },
         EntityKind::Unit => unit_branch(UnitId::from_raw(target.entity_id), leases),
-        EntityKind::Lease | EntityKind::Tenant => Ok(BTreeSet::from([target])),
+        EntityKind::Lease | EntityKind::Tenant | EntityKind::Expense => {
+            Ok(BTreeSet::from([target]))
+        }
     }
 }
 
@@ -374,15 +376,16 @@ pub fn bulk_delete_documents(
     Ok(released)
 }
 
-/// Run beside discarding a draft lease: every document filed under it is kept and only its links
-/// to the lease are removed, so one filed nowhere else becomes Unlinked.
-pub fn remove_lease_documents(
+/// Run beside removing a record (discarding a draft lease, deleting an expense): every document
+/// filed under it is kept and only its links to that record are removed, so one filed nowhere else
+/// becomes Unlinked.
+pub fn remove_record_documents(
     documents: &mut dyn DocumentRepository,
-    lease_id: LeaseId,
+    kind: EntityKind,
+    entity_id: u64,
 ) -> Result<(), AppError> {
-    let lease = lease_id.raw();
-    for mut document in documents.list_for(EntityKind::Lease, lease)? {
-        document.remove_links_to(EntityKind::Lease, lease);
+    for mut document in documents.list_for(kind, entity_id)? {
+        document.remove_links_to(kind, entity_id);
         documents.save(&document)?;
     }
     Ok(())
@@ -396,11 +399,13 @@ mod tests {
     use crate::application::{InMemoryUnitOfWork, UnitOfWorkTransaction};
     use crate::documents::application::RepositoryLinkedEntities;
     use crate::documents::domain::ViewableKind;
+    use crate::expenses::application::record_expense;
+    use crate::expenses::domain::{ExpenseCategory, ExpenseDetails};
     use crate::leasing::application::{add_tenant, LeaseRepository};
     use crate::leasing::domain::{Lease, NewLease, TenantDetails};
-    use crate::properties::application::{add_property, add_unit};
+    use crate::properties::application::{add_property, add_unit, RepositoryUnitLookup};
     use crate::properties::domain::{PropertyAddress, UnitSpecs};
-    use crate::shared::{Currency, DateRange, Money, TenantId, UnitId};
+    use crate::shared::{Currency, DateRange, ExpenseId, LeaseId, Money, TenantId, UnitId};
 
     const TODAY: Date = date!(2026 - 05 - 04);
     const SHARED: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -440,11 +445,12 @@ mod tests {
         file: DocumentFile,
         link: Option<DocumentLink>,
     ) -> Result<DocumentId, AppError> {
-        let (documents, properties, leases, tenants) = tx.documents();
+        let (documents, properties, leases, tenants, expenses) = tx.document_linking();
         let linked = RepositoryLinkedEntities {
             properties,
             leases,
             tenants,
+            expenses,
         };
         attach_document(documents, &linked, file, link, TODAY).map(|attached| attached.id)
     }
@@ -469,7 +475,8 @@ mod tests {
         uow.run(|tx| Ok((command(tx)?, Vec::<()>::new())), &[])
     }
 
-    /// Property 1 holds unit 1, property 2 has no units, tenant 1 rents unit 1 on draft lease 1.
+    /// Property 1 holds unit 1, property 2 has no units, tenant 1 rents unit 1 on draft lease 1,
+    /// and expense 1 was paid for unit 1.
     fn on_record() -> InMemoryUnitOfWork {
         let mut uow = InMemoryUnitOfWork::new();
         in_run(&mut uow, |tx| {
@@ -497,7 +504,21 @@ mod tests {
                 deposit: Money::new(0, ils, ils).unwrap(),
             })?;
             LeaseRepository::insert(tx, lease)?;
+            let (expenses, properties) = tx.expenses();
+            let expense = record_expense(
+                expenses,
+                &RepositoryUnitLookup(properties),
+                ExpenseDetails {
+                    property_id: Some(first),
+                    unit_id: Some(unit),
+                    category: ExpenseCategory::Repair,
+                    amount: Money::new(12_500, ils, ils).unwrap(),
+                    paid_on: date!(2026 - 06 - 05),
+                    note: None,
+                },
+            )?;
             assert_eq!((unit, tenant), (UnitId::from_raw(1), TenantId::from_raw(1)));
+            assert_eq!(expense, ExpenseId::from_raw(1));
             Ok(())
         })
         .unwrap();
@@ -512,6 +533,7 @@ mod tests {
             EntityKind::Unit,
             EntityKind::Lease,
             EntityKind::Tenant,
+            EntityKind::Expense,
         ] {
             let missing = link(kind, 9);
             let refused = in_run(&mut uow, |tx| attach(tx, file(SHARED, 10), missing));
@@ -606,7 +628,7 @@ mod tests {
 
         in_run(&mut uow, |tx| {
             LeaseRepository::remove(tx, lease)?;
-            remove_lease_documents(tx.documents().0, lease)
+            remove_record_documents(tx.documents().0, EntityKind::Lease, lease.raw())
         })
         .unwrap();
 
@@ -646,7 +668,7 @@ mod tests {
         let untouched = stored(&mut uow, on_other_lease);
 
         in_run(&mut uow, |tx| {
-            remove_lease_documents(tx.documents().0, LeaseId::from_raw(1))
+            remove_record_documents(tx.documents().0, EntityKind::Lease, 1)
         })
         .unwrap();
 
@@ -741,11 +763,12 @@ mod tests {
             ..file(SHARED, 10)
         };
         in_run(uow, |tx| {
-            let (documents, properties, leases, tenants) = tx.documents();
+            let (documents, properties, leases, tenants, expenses) = tx.document_linking();
             let linked = RepositoryLinkedEntities {
                 properties,
                 leases,
                 tenants,
+                expenses,
             };
             attach_document(documents, &linked, file, Some(link), today)
         })
@@ -811,11 +834,12 @@ mod tests {
         link: DocumentLink,
     ) -> Result<Document, AppError> {
         in_run(uow, |tx| {
-            let (documents, properties, leases, tenants) = tx.documents();
+            let (documents, properties, leases, tenants, expenses) = tx.document_linking();
             let linked = RepositoryLinkedEntities {
                 properties,
                 leases,
                 tenants,
+                expenses,
             };
             link_document(documents, &linked, id, link)
         })
@@ -1011,6 +1035,22 @@ mod tests {
         assert_eq!(
             browse_record(&mut tree.uow, link(EntityKind::Property, 2)),
             vec![tree.on_other_property_unit]
+        );
+    }
+
+    #[test]
+    fn property_filter_does_not_roll_up_to_an_expense_on_that_property() {
+        let mut uow = on_record();
+        let receipt = in_run(&mut uow, |tx| {
+            attach(tx, file(SHARED, 10), link(EntityKind::Expense, 1))
+        })
+        .unwrap();
+
+        assert!(browse_record(&mut uow, link(EntityKind::Property, 1)).is_empty());
+        assert!(browse_record(&mut uow, link(EntityKind::Unit, 1)).is_empty());
+        assert_eq!(
+            browse_record(&mut uow, link(EntityKind::Expense, 1)),
+            vec![receipt]
         );
     }
 

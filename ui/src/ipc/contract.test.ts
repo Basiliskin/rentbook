@@ -3,9 +3,11 @@ import libRs from "../../../src-tauri/src/lib.rs?raw";
 import errorRs from "../../../src-tauri/src/error.rs?raw";
 import sessionRs from "../../../src-tauri/src/session.rs?raw";
 import countriesRs from "../../../src-tauri/src/countries.rs?raw";
+import expensesRs from "../../../src-tauri/src/commands/expenses.rs?raw";
 import {
   COMMAND_ARG_KEYS,
   ERROR_KINDS,
+  EXPENSE_CATEGORIES,
   SUPPORTED_CURRENCIES,
 } from "./contract";
 import { SUPPORTED_COUNTRIES } from "./countries";
@@ -69,4 +71,12 @@ test("countries match SUPPORTED_COUNTRIES in countries.rs", () => {
   const codes = [...list[1].matchAll(/"(\w+)"/g)].map((m) => m[1]);
   expect(codes.length).toBeGreaterThan(0);
   expect(SUPPORTED_COUNTRIES.map((country) => country.code)).toEqual(codes);
+});
+
+test("expense categories match EXPENSE_CATEGORIES in commands/expenses.rs, in order", () => {
+  const list = expensesRs.match(/EXPENSE_CATEGORIES: \[&str; (\d+)\] = \[([^\]]*)\]/);
+  if (!list) throw new Error("EXPENSE_CATEGORIES not found in commands/expenses.rs");
+  const names = [...list[2].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  expect(names.length).toBe(Number(list[1]));
+  expect([...EXPENSE_CATEGORIES]).toEqual(names);
 });

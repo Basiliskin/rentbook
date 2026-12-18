@@ -9,13 +9,15 @@ use crate::billing::application::{
 use crate::billing::domain::{LeaseLedger, LeaseTracking};
 use crate::documents::application::{DocumentFilter, DocumentRepository, DocumentRepositoryError};
 use crate::documents::domain::{BlobAddress, Document, DocumentLink, EntityKind};
+use crate::expenses::application::{ExpenseRepository, ExpenseRepositoryError};
+use crate::expenses::domain::Expense;
 use crate::leasing::application::{
     LeaseRepository, LeaseRepositoryError, TenantRepository, TenantRepositoryError,
 };
 use crate::leasing::domain::{Lease, Tenant};
 use crate::properties::application::{PropertyRepository, PropertyRepositoryError};
 use crate::properties::domain::Property;
-use crate::shared::{DocumentId, LeaseId, Money, PropertyId, TenantId, UnitId};
+use crate::shared::{DocumentId, ExpenseId, LeaseId, Money, PropertyId, TenantId, UnitId};
 
 use super::error::AppError;
 
@@ -76,6 +78,22 @@ pub trait UnitOfWorkTransaction:
         &dyn LeaseRepository,
         &dyn TenantRepository,
     );
+
+    /// The expense store for writing beside the property store for reading, so recording an
+    /// expense can check a property and unit staged earlier in the same run (INV-E1).
+    fn expenses(&mut self) -> (&mut dyn ExpenseRepository, &dyn PropertyRepository);
+
+    /// The document store beside every store a document link can name, for reading, so linking
+    /// can check a record staged earlier in the same run.
+    fn document_linking(
+        &mut self,
+    ) -> (
+        &mut dyn DocumentRepository,
+        &dyn PropertyRepository,
+        &dyn LeaseRepository,
+        &dyn TenantRepository,
+        &dyn ExpenseRepository,
+    );
 }
 
 /// Holds the committed stores. Each `run` stages changes on top of them and swaps them in only
@@ -88,6 +106,7 @@ pub struct InMemoryUnitOfWork {
     properties: BTreeMap<PropertyId, Property>,
     tenants: BTreeMap<TenantId, Tenant>,
     documents: BTreeMap<DocumentId, Document>,
+    expenses: BTreeMap<ExpenseId, Expense>,
 }
 
 impl InMemoryUnitOfWork {
@@ -110,6 +129,7 @@ impl InMemoryUnitOfWork {
             properties: Stage::over(&self.properties),
             tenants: Stage::over(&self.tenants),
             documents: Stage::over(&self.documents),
+            expenses: Stage::over(&self.expenses),
         };
         let (value, events) = command(&mut transaction)?;
         for event in &events {
@@ -123,12 +143,14 @@ impl InMemoryUnitOfWork {
         let properties = transaction.properties.changes;
         let tenants = transaction.tenants.changes;
         let documents = transaction.documents.changes;
+        let expenses = transaction.expenses.changes;
         apply(&mut self.leases, leases);
         apply(&mut self.ledgers, ledgers);
         apply(&mut self.tracking, tracking);
         apply(&mut self.properties, properties);
         apply(&mut self.tenants, tenants);
         apply(&mut self.documents, documents);
+        apply(&mut self.expenses, expenses);
         Ok(value)
     }
 
@@ -159,6 +181,7 @@ pub struct Transaction<'a> {
     properties: Stage<'a, PropertyId, Property>,
     tenants: Stage<'a, TenantId, Tenant>,
     documents: Stage<'a, DocumentId, Document>,
+    expenses: Stage<'a, ExpenseId, Expense>,
 }
 
 impl Transaction<'_> {
@@ -213,6 +236,28 @@ impl UnitOfWorkTransaction for Transaction<'_> {
             &self.properties,
             &self.leases,
             &self.tenants,
+        )
+    }
+
+    fn expenses(&mut self) -> (&mut dyn ExpenseRepository, &dyn PropertyRepository) {
+        (&mut self.expenses, &self.properties)
+    }
+
+    fn document_linking(
+        &mut self,
+    ) -> (
+        &mut dyn DocumentRepository,
+        &dyn PropertyRepository,
+        &dyn LeaseRepository,
+        &dyn TenantRepository,
+        &dyn ExpenseRepository,
+    ) {
+        (
+            &mut self.documents,
+            &self.properties,
+            &self.leases,
+            &self.tenants,
+            &self.expenses,
         )
     }
 }
@@ -641,6 +686,32 @@ impl DocumentRepository for Stage<'_, DocumentId, Document> {
             .merged()
             .values()
             .any(|document| document.blob_address() == address))
+    }
+}
+
+impl ExpenseRepository for Stage<'_, ExpenseId, Expense> {
+    fn next_id(&self) -> Result<ExpenseId, ExpenseRepositoryError> {
+        Ok(ExpenseId::from_raw(after(
+            self.highest_key().map(|id| id.raw()),
+        )))
+    }
+
+    fn get(&self, id: ExpenseId) -> Result<Option<Expense>, ExpenseRepositoryError> {
+        Ok(Stage::get(self, id))
+    }
+
+    fn save(&mut self, expense: &Expense) -> Result<(), ExpenseRepositoryError> {
+        self.put(expense.id(), expense.clone());
+        Ok(())
+    }
+
+    fn remove(&mut self, id: ExpenseId) -> Result<(), ExpenseRepositoryError> {
+        self.changes.insert(id, None);
+        Ok(())
+    }
+
+    fn list(&self) -> Result<Vec<Expense>, ExpenseRepositoryError> {
+        Ok(self.values())
     }
 }
 

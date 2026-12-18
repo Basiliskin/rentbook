@@ -1,0 +1,54 @@
+.expenses {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  align-self: stretch;
+}
+
+.expenses-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.expenses-error {
+  color: var(--bad);
+}
+
+.expenses-bar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.expenses-bar label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  color: var(--ink-2);
+}
+
+.expenses-total {
+  margin: 0;
+  color: var(--ink-2);
+}
+
+.expenses-total strong {
+  color: var(--ink);
+}
+
+.expenses-note {
+  display: block;
+  color: var(--ink-3);
+  font-weight: normal;
+}
+
+.expenses-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}

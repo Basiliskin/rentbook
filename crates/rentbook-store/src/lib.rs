@@ -5,6 +5,7 @@
 //! `rentbook-vault` stays free of domain code.
 
 mod document_repository;
+mod expense_repository;
 mod lease_repository;
 mod lease_tracking_repository;
 mod ledger_repository;
@@ -15,6 +16,7 @@ mod tenant_repository;
 mod unit_of_work;
 
 pub use document_repository::SqliteDocumentRepository;
+pub use expense_repository::SqliteExpenseRepository;
 pub use lease_repository::SqliteLeaseRepository;
 pub use lease_tracking_repository::SqliteLeaseTrackingRepository;
 pub use ledger_repository::SqliteLeaseLedgerRepository;

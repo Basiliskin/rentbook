@@ -1,71 +1,65 @@
-# Next horizon brief — after horizon 26 (Documents filters, bulk link and preview)
+# Next horizon brief — after horizon 28 (Expenses)
 
-Written by horizon 26's PLAN run. Describes the next unstarted horizon.
+Written by horizon 28's PLAN run. Describes the next unstarted horizon: horizon 29, Vendors (user-confirmed second round).
 
-## Carried over from horizon 26
+## Carried over from horizon 28
 
-- Unlock split restyle (VERDICT.md variant B on branch prototype/login-documents-preview).
-- Bulk delete command + tray Delete with an in-page confirm (all or nothing; blobs removed after commit).
-- Remove per-tile Link…/Delete buttons and the page's single-document link slide-over.
-- Document rename and note (no backend yet).
+- Expense drop-down in the Documents filter bar (RECORD_KINDS entry plus Rust record_rows for expenses) — gate 1 (asked for): excluded by the prerequisite constraint; expense documents are reached from the expense's own Documents panel this horizon
+- Property filter rolling up to that property's expenses on the Documents page — gate 2 (needed now): nothing in this horizon depends on it
+- Extracting DraftLeaseForm's private Field component into a shared module — gate 4 (not ceremony) for this horizon: ExpenseForm copies the small label pattern; extraction can come with the Vendors form in horizon 29
+- New expense-specific ErrorKinds (e.g. UnitNotOnProperty, NonPositiveExpense) — gate 2 (needed now): refusals map to existing Validation/Domain kinds with clear redacted text; add kinds only if the screen needs to react to them differently
+- Expense rows in export_import_round_trip.rs — gate 2 (needed now): the database is exported whole, so expenses travel without a format change; an extra fixture row is optional
 
 ## Unknowns
 
-- Has the user run the owed hand checks in the running app for h23 (migration 0010 on a real vault, link existing), h24/h25 (export, import, restore, go back, delete; docs/backup-hand-check.md sections 1-8) and h26 (filters, selection, bulk link, preview)? If not, is it safe to put migration 0011 on a real vault when 0010 has never been run on one?
-- Should rename overwrite documents_document.original_name, or add a separate display name and keep the uploaded file's name? Which name do search, export and the one-Document-per-file merge rule (0010) use?
-- Should search also match the note once notes exist? The VERDICT says 'search (name or note)', but h26 limited search to the name only. If it should, does browse_documents need a schema change, and does the counts/AND-OR contract change?
-- What are the rules for a note and a rename: maximum length, an empty name refused, trimming, duplicate names allowed? Which DocumentsError and ErrorKind does each refusal map to?
-- How does an export taken before 0011 import into an 0011 vault, and how does an 0011 export behave in an older app? import.rs refuses schema_version above the supported one; is that rule enough, or do the export_v1_fixture and round-trip tests need a new fixture?
-- After h26, do the preview's 'Delete document…' and '+ Link to…' fully replace the per-tile Link…/Delete buttons and the page's single-document link slide-over? Does anything else, such as tests, keyboard access or DocumentPicker, still depend on them?
-- For bulk delete, what should happen when a selected Document's blob is shared or already missing? Do blobs released after commit match how delete_document_in works today?
-- Did the h26 phases land as planned, with the command count at 50 and INV-D14 to INV-D17 in place, or did a replan change the numbering or the filter contract that bulk delete and rename build on?
+- Did Horizon 28 land the shapes it planned? The vendor work builds directly on them: the UnitOfWorkTransaction::expenses() accessor, SqliteExpenseRepository, migration 0012 with table expenses_expense, expenses_for_year, ExpenseRowDto/ExpensesYearDto, EXPENSE_CATEGORIES, remove_record_documents(kind, id), BulkDeleteConfirm's optional question prop, and the command count of 57.
+- Should Vendor email (and phone) be validated? Tenant has a private is_plausible_email in crates/rentbook-core/src/leasing/domain/tenant.rs, but spec §6.3 sets no format rule for vendor contact fields or businessNumber.
+- What does 'unique ignoring case after trimming' (INV-E2) mean for non-ASCII names? Rust's std to_lowercase handles Unicode, but SQLite lower() and COLLATE NOCASE fold only ASCII, so a store-level unique index would not match the core rule.
+- When an unused vendor is deleted, what happens to the Documents linked to it? The vendors-grilling decisions say only that an expense delete leaves its Documents unlinked. They are silent for vendor delete.
+- Should the Vendors page's year list always include today's year (as list_expenses does), or only the years in which that vendor has expenses?
+- How should an Expense row label a vendor that has since been hidden: plain name, or name plus a 'hidden' marker? The name must come from Rust either way.
+- Does edit_expense need the stored vendorId to apply INV-E4? Keeping a hidden vendor already on the expense is allowed, but switching to a hidden vendor is refused.
 
-## Research before planning
+## Research
 
-- Read docs/roadmaps/rentbook/state.md and the horizon-26 roadmap under docs/roadmaps/rentbook/horizons. Confirm which h26 phases completed, any replans, the final command count and the last INV-D id used.
-- Run `git show prototype/login-documents-preview:ui/src/prototype/screens/VERDICT.md` and look at the prototype Unlock variant B and the preview's right column (rename and note) on that branch for visual reference only.
-- Read crates/rentbook-store/src/migrations/mod.rs, 0008_documents.sql and 0010_one_document_per_file.sql, and see how earlier migrations were tested on old vaults (documents_migration.rs, document_merge_migration.rs). That is the template for migration 0011.
-- Read crates/rentbook-vault/src/import.rs (the schema_version check near line 54) and crates/rentbook-store/tests/export_v1_fixture.rs and export_import_round_trip.rs to see what adding document columns does to backups.
-- Read delete_document_in and the bulk_link_documents command added in h26 in src-tauri/src/commands/documents.rs. Bulk delete should follow the same shape: one on_documents transaction, blobs removed after commit.
-- Check the decision at docs/roadmaps/rentbook/decisions.md:110 (owed hand checks are done by the user outside the horizons) and decide whether it still covers a migration stacked on an unchecked migration.
-- Read ui/src/App.test.tsx (the 'Unlock Rentbook' heading and 'Unlock' button queries) and ui/src/screens/UnlockScreen.test.tsx before restyling Unlock.
+- Read the finished Horizon 28 roadmap and state.md under docs/roadmaps/rentbook/ to confirm the final expense DTO, accessor, contract-suite and command names before planning against them.
+- Read spec v0.5 §6.3 (Vendor AR, INV-E2..E4) and the acceptance lines around 'docs/Rentbook — Personal Lease & Rent Manager.md' :616-619. Also read decisions.md lines 192-199 ('| vendors grilling |') and D27/D28. These bind the scope.
+- List every test that uses 'vendor' as the example of an unknown EntityKind, since each must move to another invented kind: crates/rentbook-core/src/documents/application/use_cases.rs:536, crates/rentbook-core/src/documents/domain/document.rs:478, crates/rentbook-store/tests/document_repository.rs:215, and src-tauri/tests/documents_commands.rs:334,339,730,813,914,916,1301,1760. Check that the new kind is not 'expense', which Horizon 28 makes real.
+- Trace every EntityKind exhaustive match and RepositoryLinkedEntities construction site that Horizon 28 touched for Expense (about 9 sites across core, the contract suite, store tests and src-tauri documents.rs). Adding Vendor repeats the same edits.
+- Check the migration chain after Horizon 28: MIGRATIONS length, the version-list asserts in crates/rentbook-store/tests/lease_repository.rs and ledger_repository.rs, and the upgrade-test template (document_note_migration.rs or Horizon 28's expense_migration.rs) for a 'from 0012' upgrade test.
+- Read TenantsScreen.tsx as the nearest model for a contact-details sidebar page with a SlideOver form and a DocumentsPanel, and read GLOSSARY.md 'Vendor' / 'Hidden vendor' for the _Avoid_ words (Supplier, contractor, payee, Archived, deleted, inactive vendor).
+- Check how ErrorKind and ERROR_KINDS are kept in sync (src-tauri/src/error.rs, ui/src/ipc/contract.ts, contract.test.ts) before deciding whether a duplicate name or a vendor in use needs its own kind.
 
 ## Decisions needed
 
-- Should rename change original_name in place or store a separate display name? This decides the shape of migration 0011 and what export carries.
-- Should notes be searchable? If so, search changes from name only to name or note in Rust, and the h26 search placeholder rule is replaced.
-- Should the next horizon add migration 0011 before the user has hand-checked 0010 and backup/restore in the running app, or wait for those checks?
-- Should bulk delete refuse the whole batch when one id is missing (all or nothing, as h26 assumed), or skip it?
-- Should the per-tile Link…/Delete buttons and the single-document link slide-over be removed in the same phase as bulk delete, or separately? The tile tests are rewritten either way.
-- Should the next horizon include the Unlock split restyle, or hold it back? It is UI only and unrelated to the documents work.
+- Where INV-E2 is enforced: a core-only check through a repository lookup by normalized name, or also a store column holding the normalized name with a UNIQUE index.
+- Migration shape: one new migration that creates the vendors table and adds a nullable expenses_expense.vendor_id column, or two migrations. Either way 0012 is not edited.
+- Whether deleting an unused vendor unlinks its Documents in the same run (via remove_record_documents(Vendor, id)) and keeps them stored, as expense delete does. This is a destructive-action detail that has no recorded decision yet.
+- How the UI learns whether Delete or Hide applies: Rust returns an inUse or deletable flag per vendor (the UI may not infer it), and delete_vendor refuses a vendor that is in use. Also whether that refusal gets its own ErrorKind.
+- Unit-of-work accessor shape: widen the Horizon 28 expenses() tuple to carry a VendorRepository, or add a separate vendors() accessor. Vendor stays inside the Expenses module per spec v0.5, so no cross-module port is needed.
+- Vendor contact validation: reuse the tenant email rule by moving it to the shared kernel, copy it, or apply no format rule.
+- How the Vendors page gets its per-vendor expenses and yearly totals: a vendor filter on expenses_for_year or a separate Rust query, with the year list and its default year computed in Rust.
+- Whether this horizon also adds the Documents filter-bar drop-downs for both Expense and Vendor (deferred from Horizon 28), or leaves both reachable only from each record's own Documents panel.
+- Whether to extract DraftLeaseForm's private Field component now that a third form (the vendor form) needs it (deferred from Horizon 28).
 
 ## Artifacts to inspect
 
+- docs/Rentbook — Personal Lease & Rent Manager.md
+- docs/roadmaps/rentbook/decisions.md
+- GLOSSARY.md
 - crates/rentbook-core/src/documents/domain/document.rs
+- crates/rentbook-core/src/documents/application/linked_entities.rs
 - crates/rentbook-core/src/documents/application/use_cases.rs
-- crates/rentbook-core/src/documents/domain/errors.rs
 - crates/rentbook-core/src/application/unit_of_work.rs
-- crates/rentbook-store/src/document_repository.rs
+- crates/rentbook-core/src/application/contract.rs
+- crates/rentbook-core/src/leasing/domain/tenant.rs
 - crates/rentbook-store/src/migrations/mod.rs
-- crates/rentbook-store/src/migrations/0010_one_document_per_file.sql
-- crates/rentbook-store/tests/export_v1_fixture.rs
-- crates/rentbook-store/tests/export_import_round_trip.rs
-- crates/rentbook-store/tests/unit_of_work_contract.rs
-- crates/rentbook-vault/src/import.rs
-- crates/rentbook-vault/src/snapshot.rs
+- crates/rentbook-store/tests/document_repository.rs
 - src-tauri/src/commands/documents.rs
 - src-tauri/tests/documents_commands.rs
-- src-tauri/tests/commands.rs
-- src-tauri/build.rs
-- src-tauri/capabilities/default.json
-- ui/src/ipc/contract.ts
-- ui/src/screens/DocumentsScreen.tsx
-- ui/src/screens/UnlockScreen.tsx
-- ui/src/styles/screens/unlock.css
-- ui/src/App.test.tsx
-- docs/backup-hand-check.md
-- docs/roadmaps/rentbook/decisions.md
+- ui/src/screens/TenantsScreen.tsx
+- ui/src/screens/DocumentFilterBar.tsx
 
 ## Recommended scope
 
-Keep it the same size as h23-h25, about 4 to 6 phases, and finish the Documents design h26 began instead of opening new areas. The natural core is the all-or-nothing bulk delete command with the tray's Delete and an in-page confirm, followed by removing the per-tile Link…/Delete buttons and the single-document link slide-over. Rename and note are the one piece that needs a schema change (migration 0011, export round trip, DTO key tests, possibly search). Plan them only after confirming the 0010 and backup/restore hand checks are done, or deliberately accepting that risk; otherwise defer them again. The Unlock split restyle is small and separate. It can fill a spare phase, but it should not push out the documents work. Change password and stray blob cleanup stay out unless the user asks for them.
+Horizon 29 should be the user-confirmed second Expenses-and-Vendors round and nothing more. It covers the Vendor aggregate in the Expenses module: name required; phone, email, address, business number and note optional; no bank details. It covers INV-E2 (unique names ignoring case after trimming), INV-E3 (hide-not-delete once any Expense names the vendor, and an in-page Yes / Cancel delete of an unused vendor) and INV-E4 (a hidden vendor is not pickable for a new or changed vendorId, but Expenses that already name it keep it). An optional vendorId reaches Expense through a new migration (nullable column), with an upgrade test from a 0012 vault. EntityKind::Vendor is added to Documents, and the existing tests that use 'vendor' as the unknown kind switch to another invented kind. Vendor commands are mirrored in contract.ts with the command counts bumped. A Vendors sidebar page shows contact details, its Documents panel, a Show hidden / Unhide control, and that vendor's expenses with a Rust-computed total per calendar year by date paid. The Expenses form gains a vendor picker fed only with non-hidden vendors from Rust. Expect a vertical slice of about Horizon 28's size (core, store and migration, documents kind, commands, page), so keep it to that slice. Settle the document fate on vendor delete and the INV-E2 enforcement point before phasing. Leave the Documents filter-bar drop-downs, Settings-managed categories, the AnnualReport and the remaining Slice 1 MAP rows 28-31 for later unless the user pulls the filter bar in explicitly.
