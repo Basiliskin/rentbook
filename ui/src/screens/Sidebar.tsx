@@ -1,4 +1,4 @@
-export const PAGES = ["Overview", "Properties", "Tenants", "Leases", "Arrears", "Expenses", "Documents", "Backup"] as const;
+export const PAGES = ["Overview", "Properties", "Tenants", "Leases", "Arrears", "Expenses", "Vendors", "Documents", "Backup"] as const;
 export type Page = (typeof PAGES)[number];
 
 const ICONS: Record<Page, string> = {
@@ -8,6 +8,7 @@ const ICONS: Record<Page, string> = {
   Leases: "▤",
   Arrears: "⚠",
   Expenses: "¤",
+  Vendors: "⚒",
   Documents: "▦",
   Backup: "⤓",
 };

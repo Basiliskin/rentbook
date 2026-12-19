@@ -8,6 +8,8 @@ pub mod contract;
 #[cfg(any(test, feature = "test-support"))]
 pub mod contract_expenses;
 #[cfg(any(test, feature = "test-support"))]
+pub mod contract_roll_up;
+#[cfg(any(test, feature = "test-support"))]
 pub mod contract_vendors;
 mod error;
 mod expense_removal;

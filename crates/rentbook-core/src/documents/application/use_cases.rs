@@ -1,3 +1,4 @@
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
 use time::Date;
@@ -6,10 +7,11 @@ use crate::application::AppError;
 use crate::documents::domain::{
     BlobAddress, Document, DocumentFile, DocumentLink, DocumentsError, EntityKind, FileType,
 };
+use crate::expenses::application::ExpenseRepository;
 use crate::leasing::application::LeaseRepository;
 use crate::properties::application::PropertyRepository;
 use crate::properties::domain::Property;
-use crate::shared::{DocumentId, PropertyId, UnitId};
+use crate::shared::{DocumentId, PropertyId, UnitId, VendorId};
 
 use super::linked_entities::LinkedEntityLookup;
 use super::ports::{DocumentFilter, DocumentRepository, LinkedState};
@@ -159,14 +161,16 @@ pub fn browse_documents(
     documents: &dyn DocumentRepository,
     properties: &dyn PropertyRepository,
     leases: &dyn LeaseRepository,
+    expenses: &dyn ExpenseRepository,
     query: DocumentQuery,
 ) -> Result<DocumentBrowse, AppError> {
     if query.linked == LinkedState::Unlinked && !query.records.is_empty() {
         return Err(DocumentsError::UnlinkedWithRecord.into());
     }
+    let reach = Reach::new(properties, leases, expenses)?;
     let mut groups: BTreeMap<EntityKind, Records> = BTreeMap::new();
     for record in query.records {
-        let rolled = rolled_up(record, properties, leases)?;
+        let rolled = reach.rolled_up(record)?;
         groups.entry(record.kind).or_default().extend(rolled);
     }
     let filter = DocumentFilter {
@@ -177,14 +181,13 @@ pub fn browse_documents(
     };
     Ok(DocumentBrowse {
         documents: documents.list_matching(&filter)?,
-        counts: count_documents(documents, properties, leases)?,
+        counts: count_documents(documents, &reach)?,
     })
 }
 
 fn count_documents(
     documents: &dyn DocumentRepository,
-    properties: &dyn PropertyRepository,
-    leases: &dyn LeaseRepository,
+    reach: &Reach,
 ) -> Result<DocumentCounts, AppError> {
     let mut linked: BTreeMap<DocumentLink, BTreeSet<DocumentId>> = BTreeMap::new();
     for (id, link) in documents.all_links()? {
@@ -200,8 +203,8 @@ fn count_documents(
     };
 
     let mut per_record = BTreeMap::new();
-    for property in properties.all()? {
-        let (tree, branches) = property_tree(&property, leases)?;
+    for property in reach.properties.all()? {
+        let (tree, branches) = reach.property_tree(&property)?;
         for (unit, branch) in branches {
             per_record.insert(unit, distinct(&branch));
         }
@@ -210,10 +213,11 @@ fn count_documents(
             distinct(&tree),
         );
     }
-    for record in linked.keys() {
-        if !per_record.contains_key(record) {
-            let count = distinct(&rolled_up(*record, properties, leases)?);
-            per_record.insert(*record, count);
+    let named_vendors = reach.expenses.naming_vendor.keys();
+    let vendors = named_vendors.map(|vendor| record(EntityKind::Vendor, vendor.raw()));
+    for record in vendors.chain(linked.keys().copied()) {
+        if let Entry::Vacant(slot) = per_record.entry(record) {
+            slot.insert(distinct(&reach.rolled_up(record)?));
         }
     }
 
@@ -230,47 +234,105 @@ fn count_documents(
     })
 }
 
-fn rolled_up(
-    target: DocumentLink,
-    properties: &dyn PropertyRepository,
-    leases: &dyn LeaseRepository,
-) -> Result<Records, AppError> {
-    match target.kind {
-        EntityKind::Property => match properties.get(PropertyId::from_raw(target.entity_id))? {
-            Some(property) => Ok(property_tree(&property, leases)?.0),
-            None => Ok(BTreeSet::from([target])),
-        },
-        EntityKind::Unit => unit_branch(UnitId::from_raw(target.entity_id), leases),
-        EntityKind::Lease | EntityKind::Tenant | EntityKind::Expense | EntityKind::Vendor => {
-            Ok(BTreeSet::from([target]))
-        }
-    }
-}
-
 type Records = BTreeSet<DocumentLink>;
 
-/// The records under a property, and each unit's own branch of them.
-fn property_tree(
-    property: &Property,
-    leases: &dyn LeaseRepository,
-) -> Result<(Records, Vec<(DocumentLink, Records)>), AppError> {
-    let mut tree = BTreeSet::from([record(EntityKind::Property, property.id().raw())]);
-    let mut branches = Vec::new();
-    for unit in property.units() {
-        let branch = unit_branch(unit.id(), leases)?;
-        tree.extend(branch.iter().copied());
-        branches.push((record(EntityKind::Unit, unit.id().raw()), branch));
-    }
-    Ok((tree, branches))
+/// The Expenses on file, read once per browse and indexed by what they are for and who was paid.
+#[derive(Default)]
+struct ExpenseIndex {
+    on_property: BTreeMap<PropertyId, Records>,
+    on_unit: BTreeMap<UnitId, Records>,
+    naming_vendor: BTreeMap<VendorId, Records>,
 }
 
-/// A unit with every lease ever drafted on it, ended and draft ones included.
-fn unit_branch(unit: UnitId, leases: &dyn LeaseRepository) -> Result<Records, AppError> {
-    let mut branch = BTreeSet::from([record(EntityKind::Unit, unit.raw())]);
-    for lease in leases.leases_on_unit(unit)? {
-        branch.insert(record(EntityKind::Lease, lease.id().raw()));
+impl ExpenseIndex {
+    fn new(expenses: &dyn ExpenseRepository) -> Result<Self, AppError> {
+        let mut index = Self::default();
+        for expense in expenses.list()? {
+            let entry = record(EntityKind::Expense, expense.id().raw());
+            if let Some(property) = expense.property_id() {
+                index.on_property.entry(property).or_default().insert(entry);
+            }
+            if let Some(unit) = expense.unit_id() {
+                index.on_unit.entry(unit).or_default().insert(entry);
+            }
+            if let Some(vendor) = expense.vendor_id() {
+                index.naming_vendor.entry(vendor).or_default().insert(entry);
+            }
+        }
+        Ok(index)
     }
-    Ok(branch)
+
+    fn of<K: Ord>(map: &BTreeMap<K, Records>, key: K) -> impl Iterator<Item = DocumentLink> + '_ {
+        map.get(&key).into_iter().flatten().copied()
+    }
+}
+
+/// Which records a ticked record reaches, shared by the filter and the counts (INV-D10, INV-D22).
+struct Reach<'a> {
+    properties: &'a dyn PropertyRepository,
+    leases: &'a dyn LeaseRepository,
+    expenses: ExpenseIndex,
+}
+
+impl<'a> Reach<'a> {
+    fn new(
+        properties: &'a dyn PropertyRepository,
+        leases: &'a dyn LeaseRepository,
+        expenses: &dyn ExpenseRepository,
+    ) -> Result<Self, AppError> {
+        Ok(Self {
+            properties,
+            leases,
+            expenses: ExpenseIndex::new(expenses)?,
+        })
+    }
+
+    fn rolled_up(&self, target: DocumentLink) -> Result<Records, AppError> {
+        let id = target.entity_id;
+        match target.kind {
+            EntityKind::Property => match self.properties.get(PropertyId::from_raw(id))? {
+                Some(property) => Ok(self.property_tree(&property)?.0),
+                None => Ok(BTreeSet::from([target])),
+            },
+            EntityKind::Unit => self.unit_branch(UnitId::from_raw(id)),
+            EntityKind::Vendor => {
+                let mut reached = BTreeSet::from([target]);
+                let paid = &self.expenses.naming_vendor;
+                reached.extend(ExpenseIndex::of(paid, VendorId::from_raw(id)));
+                Ok(reached)
+            }
+            EntityKind::Lease | EntityKind::Tenant | EntityKind::Expense => {
+                Ok(BTreeSet::from([target]))
+            }
+        }
+    }
+
+    /// The records under a property, and each unit's own branch of them.
+    fn property_tree(
+        &self,
+        property: &Property,
+    ) -> Result<(Records, Vec<(DocumentLink, Records)>), AppError> {
+        let mut tree = BTreeSet::from([record(EntityKind::Property, property.id().raw())]);
+        tree.extend(ExpenseIndex::of(&self.expenses.on_property, property.id()));
+        let mut branches = Vec::new();
+        for unit in property.units() {
+            let branch = self.unit_branch(unit.id())?;
+            tree.extend(branch.iter().copied());
+            branches.push((record(EntityKind::Unit, unit.id().raw()), branch));
+        }
+        Ok((tree, branches))
+    }
+
+    /// A unit with every lease ever drafted on it, ended and draft ones included, and every
+    /// Expense paid for it.
+    fn unit_branch(&self, unit: UnitId) -> Result<Records, AppError> {
+        let mut branch = BTreeSet::from([record(EntityKind::Unit, unit.raw())]);
+        for lease in self.leases.leases_on_unit(unit)? {
+            branch.insert(record(EntityKind::Lease, lease.id().raw()));
+        }
+        branch.extend(ExpenseIndex::of(&self.expenses.on_unit, unit));
+        Ok(branch)
+    }
 }
 
 fn record(kind: EntityKind, entity_id: u64) -> DocumentLink {
@@ -399,7 +461,7 @@ mod tests {
     use crate::application::{InMemoryUnitOfWork, UnitOfWorkTransaction};
     use crate::documents::application::RepositoryLinkedEntities;
     use crate::documents::domain::ViewableKind;
-    use crate::expenses::application::{add_vendor, record_expense};
+    use crate::expenses::application::{add_vendor, record_expense, set_vendor_hidden};
     use crate::expenses::domain::{ExpenseCategory, ExpenseDetails, VendorDetails};
     use crate::leasing::application::{add_tenant, LeaseRepository};
     use crate::leasing::domain::{Lease, NewLease, TenantDetails};
@@ -923,8 +985,8 @@ mod tests {
         query: DocumentQuery,
     ) -> Result<DocumentBrowse, AppError> {
         in_run(uow, |tx| {
-            let (documents, properties, leases, _) = tx.documents();
-            browse_documents(documents, properties, leases, query)
+            let (documents, properties, leases, _, expenses, _) = tx.document_linking();
+            browse_documents(documents, properties, leases, expenses, query)
         })
     }
 
@@ -1037,6 +1099,222 @@ mod tests {
         }
     }
 
+    struct Receipts {
+        on_unit_1: DocumentId,
+        on_property_1: DocumentId,
+        general: DocumentId,
+        on_unit_2: DocumentId,
+        on_unit_3: DocumentId,
+        on_unit_1_and_property_1: DocumentId,
+    }
+
+    fn paid(
+        tx: &mut dyn UnitOfWorkTransaction,
+        on: (Option<u64>, Option<u64>),
+        vendor: VendorId,
+    ) -> Result<DocumentLink, AppError> {
+        let (expenses, vendors, properties) = tx.expenses_and_vendors();
+        let ils = Currency::new("ILS").unwrap();
+        let id = record_expense(
+            expenses,
+            vendors,
+            &RepositoryUnitLookup(properties),
+            ExpenseDetails {
+                property_id: on.0.map(PropertyId::from_raw),
+                unit_id: on.1.map(UnitId::from_raw),
+                category: ExpenseCategory::Repair,
+                amount: Money::new(12_500, ils, ils).unwrap(),
+                paid_on: date!(2026 - 06 - 05),
+                note: None,
+                vendor_id: Some(vendor),
+            },
+        )?;
+        Ok(link(EntityKind::Expense, id.raw()))
+    }
+
+    /// On the tree: Invented Plumbing (vendor 1) is paid for expense 1 on unit 1, general
+    /// expense 3 and expense 5 on unit 3; Invented Roofing (vendor 2, hidden) for expense 2 on
+    /// property 1 as a whole and expense 4 on unit 2. Each expense has one receipt, and the
+    /// receipt of expense 1 is also filed under property 1.
+    fn with_receipts(tree: &mut Tree) -> Receipts {
+        let receipts = in_run(&mut tree.uow, |tx| {
+            let mut vendor = |name: &str| {
+                let details = VendorDetails {
+                    name: name.into(),
+                    ..VendorDetails::default()
+                };
+                add_vendor(tx.expenses_and_vendors().1, details)
+            };
+            let (plumbing, roofing) = (vendor("Invented Plumbing")?, vendor("Invented Roofing")?);
+            let expenses = [
+                paid(tx, (Some(1), Some(1)), plumbing)?,
+                paid(tx, (Some(1), None), roofing)?,
+                paid(tx, (None, None), plumbing)?,
+                paid(tx, (Some(1), Some(2)), roofing)?,
+                paid(tx, (Some(2), Some(3)), plumbing)?,
+            ];
+            set_vendor_hidden(tx.expenses_and_vendors().1, roofing, true)?;
+            let mut receipt = |n: u64, on: DocumentLink| attach(tx, named(10 + n, "bill.pdf"), on);
+            let [e1, e2, e3, e4, e5] = expenses;
+            let receipts = Receipts {
+                on_unit_1: receipt(1, e1)?,
+                on_property_1: receipt(2, e2)?,
+                general: receipt(3, e3)?,
+                on_unit_2: receipt(4, e4)?,
+                on_unit_3: receipt(5, e5)?,
+                on_unit_1_and_property_1: receipt(6, e1)?,
+            };
+            let (documents, ..) = tx.documents();
+            let id = receipts.on_unit_1_and_property_1;
+            let mut parts = documents.get(id)?.unwrap().into_parts();
+            parts.links.push(link(EntityKind::Property, 1));
+            documents.save(&Document::restore(parts))?;
+            Ok(receipts)
+        })
+        .unwrap();
+        tree.records
+            .extend((1..=5).map(|id| link(EntityKind::Expense, id)));
+        tree.records
+            .extend((1..=2).map(|id| link(EntityKind::Vendor, id)));
+        receipts
+    }
+
+    fn browse_records(uow: &mut InMemoryUnitOfWork, records: &[DocumentLink]) -> Vec<DocumentId> {
+        let query = DocumentQuery {
+            records: records.iter().copied().collect(),
+            ..DocumentQuery::default()
+        };
+        let mut listed = ids(&browse(uow, query).unwrap().documents);
+        listed.sort();
+        listed
+    }
+
+    fn sorted(mut ids: Vec<DocumentId>) -> Vec<DocumentId> {
+        ids.sort();
+        ids
+    }
+
+    #[test]
+    fn inv_d22_property_and_unit_reach_the_receipts_of_expenses_on_them() {
+        let mut tree = on_tree();
+        let r = with_receipts(&mut tree);
+        assert_eq!(
+            browse_records(&mut tree.uow, &[link(EntityKind::Property, 1)]),
+            sorted(vec![
+                tree.on_property,
+                tree.on_unit_and_its_lease,
+                tree.on_sibling_lease,
+                r.on_unit_1,
+                r.on_property_1,
+                r.on_unit_2,
+                r.on_unit_1_and_property_1,
+            ])
+        );
+        assert_eq!(
+            browse_records(&mut tree.uow, &[link(EntityKind::Unit, 1)]),
+            sorted(vec![
+                tree.on_unit_and_its_lease,
+                r.on_unit_1,
+                r.on_unit_1_and_property_1
+            ]),
+            "not the sibling unit's receipt, nor the one on the whole property"
+        );
+        assert_eq!(
+            browse_records(&mut tree.uow, &[link(EntityKind::Property, 2)]),
+            sorted(vec![tree.on_other_property_unit, r.on_unit_3])
+        );
+    }
+
+    #[test]
+    fn inv_d22_a_vendor_reaches_receipts_of_expenses_naming_it_hidden_or_not() {
+        let mut tree = on_tree();
+        let r = with_receipts(&mut tree);
+        assert_eq!(
+            browse_records(&mut tree.uow, &[link(EntityKind::Vendor, 1)]),
+            sorted(vec![
+                r.on_unit_1,
+                r.general,
+                r.on_unit_3,
+                r.on_unit_1_and_property_1
+            ])
+        );
+        assert_eq!(
+            browse_records(&mut tree.uow, &[link(EntityKind::Vendor, 2)]),
+            vec![r.on_property_1, r.on_unit_2],
+            "vendor 2 is hidden and still reaches its receipts"
+        );
+    }
+
+    #[test]
+    fn inv_d22_a_general_expense_receipt_is_in_no_property() {
+        let mut tree = on_tree();
+        let r = with_receipts(&mut tree);
+        for property in [1, 2] {
+            let listed = browse_records(&mut tree.uow, &[link(EntityKind::Property, property)]);
+            assert!(!listed.contains(&r.general), "property {property}");
+        }
+        assert_eq!(
+            browse_records(&mut tree.uow, &[link(EntityKind::Expense, 3)]),
+            vec![r.general]
+        );
+        assert!(browse_records(&mut tree.uow, &[link(EntityKind::Vendor, 1)]).contains(&r.general));
+    }
+
+    #[test]
+    fn inv_d22_an_expense_reaches_only_its_own_receipts() {
+        let mut tree = on_tree();
+        let r = with_receipts(&mut tree);
+        assert_eq!(
+            browse_records(&mut tree.uow, &[link(EntityKind::Expense, 1)]),
+            vec![r.on_unit_1, r.on_unit_1_and_property_1]
+        );
+        assert_eq!(
+            browse_records(&mut tree.uow, &[link(EntityKind::Expense, 2)]),
+            vec![r.on_property_1]
+        );
+    }
+
+    #[test]
+    fn inv_d22_property_and_vendor_narrow_and_two_vendors_widen() {
+        let mut tree = on_tree();
+        let r = with_receipts(&mut tree);
+        let property_and_vendor = [link(EntityKind::Property, 1), link(EntityKind::Vendor, 1)];
+        assert_eq!(
+            browse_records(&mut tree.uow, &property_and_vendor),
+            vec![r.on_unit_1, r.on_unit_1_and_property_1]
+        );
+        let both_vendors = [link(EntityKind::Vendor, 1), link(EntityKind::Vendor, 2)];
+        assert_eq!(
+            browse_records(&mut tree.uow, &both_vendors),
+            sorted(vec![
+                r.on_unit_1,
+                r.on_property_1,
+                r.general,
+                r.on_unit_2,
+                r.on_unit_3,
+                r.on_unit_1_and_property_1
+            ])
+        );
+    }
+
+    #[test]
+    fn inv_d22_counts_reach_receipts_once_and_without_a_direct_vendor_link() {
+        let mut tree = on_tree();
+        with_receipts(&mut tree);
+        let counts = browse(&mut tree.uow, DocumentQuery::default())
+            .unwrap()
+            .counts;
+        assert_eq!(counts.of(link(EntityKind::Property, 1)), 7);
+        assert_eq!(counts.of(link(EntityKind::Unit, 1)), 3);
+        assert_eq!(counts.of(link(EntityKind::Expense, 1)), 2);
+        assert_eq!(counts.of(link(EntityKind::Vendor, 1)), 4);
+        assert_eq!(
+            counts.of(link(EntityKind::Vendor, 2)),
+            2,
+            "no document is linked to vendor 2 itself"
+        );
+    }
+
     #[test]
     fn inv_d8_property_filter_rolls_up_units_and_leases() {
         let mut tree = on_tree();
@@ -1051,22 +1329,6 @@ mod tests {
         assert_eq!(
             browse_record(&mut tree.uow, link(EntityKind::Property, 2)),
             vec![tree.on_other_property_unit]
-        );
-    }
-
-    #[test]
-    fn property_filter_does_not_roll_up_to_an_expense_on_that_property() {
-        let mut uow = on_record();
-        let receipt = in_run(&mut uow, |tx| {
-            attach(tx, file(SHARED, 10), link(EntityKind::Expense, 1))
-        })
-        .unwrap();
-
-        assert!(browse_record(&mut uow, link(EntityKind::Property, 1)).is_empty());
-        assert!(browse_record(&mut uow, link(EntityKind::Unit, 1)).is_empty());
-        assert_eq!(
-            browse_record(&mut uow, link(EntityKind::Expense, 1)),
-            vec![receipt]
         );
     }
 
@@ -1095,6 +1357,7 @@ mod tests {
     #[test]
     fn inv_d10_counts_match_filter_results() {
         let mut tree = on_tree();
+        with_receipts(&mut tree);
         let counts = browse(&mut tree.uow, DocumentQuery::default())
             .unwrap()
             .counts;
@@ -1102,11 +1365,11 @@ mod tests {
             let listed = browse_record(&mut tree.uow, record).len();
             assert_eq!(counts.of(record), listed, "{record:?}");
         }
-        assert_eq!(counts.of(link(EntityKind::Property, 1)), 3);
+        assert_eq!(counts.of(link(EntityKind::Property, 1)), 7);
 
         let all = browse(&mut tree.uow, DocumentQuery::default()).unwrap();
         assert_eq!(counts.total, all.documents.len());
-        assert_eq!(counts.total, 6);
+        assert_eq!(counts.total, 12);
         let unlinked = browse(
             &mut tree.uow,
             DocumentQuery {
@@ -1173,6 +1436,8 @@ mod tests {
             EntityKind::Unit,
             EntityKind::Lease,
             EntityKind::Tenant,
+            EntityKind::Expense,
+            EntityKind::Vendor,
         ] {
             let refused = browse(
                 &mut tree.uow,

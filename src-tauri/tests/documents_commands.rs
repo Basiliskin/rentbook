@@ -6,8 +6,10 @@ use rentbook_app_lib::commands::documents::{
     attach_document_in, browse_documents_in, bulk_link_documents_in, delete_document_in,
     delete_documents_in, link_document_in, list_documents_in, read_upload, rename_document_in,
     set_document_note_in, unlink_document_in, view_document_in, AttachedDocumentDto,
-    BrowseDocumentsDto, BrowseFilterInput, DocumentDto, LinkChangeInput, RecordInput, Upload,
+    BrowseDocumentsDto, BrowseFilterInput, DocumentDto, LinkChangeInput, RecordInput, RecordRowDto,
+    Upload,
 };
+use rentbook_app_lib::commands::expenses::{record_expense_in, ExpenseInput};
 use rentbook_app_lib::commands::leases::{
     discard_lease_in, draft_lease_in, sign_lease_in, LeaseTerms,
 };
@@ -15,6 +17,9 @@ use rentbook_app_lib::commands::properties::{
     add_property_in, add_unit_in, AddressInput, UnitSpecsInput,
 };
 use rentbook_app_lib::commands::tenants::add_tenant_in;
+use rentbook_app_lib::commands::vendors::{
+    add_vendor_in, edit_vendor_in, set_vendor_hidden_in, VendorInput,
+};
 use rentbook_app_lib::error::{CommandError, ErrorKind};
 use rentbook_app_lib::session::Session;
 use rentbook_core::application::{AppError, UnitOfWorkTransaction};
@@ -982,6 +987,15 @@ struct Records {
     other_lease: u64,
     id_scan: u64,
     receipt: u64,
+    flat_a: u64,
+    repair: u64,
+    bank_fees: u64,
+    plumber: u64,
+    cleaner: u64,
+    repair_receipt: u64,
+    fees_receipt: u64,
+    plumber_quote: u64,
+    cleaner_invoice: u64,
 }
 
 fn property_on(session: &Session, street: &str) -> u64 {
@@ -1040,6 +1054,40 @@ fn lease_on(session: &Session, unit_id: u64, tenant: u64, start: &str, end: &str
     .unwrap()
 }
 
+fn vendor_named(session: &Session, name: &str) -> u64 {
+    add_vendor_in(
+        session,
+        VendorInput {
+            name: name.into(),
+            ..VendorInput::default()
+        },
+    )
+    .unwrap()
+}
+
+fn expense_paid(
+    session: &Session,
+    category: &str,
+    property_id: Option<u64>,
+    unit_id: Option<u64>,
+    paid_on: &str,
+    vendor_id: Option<u64>,
+) -> u64 {
+    record_expense_in(
+        session,
+        ExpenseInput {
+            category: category.into(),
+            property_id,
+            unit_id,
+            amount_minor: 38_000,
+            paid_on: paid_on.into(),
+            note: None,
+            vendor_id,
+        },
+    )
+    .unwrap()
+}
+
 fn file_on(profile: &Profile, kind: EntityKind, id: u64, name: &str) -> u64 {
     let bytes = format!("invented body of {name}");
     attach_document_in(&profile.session, upload(kind, id, name, bytes.as_bytes()))
@@ -1047,8 +1095,9 @@ fn file_on(profile: &Profile, kind: EntityKind, id: u64, name: &str) -> u64 {
         .document_id
 }
 
-/// Two properties with units and leases, a third with no units, two tenants, and one document
-/// on each kind of record plus one Unlinked.
+/// Two properties with units and leases, a third with no units, two tenants, an Expense on a
+/// unit naming a vendor, a General Expense naming a vendor that is then hidden, and one document
+/// on each record plus one Unlinked.
 fn filed_records(profile: &Profile) -> Records {
     let session = &profile.session;
     let ana = named_tenant(session, "Ana Invented");
@@ -1062,6 +1111,25 @@ fn filed_records(profile: &Profile) -> Records {
     let flat_a = unit_in(session, second_property, "Flat A");
     let ben_lease = lease_on(session, flat_a, ben, "2026-07-01", "2027-06-30");
     let empty_property = property_on(session, "Cedar Invented Rd");
+    let plumber = vendor_named(session, "Invented Plumbing");
+    let cleaner = vendor_named(session, "Invented Cleaning");
+    let repair = expense_paid(
+        session,
+        "Repair",
+        Some(second_property),
+        Some(flat_a),
+        "2026-05-04",
+        Some(plumber),
+    );
+    let bank_fees = expense_paid(
+        session,
+        "Bank fees",
+        None,
+        None,
+        "2026-02-01",
+        Some(cleaner),
+    );
+    set_vendor_hidden_in(session, cleaner, true).unwrap();
 
     Records {
         first_property,
@@ -1079,6 +1147,15 @@ fn filed_records(profile: &Profile) -> Records {
         receipt: attach_document_in(session, unlinked("receipt.png", b"invented receipt"))
             .unwrap()
             .document_id,
+        flat_a,
+        repair,
+        bank_fees,
+        plumber,
+        cleaner,
+        repair_receipt: file_on(profile, EntityKind::Expense, repair, "repair-receipt.pdf"),
+        fees_receipt: file_on(profile, EntityKind::Expense, bank_fees, "fees-receipt.pdf"),
+        plumber_quote: file_on(profile, EntityKind::Vendor, plumber, "plumber-quote.pdf"),
+        cleaner_invoice: file_on(profile, EntityKind::Vendor, cleaner, "cleaner-invoice.pdf"),
     }
 }
 
@@ -1206,7 +1283,7 @@ fn unlinked_only_lists_documents_on_no_record() {
 
     assert_eq!(ids_of(&found), vec![r.receipt]);
     assert_eq!(found.unlinked_count, 1);
-    assert_eq!(found.total_count, 6);
+    assert_eq!(found.total_count, 10);
 }
 
 #[test]
@@ -1240,10 +1317,16 @@ fn inv_d10_every_count_is_what_choosing_that_record_lists() {
     assert_eq!(count("unit", r.flat_one), 2);
     assert_eq!(count("lease", r.renewal), 0);
     assert_eq!(count("property", r.empty_property), 0);
+    assert_eq!(count("property", r.second_property), 2);
+    assert_eq!(count("unit", r.flat_a), 2);
+    assert_eq!(count("expense", r.repair), 1);
+    assert_eq!(count("expense", r.bank_fees), 1);
+    assert_eq!(count("vendor", r.plumber), 2);
+    assert_eq!(count("vendor", r.cleaner), 2);
 }
 
 #[test]
-fn records_nest_units_under_properties_and_leases_under_units_then_tenants() {
+fn records_nest_units_under_properties_and_leases_under_units_then_tenants_expenses_and_vendors() {
     let profile = open_profile();
     filed_records(&profile);
 
@@ -1291,6 +1374,20 @@ fn records_nest_units_under_properties_and_leases_under_units_then_tenants() {
             ("property", 0, "Cedar Invented Rd 4, Haifa", None),
             ("tenant", 0, "Ana Invented", None),
             ("tenant", 0, "Ben Invented", None),
+            (
+                "expense",
+                0,
+                "Repair — 2026-05-04 — 380.00 ILS",
+                Some("Birch Invented Rd 4, Haifa")
+            ),
+            (
+                "expense",
+                0,
+                "Bank fees — 2026-02-01 — 380.00 ILS",
+                Some("General")
+            ),
+            ("vendor", 0, "Invented Plumbing", None),
+            ("vendor", 0, "Invented Cleaning", None),
         ]
     );
 }
@@ -1365,7 +1462,13 @@ fn inv_d14_records_of_one_kind_widen_the_list_and_different_kinds_narrow_it() {
     .unwrap();
     assert_eq!(
         ids_of(&both_properties),
-        sorted(vec![r.deed, r.manual, r.signed_lease, r.other_lease])
+        sorted(vec![
+            r.deed,
+            r.manual,
+            r.signed_lease,
+            r.other_lease,
+            r.repair_receipt
+        ])
     );
 
     let property_and_tenant = browse(
@@ -1420,14 +1523,18 @@ fn inv_d15_the_type_filter_lists_only_ticked_types_and_counts_every_type() {
             r.signed_lease,
             r.other_lease,
             r.id_scan,
-            r.receipt
+            r.receipt,
+            r.repair_receipt,
+            r.fees_receipt,
+            r.plumber_quote,
+            r.cleaner_invoice
         ])
     );
 
     for result in [&images, &images_and_pdfs, &others] {
         assert_eq!(result.type_counts.image, 1);
         assert_eq!(result.type_counts.pdf, 1);
-        assert_eq!(result.type_counts.other, 6);
+        assert_eq!(result.type_counts.other, 10);
     }
     let type_of = |id: u64| {
         images_and_pdfs
@@ -1463,7 +1570,11 @@ fn inv_d16_linked_only_lists_filed_documents_and_unlinked_refuses_a_record() {
             r.manual,
             r.signed_lease,
             r.other_lease,
-            r.id_scan
+            r.id_scan,
+            r.repair_receipt,
+            r.fees_receipt,
+            r.plumber_quote,
+            r.cleaner_invoice
         ])
     );
 
@@ -1487,7 +1598,7 @@ fn a_record_that_is_not_on_file_lists_nothing() {
     let profile = open_profile();
     filed_records(&profile);
 
-    for kind in ["property", "unit", "lease", "tenant"] {
+    for kind in ["property", "unit", "lease", "tenant", "expense", "vendor"] {
         let found = browse(&profile, on(kind, 999)).unwrap();
         assert!(found.documents.is_empty(), "{kind}");
         assert!(!found.records.iter().any(|row| row.id == 999));
@@ -1520,7 +1631,15 @@ fn the_browse_result_has_the_keys_the_ui_reads() {
     assert_eq!(keys(&found["typeCounts"]), ["image", "other", "pdf"]);
     assert_eq!(
         keys(&found["records"][0]),
-        ["count", "depth", "id", "kind", "label", "parentLabel"]
+        [
+            "count",
+            "depth",
+            "hidden",
+            "id",
+            "kind",
+            "label",
+            "parentLabel"
+        ]
     );
     assert_eq!(
         keys(&found["documents"][0]),
@@ -1547,10 +1666,13 @@ fn the_browse_result_has_the_keys_the_ui_reads() {
         .iter()
         .map(|row| row["kind"].as_str().unwrap())
         .collect();
-    assert!(kinds
-        .iter()
-        .all(|kind| ["property", "unit", "lease", "tenant"].contains(kind)));
-    assert!(kinds.contains(&"lease") && kinds.contains(&"tenant"));
+    assert_eq!(
+        kinds
+            .iter()
+            .copied()
+            .collect::<std::collections::BTreeSet<_>>(),
+        ["expense", "lease", "property", "tenant", "unit", "vendor"].into()
+    );
 }
 
 fn link_labels(document: &DocumentDto) -> Vec<(&str, u64, &str)> {
@@ -1991,7 +2113,13 @@ fn an_expense_link_is_named_by_category_date_paid_and_amount() {
     assert_eq!(label, "Property tax — 2026-03-10 — 125.00 ILS");
 
     let browse = browse(&profile, every_file()).unwrap();
-    assert!(browse.records.iter().all(|row| row.kind != "expense"));
+    let row = browse
+        .records
+        .iter()
+        .find(|row| row.kind == "expense" && row.id == expense.raw())
+        .unwrap();
+    assert_eq!(row.label, *label);
+    assert_eq!(row.parent_label.as_deref(), Some("Invented St, Haifa"));
     assert_eq!(browse.documents[0].links[0].label, *label);
 
     on_the_store(&profile, |tx| Ok(tx.expenses().0.remove(expense)?));
@@ -2032,7 +2160,15 @@ fn a_vendor_link_is_named_by_the_vendor_name() {
     assert_eq!(listed[0].links[0].label, "Invented Plumbing");
 
     let browse = browse(&profile, every_file()).unwrap();
-    assert!(browse.records.iter().all(|row| row.kind != "vendor"));
+    let row = browse
+        .records
+        .iter()
+        .find(|row| row.kind == "vendor" && row.id == vendor.raw())
+        .unwrap();
+    assert_eq!(
+        (row.label.as_str(), row.hidden),
+        ("Invented Plumbing", false)
+    );
     assert_eq!(browse.documents[0].links[0].label, "Invented Plumbing");
 
     on_the_store(&profile, |tx| {
@@ -2049,4 +2185,147 @@ fn inv_d2_a_document_is_not_filed_under_a_vendor_never_added() {
     assert_eq!(kind(refused), ErrorKind::UnknownLinkedEntity);
     assert!(listed(&profile, "vendor", 9).is_empty());
     assert!(profile.blob_files().is_empty());
+}
+
+fn rows_of<'a>(browse: &'a BrowseDocumentsDto, kind: &str) -> Vec<&'a RecordRowDto> {
+    browse
+        .records
+        .iter()
+        .filter(|row| row.kind == kind)
+        .collect()
+}
+
+#[test]
+fn expense_rows_come_newest_paid_first_and_same_day_ones_by_id_descending() {
+    let profile = open_profile();
+    let session = &profile.session;
+    let property = property_on(session, "Alder Invented Rd");
+    let flat = unit_in(session, property, "Flat 1");
+    let march = expense_paid(session, "Repair", None, None, "2026-03-10", None);
+    let june = expense_paid(
+        session,
+        "Insurance",
+        Some(property),
+        None,
+        "2026-06-01",
+        None,
+    );
+    let january = expense_paid(session, "Accountant", None, None, "2026-01-15", None);
+    let april = expense_paid(
+        session,
+        "Other",
+        Some(property),
+        Some(flat),
+        "2026-04-20",
+        None,
+    );
+    let april_later_id = expense_paid(session, "Repair", None, None, "2026-04-20", None);
+
+    let found = browse(&profile, every_file()).unwrap();
+    let ids: Vec<u64> = rows_of(&found, "expense")
+        .iter()
+        .map(|row| row.id)
+        .collect();
+
+    assert_eq!(ids, [june, april_later_id, april, march, january]);
+    for row in rows_of(&found, "expense") {
+        assert_eq!(row.depth, 0);
+    }
+    let detail = |id: u64| {
+        rows_of(&found, "expense")
+            .into_iter()
+            .find(|row| row.id == id)
+            .unwrap()
+            .parent_label
+            .clone()
+    };
+    assert_eq!(detail(june).as_deref(), Some("Alder Invented Rd 4, Haifa"));
+    assert_eq!(detail(april).as_deref(), Some("Alder Invented Rd 4, Haifa"));
+    assert_eq!(detail(march).as_deref(), Some("General"));
+}
+
+#[test]
+fn vendor_rows_list_hidden_vendors_and_only_they_are_marked_hidden() {
+    let profile = open_profile();
+    let r = filed_records(&profile);
+
+    let found = browse(&profile, every_file()).unwrap();
+    let vendors: Vec<(u64, u8, &str, bool)> = rows_of(&found, "vendor")
+        .iter()
+        .map(|row| (row.id, row.depth, row.label.as_str(), row.hidden))
+        .collect();
+
+    assert_eq!(
+        vendors,
+        [
+            (r.plumber, 0, "Invented Plumbing", false),
+            (r.cleaner, 0, "Invented Cleaning", true),
+        ]
+    );
+    for kind in ["property", "unit", "lease", "tenant", "expense"] {
+        assert!(!rows_of(&found, kind).is_empty(), "{kind}");
+    }
+    assert!(found
+        .records
+        .iter()
+        .filter(|row| row.kind != "vendor")
+        .all(|row| !row.hidden));
+}
+
+#[test]
+fn a_renamed_vendor_row_shows_its_current_name() {
+    let profile = open_profile();
+    let r = filed_records(&profile);
+
+    edit_vendor_in(
+        &profile.session,
+        r.plumber,
+        VendorInput {
+            name: "Invented Pipes & Drains".into(),
+            ..VendorInput::default()
+        },
+    )
+    .unwrap();
+
+    let found = browse(&profile, every_file()).unwrap();
+    let row = rows_of(&found, "vendor")
+        .into_iter()
+        .find(|row| row.id == r.plumber)
+        .unwrap();
+    assert_eq!(row.label, "Invented Pipes & Drains");
+}
+
+#[test]
+fn inv_d22_browsing_a_property_or_unit_lists_the_receipts_of_expenses_on_it() {
+    let profile = open_profile();
+    let r = filed_records(&profile);
+
+    let property = browse(&profile, on("property", r.second_property)).unwrap();
+    assert_eq!(
+        ids_of(&property),
+        sorted(vec![r.other_lease, r.repair_receipt])
+    );
+    let unit = browse(&profile, on("unit", r.flat_a)).unwrap();
+    assert_eq!(ids_of(&unit), sorted(vec![r.other_lease, r.repair_receipt]));
+    let first = browse(&profile, on("property", r.first_property)).unwrap();
+    assert!(!ids_of(&first).contains(&r.repair_receipt));
+}
+
+#[test]
+fn inv_d22_browsing_a_vendor_lists_receipts_of_expenses_naming_it_hidden_or_not() {
+    let profile = open_profile();
+    let r = filed_records(&profile);
+
+    let plumber = browse(&profile, on("vendor", r.plumber)).unwrap();
+    assert_eq!(
+        ids_of(&plumber),
+        sorted(vec![r.plumber_quote, r.repair_receipt])
+    );
+    let hidden = browse(&profile, on("vendor", r.cleaner)).unwrap();
+    assert_eq!(
+        ids_of(&hidden),
+        sorted(vec![r.cleaner_invoice, r.fees_receipt])
+    );
+    let expense = browse(&profile, on("expense", r.bank_fees)).unwrap();
+    assert_eq!(ids_of(&expense), vec![r.fees_receipt]);
 }

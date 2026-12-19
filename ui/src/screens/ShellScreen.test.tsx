@@ -12,7 +12,7 @@ import { ShellScreen } from "./ShellScreen";
 
 afterEach(cleanup);
 
-const PAGES = ["Overview", "Properties", "Tenants", "Leases", "Arrears", "Expenses", "Documents", "Backup"];
+const PAGES = ["Overview", "Properties", "Tenants", "Leases", "Arrears", "Expenses", "Vendors", "Documents", "Backup"];
 
 const SUMMARY: OverviewSummaryDto = {
   monthlyRent: 250000,
@@ -259,6 +259,15 @@ test("the Expenses page offers '+ Record expense' in the header, which opens the
   await screenHeading("Expenses");
   fireEvent.click(screen.getByRole("button", { name: "+ Record expense" }));
   expect(await screen.findByRole("dialog", { name: "Record expense" })).not.toBeNull();
+});
+
+test("the Vendors page offers '+ Add vendor' in the header, which opens the Add vendor panel", async () => {
+  renderShell(() => new Promise(() => {}));
+  fireEvent.click(navButton("Vendors"));
+  expectActivePage("Vendors");
+  await screenHeading("Vendors");
+  fireEvent.click(screen.getByRole("button", { name: "+ Add vendor" }));
+  expect(await screen.findByRole("dialog", { name: "Add vendor" })).not.toBeNull();
 });
 
 test("the Tenants page offers '+ Add tenant' in the header, which opens the Add tenant panel", async () => {

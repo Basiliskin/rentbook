@@ -10,9 +10,11 @@ const CONTRACT: DocumentDto = { id: 12, originalName: "contract.pdf", size: 4096
 const BROWSED: BrowseDocumentsDto = {
   documents: [SCAN, CONTRACT],
   records: [
-    { kind: "property", id: 1, label: "Elm Row 4, Lakeside", depth: 0, count: 2, parentLabel: null },
-    { kind: "property", id: 5, label: "Birch Lane 9, Hillview", depth: 0, count: 0, parentLabel: null },
-    { kind: "tenant", id: 4, label: "Robin Ash", depth: 0, count: 1, parentLabel: null },
+    { kind: "property", id: 1, label: "Elm Row 4, Lakeside", depth: 0, count: 2, parentLabel: null, hidden: false },
+    { kind: "property", id: 5, label: "Birch Lane 9, Hillview", depth: 0, count: 0, parentLabel: null, hidden: false },
+    { kind: "tenant", id: 4, label: "Robin Ash", depth: 0, count: 1, parentLabel: null, hidden: false },
+    { kind: "expense", id: 31, label: "Repair — 2026-03-10 — 80.00 ILS", depth: 0, count: 0, parentLabel: "General", hidden: false },
+    { kind: "vendor", id: 42, label: "Old Glazing Works", depth: 0, count: 0, parentLabel: null, hidden: true },
   ],
   unlinkedCount: 0,
   totalCount: 2,
@@ -169,6 +171,28 @@ test("a drop with exactly one ticked tenant links the file to that tenant", asyn
 
   expect(headersOf(callRaw, 0).entityKind).toBe("tenant");
   expect(headersOf(callRaw, 0).entityId).toBe("4");
+});
+
+test.each([
+  ["Expense", /^Repair/, "expense", "31"],
+  ["Vendor", /^Old Glazing Works/, "vendor", "42"],
+] as const)("a drop and Add files with exactly one ticked %s link the file to it", async (kind, name, entityKind, entityId) => {
+  const call = fakeCall();
+  const callRaw = fakeCallRaw();
+  const page = await renderScreen(call, callRaw);
+  tick(kind, name);
+
+  await drop(page, [fakeFile("receipt.png")]);
+  await report();
+  await act(async () => {
+    fireEvent.change(screen.getByLabelText("Add files"), { target: { files: [fakeFile("invoice.png")] } });
+  });
+  await vi.waitFor(() => expect(callRaw).toHaveBeenCalledTimes(2));
+
+  for (const index of [0, 1]) {
+    expect(headersOf(callRaw, index).entityKind).toBe(entityKind);
+    expect(headersOf(callRaw, index).entityId).toBe(entityId);
+  }
 });
 
 test.each([

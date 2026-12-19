@@ -5,6 +5,7 @@ import {
   type ExpenseInput,
   type ExpenseRowDto,
   type PropertyDto,
+  type VendorChoiceDto,
 } from "../ipc/contract";
 import { formatAddress } from "./address";
 import { minorToInput, toMinorUnits } from "./money";
@@ -13,6 +14,7 @@ interface ExpenseFormProps {
   title: string;
   initial: ExpenseRowDto | null;
   properties: PropertyDto[];
+  vendorChoices: VendorChoiceDto[];
   currency: string;
   busy: boolean;
   onInvalid: (message: string) => void;
@@ -30,6 +32,7 @@ export function ExpenseForm({
   title,
   initial,
   properties,
+  vendorChoices,
   currency,
   busy,
   onInvalid,
@@ -42,6 +45,7 @@ export function ExpenseForm({
   const [amount, setAmount] = useState(initial ? minorToInput(initial.amountMinor) : "");
   const [paidOn, setPaidOn] = useState(initial?.paidOn ?? "");
   const [note, setNote] = useState(initial?.note ?? "");
+  const [vendorId, setVendorId] = useState(initial?.vendorId ?? null);
 
   const units = properties.find((property) => property.id === propertyId)?.units ?? [];
 
@@ -64,6 +68,7 @@ export function ExpenseForm({
       amountMinor,
       paidOn,
       note: note.trim() === "" ? null : note,
+      vendorId,
     });
   };
 
@@ -105,6 +110,17 @@ export function ExpenseForm({
           {units.map((unit) => (
             <option key={unit.id} value={unit.id}>
               {unit.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Vendor
+        <select value={textOf(vendorId)} onChange={(event) => setVendorId(chosenId(vendorChoices, event.target.value))}>
+          <option value="">No vendor</option>
+          {vendorChoices.map((vendor) => (
+            <option key={vendor.id} value={vendor.id}>
+              {vendor.hidden ? `${vendor.name} (hidden)` : vendor.name}
             </option>
           ))}
         </select>

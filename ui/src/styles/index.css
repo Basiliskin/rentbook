@@ -27,6 +27,7 @@
 @import "./screens/ledger.css";
 @import "./screens/arrears.css";
 @import "./screens/expenses.css";
+@import "./screens/vendors.css";
 @import "./screens/recovery.css";
 @import "./screens/shell.css";
 @import "./screens/overview.css";

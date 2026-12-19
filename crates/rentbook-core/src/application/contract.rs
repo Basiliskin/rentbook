@@ -36,6 +36,7 @@ use crate::shared::{
 use super::{AppError, EventHandler, UnitOfWorkTransaction};
 
 pub use super::contract_expenses::*;
+pub use super::contract_roll_up::*;
 pub use super::contract_vendors::*;
 
 /// A fresh unit of work plus read access to what it has committed.
@@ -125,6 +126,12 @@ macro_rules! unit_of_work_contract {
             inv_d18_a_missing_id_deletes_nothing,
             inv_d20_search_matches_name_or_note_ignoring_case,
             inv_d21_rename_and_note_are_checked_on_save_and_persist,
+            inv_d22_property_and_unit_reach_the_receipts_of_expenses_on_them,
+            inv_d22_a_vendor_reaches_receipts_of_expenses_naming_it_hidden_or_not,
+            inv_d22_a_general_expense_receipt_is_reached_only_by_itself_or_its_vendor,
+            inv_d22_an_expense_reaches_only_its_own_receipts,
+            inv_d22_ticks_narrow_across_property_and_vendor_and_widen_across_vendors,
+            inv_d22_every_count_is_what_ticking_that_record_lists,
             expenses_saved_and_removed_in_a_run_are_read_back_and_committed,
             failing_run_leaves_expenses_unchanged,
             expense_next_id_counts_removals_staged_in_the_same_run,
@@ -1454,9 +1461,9 @@ fn browsed<H: UnitOfWorkHarness>(
 ) -> Result<DocumentBrowse, AppError> {
     harness.run(
         |tx| {
-            let (documents, properties, leases, _) = tx.documents();
+            let (documents, properties, leases, _, expenses, _) = tx.document_linking();
             Ok((
-                browse_documents(documents, properties, leases, query)?,
+                browse_documents(documents, properties, leases, expenses, query)?,
                 no_events(),
             ))
         },

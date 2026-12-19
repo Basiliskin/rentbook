@@ -86,7 +86,7 @@ export function DocumentLinkDialog({ call, documents, records, onApplied, onClos
           type="search"
           autoComplete="off"
           autoFocus
-          placeholder="Search properties, units, leases and tenants"
+          placeholder="Search properties, units, leases, tenants, expenses and vendors"
           aria-label="Search records"
           value={searchText}
           onChange={(event) => setSearchText(event.currentTarget.value)}
@@ -113,6 +113,8 @@ export function DocumentLinkDialog({ call, documents, records, onApplied, onClos
                   >
                     <span className="document-link-dialog-box" aria-hidden="true" />
                     <span className="document-links-label">{record.label}</span>
+                    {record.depth === 0 && record.parentLabel && <small>{record.parentLabel}</small>}
+                    {record.hidden && <span className="pill pill-ended">hidden</span>}
                     {shown === "mixed" && <small>on {linked} of {total}</small>}
                     {change && <small className="document-link-dialog-staged">{change.link ? "will link" : "will unlink"}</small>}
                   </button>

@@ -11,11 +11,11 @@ const TENANT: DocumentLinkDto = { kind: "tenant", id: 6, label: "Ines Varga" };
 const OTHER_TENANT: DocumentLinkDto = { kind: "tenant", id: 7, label: "Teodor Blum" };
 
 const RECORDS: RecordRowDto[] = [
-  { ...PROPERTY, depth: 0, count: 0, parentLabel: null },
-  { ...UNIT, depth: 1, count: 2, parentLabel: "14 Larch Lane" },
-  { ...LEASE, depth: 2, count: 1, parentLabel: "Flat 3" },
-  { ...TENANT, depth: 0, count: 3, parentLabel: null },
-  { ...OTHER_TENANT, depth: 0, count: 0, parentLabel: null },
+  { ...PROPERTY, depth: 0, count: 0, parentLabel: null, hidden: false },
+  { ...UNIT, depth: 1, count: 2, parentLabel: "14 Larch Lane", hidden: false },
+  { ...LEASE, depth: 2, count: 1, parentLabel: "Flat 3", hidden: false },
+  { ...TENANT, depth: 0, count: 3, parentLabel: null, hidden: false },
+  { ...OTHER_TENANT, depth: 0, count: 0, parentLabel: null, hidden: false },
 ];
 
 function doc(id: number, links: DocumentLinkDto[]): DocumentDto {
@@ -176,12 +176,12 @@ test("Cancel closes without calling anything", () => {
 
 test("the record search ignores case and spaces, keeps same-named units under their own property, and says when nothing matches", () => {
   const records: RecordRowDto[] = [
-    { kind: "property", id: 1, label: "Elm Row 4, Lakeside", depth: 0, count: 0, parentLabel: null },
-    { kind: "unit", id: 2, label: "Flat 1", depth: 1, count: 0, parentLabel: "Elm Row 4, Lakeside" },
-    { kind: "lease", id: 3, label: "Flat 1 — Robin Ash", depth: 2, count: 0, parentLabel: "Flat 1" },
-    { kind: "unit", id: 5, label: "Attic", depth: 1, count: 0, parentLabel: "Elm Row 4, Lakeside" },
-    { kind: "property", id: 6, label: "Oak Lane 9, Hillview", depth: 0, count: 0, parentLabel: null },
-    { kind: "unit", id: 7, label: "Flat 1", depth: 1, count: 0, parentLabel: "Oak Lane 9, Hillview" },
+    { kind: "property", id: 1, label: "Elm Row 4, Lakeside", depth: 0, count: 0, parentLabel: null, hidden: false },
+    { kind: "unit", id: 2, label: "Flat 1", depth: 1, count: 0, parentLabel: "Elm Row 4, Lakeside", hidden: false },
+    { kind: "lease", id: 3, label: "Flat 1 — Robin Ash", depth: 2, count: 0, parentLabel: "Flat 1", hidden: false },
+    { kind: "unit", id: 5, label: "Attic", depth: 1, count: 0, parentLabel: "Elm Row 4, Lakeside", hidden: false },
+    { kind: "property", id: 6, label: "Oak Lane 9, Hillview", depth: 0, count: 0, parentLabel: null, hidden: false },
+    { kind: "unit", id: 7, label: "Flat 1", depth: 1, count: 0, parentLabel: "Oak Lane 9, Hillview", hidden: false },
   ];
   render(<DocumentLinkDialog call={vi.fn() as unknown as Call} documents={SELECTED} records={records} onApplied={vi.fn()} onClose={vi.fn()} />);
   const search = (text: string) =>
@@ -197,4 +197,64 @@ test("the record search ignores case and spaces, keeps same-named units under th
   search("birch");
   expect(screen.getByRole("status").textContent).toBe("No record matches “birch”.");
   expect(screen.queryByRole("list", { name: "Records" })).toBeNull();
+});
+
+const PROPERTY_REPAIR: RecordRowDto = { kind: "expense", id: 31, label: "Repair — 2026-03-10 — 80.00 ILS", depth: 0, count: 0, parentLabel: "14 Larch Lane", hidden: false };
+const GENERAL_REPAIR: RecordRowDto = { kind: "expense", id: 32, label: "Repair — 2026-03-10 — 80.00 ILS", depth: 0, count: 0, parentLabel: "General", hidden: false };
+const VISIBLE_VENDOR: RecordRowDto = { kind: "vendor", id: 41, label: "Invented Plumbing", depth: 0, count: 0, parentLabel: null, hidden: false };
+const HIDDEN_VENDOR: RecordRowDto = { kind: "vendor", id: 42, label: "Old Glazing Works", depth: 0, count: 0, parentLabel: null, hidden: true };
+
+function renderWithExpensesAndVendors() {
+  const call = vi.fn(() => Promise.resolve(undefined));
+  render(
+    <DocumentLinkDialog
+      call={call as unknown as Call}
+      documents={SELECTED}
+      records={[...RECORDS, PROPERTY_REPAIR, GENERAL_REPAIR, VISIBLE_VENDOR, HIDDEN_VENDOR]}
+      onApplied={vi.fn()}
+      onClose={vi.fn()}
+    />,
+  );
+  return call;
+}
+
+test("the search names expenses and vendors", () => {
+  renderDialog();
+
+  expect(screen.getByRole("searchbox", { name: "Search records" }).getAttribute("placeholder")).toBe(
+    "Search properties, units, leases, tenants, expenses and vendors",
+  );
+});
+
+test("an Expense row shows the detail Rust sent, so same-named Expenses can be told apart", () => {
+  renderWithExpensesAndVendors();
+
+  const repairs = screen.getAllByRole("checkbox").filter((box) => labelOf(box) === PROPERTY_REPAIR.label);
+  expect(repairs.map((box) => box.querySelector("small")?.textContent)).toEqual(["14 Larch Lane", "General"]);
+  expect(row("Flat 3").textContent).not.toContain("14 Larch Lane");
+});
+
+test("only a hidden Vendor row shows the hidden pill", () => {
+  renderWithExpensesAndVendors();
+
+  expect(row("Old Glazing Works").querySelector(".pill.pill-ended")?.textContent).toBe("hidden");
+  expect(row("Invented Plumbing").querySelector(".pill")).toBeNull();
+});
+
+test("Apply links a staged Expense and a staged hidden Vendor", async () => {
+  const call = renderWithExpensesAndVendors();
+
+  fireEvent.click(screen.getAllByRole("checkbox").filter((box) => labelOf(box) === GENERAL_REPAIR.label)[1]);
+  fireEvent.click(row("Old Glazing Works"));
+  await act(async () => {
+    fireEvent.click(applyButton());
+  });
+
+  expect(call).toHaveBeenCalledWith("bulk_link_documents", {
+    documentIds: [21, 22, 23],
+    changes: [
+      { kind: "expense", entityId: 32, link: true },
+      { kind: "vendor", entityId: 42, link: true },
+    ],
+  });
 });

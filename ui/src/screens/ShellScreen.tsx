@@ -14,12 +14,14 @@ import { goBackFailureMessage } from "./SafetyCopyCard";
 import type { SecretKind } from "./SecretFields";
 import { Sidebar, type Page } from "./Sidebar";
 import { TenantsScreen } from "./TenantsScreen";
+import { VendorsScreen } from "./VendorsScreen";
 
 const PAGE_ACTIONS: Partial<Record<Page, string>> = {
   Properties: "+ Add property",
   Tenants: "+ Add tenant",
   Leases: "+ Draft lease",
   Expenses: "+ Record expense",
+  Vendors: "+ Add vendor",
 };
 
 interface ShellScreenProps {
@@ -163,6 +165,7 @@ export function ShellScreen({ call, callRaw, activationWarning, onLocked }: Shel
         {page === "Leases" && <LeasesScreen call={call} callRaw={callRaw} openRequest={openRequest} />}
         {page === "Arrears" && <ArrearsScreen call={call} />}
         {page === "Expenses" && <ExpensesScreen call={call} callRaw={callRaw} openRequest={openRequest} />}
+        {page === "Vendors" && <VendorsScreen call={call} callRaw={callRaw} openRequest={openRequest} />}
         {page === "Documents" && <DocumentsScreen call={call} callRaw={callRaw} />}
         {page === "Backup" && <BackupScreen call={call} actions={backupActions} />}
       </div>

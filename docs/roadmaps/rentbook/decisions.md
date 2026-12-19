@@ -212,3 +212,6 @@
 - 2026-12-18 | horizon 29 | Vendor refusals reuse existing ErrorKinds (InvalidEmail, Validation, Domain); no new ErrorKind — user-confirmed
 - 2026-12-18 | horizon 29 | Before the first unlock with migration 0013, the user closes the app and copies the whole vault folder — user-confirmed
 - 2026-12-18 | horizon 29 | The h23–h25 owed hand checks stay open outside the horizons; planning does not wait for them — user-decided
+- 2026-12-19 | horizon 30 | Record filter roll-up now reaches Expense receipts: Property→its Units, their Leases and every Expense on it or its Units; Unit→its Leases and Expenses; Vendor→every Expense naming it, hidden included; Expense, Lease, Tenant none (INV-D22). Supersedes the h26 roll-up line and the h28 'no Expense filter' line — user-confirmed
+- 2026-12-19 | horizon 30 | Documents page Expense and Vendor rows are flat after Tenants; Expense rows newest paid first with the Property address or 'General' as detail; hidden Vendors listed with a Rust-set 'hidden' marker and stay linkable — user-confirmed
+- 2026-12-19 | horizon 30 | The Expense drop-down has no search for now; a long scrolling list is accepted — user-confirmed

@@ -278,7 +278,7 @@ test("a tile selected from the keyboard can be linked from the tray", async () =
   renderScreen([
     {
       ...browsed(DOCS),
-      records: [{ kind: "tenant", id: 9, label: "Odile Marsh", depth: 0, count: 0, parentLabel: null }],
+      records: [{ kind: "tenant", id: 9, label: "Odile Marsh", depth: 0, count: 0, parentLabel: null, hidden: false }],
     },
   ]);
   await shown();
@@ -296,7 +296,7 @@ test("a tile selected from the keyboard can be linked from the tray", async () =
 test("Link to… in the tray links the selected Documents in one call, reloads and keeps the selection", async () => {
   const withTenant: BrowseDocumentsDto = {
     ...browsed(DOCS),
-    records: [{ kind: "tenant", id: 9, label: "Odile Marsh", depth: 0, count: 0, parentLabel: null }],
+    records: [{ kind: "tenant", id: 9, label: "Odile Marsh", depth: 0, count: 0, parentLabel: null, hidden: false }],
   };
   const call = renderScreen([withTenant]);
   await shown();

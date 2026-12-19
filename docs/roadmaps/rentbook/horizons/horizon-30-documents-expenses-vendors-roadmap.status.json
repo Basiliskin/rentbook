@@ -1,0 +1,242 @@
+{
+  "roadmapFile": "docs/roadmaps/rentbook/horizons/horizon-30-documents-expenses-vendors-roadmap.json",
+  "roadmapTask": "Documents page catches up with Expenses and Vendors: Expense and Vendor drop-downs and Link to… rows, and a Rust roll-up so Property, Unit and Vendor reach Expense receipts.",
+  "createdAt": "2026-12-19T14:49:28Z",
+  "updatedAt": "2026-12-19T15:07:58Z",
+  "roadmapRevision": 0,
+  "phases": [
+    {
+      "phaseId": "add-expense-and-vendor-roll-up",
+      "status": "done",
+      "attempts": 1,
+      "baseRef": "56a12807090294b779ae6237e902577fb6b17d2e",
+      "baseDirty": true,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-19T14:49:28Z",
+      "notes": "Already dirty at start: docs/design-guide.md,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/horizons/horizon-29-vendors-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-29-vendors-roadmap.status.last_good.json,docs/roadmaps/rentbook/state.md,ui/src/screens/ExpenseForm.test.tsx,ui/src/screens/ExpenseForm.tsx,ui/src/screens/ExpensesScreen.test.tsx,ui/src/screens/ExpensesScreen.tsx,ui/src/screens/ShellScreen.test.tsx,ui/src/screens/ShellScreen.tsx,ui/src/screens/Sidebar.tsx,ui/src/screens/expenseFixture.ts,ui/src/styles/index.css,ui/src/styles/screens/expenses.css,docs/roadmaps/rentbook/horizons/horizon-30-documents-expenses-vendors-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-30-documents-expenses-vendors-roadmap.md,ui/src/screens/VendorForm.test.tsx,ui/src/screens/VendorForm.tsx,ui/src/screens/VendorsScreen.test.tsx,ui/src/screens/VendorsScreen.tsx,ui/src/styles/screens/vendors.css || Changed: crates/rentbook-core/src/documents/application/use_cases.rs, crates/rentbook-core/src/application/contract.rs, crates/rentbook-core/src/application/contract_roll_up.rs (new), crates/rentbook-core/src/application/mod.rs, src-tauri/src/commands/documents.rs. Roll-up moved into a Reach struct (properties, leases, an ExpenseIndex built from one expenses.list() per browse) shared by the filter and count_documents; Property/Unit reach Expenses on them, Vendor reaches Expenses naming it; counts cover every Vendor an Expense names. browse_documents takes expenses: &dyn ExpenseRepository; rolled_up/property_tree/unit_branch are Reach methods taking the prebuilt index rather than the repository, so list() runs once per call. Old negative test replaced by inv_d22_ tests in core (6) and in the new contract_roll_up.rs module (6 cases, registered in the contract.rs macro list, run on InMemory and SQLite), following the contract_expenses/contract_vendors split; inv_d10 and inv_d16 core tests extended to Expense and Vendor. src-tauri/tests/documents_commands.rs needed no change in this phase (63 pass).",
+      "unplannedFiles": [
+        "crates/rentbook-core/src/application/contract_roll_up.rs",
+        "crates/rentbook-core/src/application/mod.rs"
+      ],
+      "completedAt": "2026-12-19T14:57:12Z",
+      "gateRun": "check-pins: pass; fmt: pass; clippy: pass; cargo-test: pass; core-deps: pass; npm-ci: pass; ui-typecheck: pass; ui-test: pass; ui-build: pass",
+      "gradeResult": {
+        "phaseId": "add-expense-and-vendor-roll-up",
+        "dimensionScores": [
+          {
+            "dimensionId": "roll-up-reaches-expense-receipts",
+            "score": 10,
+            "pass": true,
+            "evidence": "Every arm and edge case tested in core and the contract suite (InMemory + SQLite); 18 inv_d22 runs pass; old negative test removed."
+          },
+          {
+            "dimensionId": "counts-equal-filter-for-new-kinds",
+            "score": 9,
+            "pass": true,
+            "evidence": "count_documents uses Reach only; inv_d10 covers Expense/Vendor; doc linked to Unit Expense and Property counts once; vendor 2 with no direct link counts 2. The literal 1-receipt case is not pinned."
+          },
+          {
+            "dimensionId": "and-across-kinds-still-holds",
+            "score": 10,
+            "pass": true,
+            "evidence": "P1+V1 narrows and V1+V2 widens, tested in core and on both contract adapters; inv_d16 loop includes Expense and Vendor."
+          },
+          {
+            "dimensionId": "core-layer-and-port-discipline",
+            "score": 10,
+            "pass": true,
+            "evidence": "One expenses.list() per browse through ExpenseIndex; no port, store or dependency change; src-tauri only passes expenses; callers use document_linking()."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "count_documents still calls leases_on_unit once per Unit on every browse (pre-existing N+1); fine at landlord scale.",
+        "answers": {
+          "rightProblem": "One Reach shared by filter and counts (INV-D10).",
+          "simplest": "Two private types, no new port, store change or dependency.",
+          "reliable": "Read-only, in-memory index per call; Entry::Vacant prevents double counting.",
+          "fitsRepo": "contract_roll_up.rs follows the contract_expenses/contract_vendors split."
+        },
+        "sizeChecks": [
+          {
+            "what": "ExpenseIndex in memory per browse",
+            "math": "~3 entries x 32 B x ~2,000 Expenses ~= 192 KB (estimate)",
+            "limit": "desktop process memory",
+            "ok": true
+          }
+        ],
+        "lessonsApplied": [
+          "L1 — not applicable"
+        ],
+        "evidence": [
+          "use_cases.rs diff",
+          "contract_roll_up.rs",
+          "gate-test.log 18 inv_d22 ok"
+        ]
+      }
+    },
+    {
+      "phaseId": "add-expense-and-vendor-record-rows",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-19T14:58:09Z",
+      "baseRef": "56a12807090294b779ae6237e902577fb6b17d2e",
+      "baseDirty": true,
+      "notes": "Already dirty at start: docs/design-guide.md,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/horizons/horizon-29-vendors-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-29-vendors-roadmap.status.last_good.json,docs/roadmaps/rentbook/state.md,ui/src/screens/ExpenseForm.test.tsx,ui/src/screens/ExpenseForm.tsx,ui/src/screens/ExpensesScreen.test.tsx,ui/src/screens/ExpensesScreen.tsx,ui/src/screens/ShellScreen.test.tsx,ui/src/screens/ShellScreen.tsx,ui/src/screens/Sidebar.tsx,ui/src/screens/expenseFixture.ts,ui/src/styles/index.css,ui/src/styles/screens/expenses.css,docs/roadmaps/rentbook/horizons/horizon-30-documents-expenses-vendors-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-30-documents-expenses-vendors-roadmap.md,ui/src/screens/VendorForm.test.tsx,ui/src/screens/VendorForm.tsx,ui/src/screens/VendorsScreen.test.tsx,ui/src/screens/VendorsScreen.tsx,ui/src/styles/screens/vendors.css,crates/rentbook-core/src/documents/application/use_cases.rs,crates/rentbook-core/src/application/contract.rs,crates/rentbook-core/src/application/contract_roll_up.rs,crates/rentbook-core/src/application/mod.rs,src-tauri/src/commands/documents.rs (phase-1 changes) || Changed: src-tauri/src/commands/documents.rs, src-tauri/tests/documents_commands.rs, ui/src/ipc/contract.ts, ui/src/screens/{DocumentsScreen,DocumentsScreen.upload,DocumentsScreen.selection,DocumentLinkDialog,PreviewWindow}.test.tsx. RecordRowDto gains hidden: bool (true only for a hidden Vendor, set by spreading the shared row builder); record_rows appends Expense rows (depth 0, expense_label, parent label the Property address or 'General', sorted by Reverse((paid_on, id)) on a cloned ref list so Records::load order is untouched) then Vendor rows (name, hidden included). filed_records gains a Unit Expense naming a visible Vendor and a General Expense naming a later-hidden Vendor, each with a Document; dependent assertions updated; old 'no expense/vendor rows' asserts flipped; new tests: ordering with same-day tie-break, vendor rows + hidden flag, renamed vendor label, two inv_d22_ command tests (68 pass). TS mirror hidden: boolean and 25 fixture literals updated. expenses.rs unchanged (expense_label already pub(super)).",
+      "completedAt": "2026-12-19T15:02:35Z",
+      "gateRun": [
+        {
+          "name": "check-pins",
+          "command": "scripts/check-pins.sh",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "fmt",
+          "command": "cargo fmt --all --check",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "core-deps",
+          "command": "cargo tree -p rentbook-core -e normal --depth 1",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "clippy",
+          "command": "cargo clippy --workspace --all-targets --locked -- -D warnings",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "cargo-test",
+          "command": "cargo test --workspace --locked",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "npm-ci",
+          "command": "npm ci --ignore-scripts --prefix ui",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "ui-typecheck",
+          "command": "npm --prefix ui run typecheck",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "ui-test",
+          "command": "npm --prefix ui test",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "ui-build",
+          "command": "npm --prefix ui run build",
+          "exit": 0,
+          "pass": true
+        }
+      ],
+      "gradeResult": {
+        "phaseId": "add-expense-and-vendor-record-rows",
+        "overallPass": true,
+        "scores": [
+          {
+            "dimensionId": "expense-rows-order-and-labels",
+            "score": 9,
+            "minScore": 8,
+            "evidence": "Old no-expense/vendor asserts flipped; ordering test with 5 out-of-order Expenses incl. same-day tie-break; Property, Unit and General details asserted; full kind order asserted; doc comment updated."
+          },
+          {
+            "dimensionId": "vendor-rows-and-hidden-flag",
+            "score": 10,
+            "minScore": 8,
+            "evidence": "pub hidden: bool; visible and hidden Vendor rows asserted; every other kind asserted present before checking all non-vendor rows are !hidden (the 10 over 9); rename test; keys test pins 'hidden'."
+          },
+          {
+            "dimensionId": "counts-on-new-rows-match-filter",
+            "score": 9,
+            "minScore": 7,
+            "evidence": "filed_records has Unit Expense, General Expense, visible and hidden Vendor, each with a Document; inv_d10 loops all rows plus explicit counts; two inv_d22_ command tests."
+          },
+          {
+            "dimensionId": "contract-mirror-and-fixtures",
+            "score": 9,
+            "minScore": 8,
+            "evidence": "contract.ts hidden: boolean (not optional); parentLabel/hidden counts match in all 5 files; no change to Document*/PreviewWindow/recordRefs sources."
+          }
+        ]
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "Expense parent_label silently becomes None if its Property id is missing from the address map (unreachable under foreign keys, untested); the Expense list grows with history (~620 KB response at 3,000 Expenses).",
+        "sizeChecks": [
+          {
+            "what": "Expense+Vendor rows per browse_documents response",
+            "math": "~200 B x (3,000 Expenses + 100 Vendors, estimate) ~ 620 KB",
+            "limit": "in-memory Tauri IPC JSON, no hard limit near this",
+            "ok": true
+          }
+        ],
+        "simplerPath": ""
+      }
+    },
+    {
+      "phaseId": "show-expense-and-vendor-drop-downs",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-19T15:04:11Z",
+      "baseRef": "56a12807090294b779ae6237e902577fb6b17d2e",
+      "baseDirty": true,
+      "notes": "Already dirty at start: crates/rentbook-core/src/application/contract.rs,crates/rentbook-core/src/application/mod.rs,crates/rentbook-core/src/documents/application/use_cases.rs,docs/design-guide.md,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/horizons/horizon-29-vendors-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-29-vendors-roadmap.status.last_good.json,docs/roadmaps/rentbook/state.md,src-tauri/src/commands/documents.rs,src-tauri/tests/documents_commands.rs,ui/src/ipc/contract.ts,ui/src/screens/DocumentLinkDialog.test.tsx,ui/src/screens/DocumentsScreen.selection.test.tsx,ui/src/screens/DocumentsScreen.test.tsx,ui/src/screens/DocumentsScreen.upload.test.tsx,ui/src/screens/ExpenseForm.test.tsx,ui/src/screens/ExpenseForm.tsx,ui/src/screens/ExpensesScreen.test.tsx,ui/src/screens/ExpensesScreen.tsx,ui/src/screens/PreviewWindow.test.tsx,ui/src/screens/ShellScreen.test.tsx,ui/src/screens/ShellScreen.tsx,ui/src/screens/Sidebar.tsx,ui/src/screens/expenseFixture.ts,ui/src/styles/index.css,ui/src/styles/screens/expenses.css,crates/rentbook-core/src/application/contract_roll_up.rs,docs/roadmaps/rentbook/horizons/horizon-30-documents-expenses-vendors-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-30-documents-expenses-vendors-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-30-documents-expenses-vendors-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-30-documents-expenses-vendors-roadmap.status.last_good.json,ui/src/screens/VendorForm.test.tsx,ui/src/screens/VendorForm.tsx,ui/src/screens/VendorsScreen.test.tsx,ui/src/screens/VendorsScreen.tsx,ui/src/styles/screens/vendors.css || Changed: ui/src/screens/DocumentFilterBar.tsx, ui/src/screens/DocumentLinkDialog.tsx, ui/src/styles/screens/documents.css, and (already dirty from phase 2, edited again) ui/src/screens/{DocumentsScreen,DocumentLinkDialog,DocumentsScreen.upload}.test.tsx. RECORD_KINDS gains Expense and Vendor after Tenant; rollsUp boolean replaced by a note string (Property/Unit keep \"Includes everything under it.\", Vendor says \"Includes its Expenses.\", Expense none). Option and Link to… rows show <span class=\"pill pill-ended\">hidden</span> from row.hidden; Link to… shows parentLabel as a <small> for depth-0 rows (only Expense rows have one); placeholder names expenses and vendors; .doc-option-hidden margin in screens/documents.css. Tests: 4 new in DocumentsScreen.test.tsx, 4 in DocumentLinkDialog.test.tsx, a 2-case test.each in DocumentsScreen.upload.test.tsx (drop + Add files with one ticked Expense / Vendor). || Gate note: first full ui test run (in parallel with cargo test) failed the pre-existing, untouched test \"no more than four thumbnails load at the same time\" (timing flake); passed 5/5 isolated and 584/584 on a second full run.",
+      "unplannedFiles": [
+        "ui/src/screens/DocumentsScreen.upload.test.tsx"
+      ],
+      "completedAt": "2026-12-19T15:07:58Z",
+      "gateRun": "scripts/check-pins.sh; cargo fmt --all --check; cargo tree -p rentbook-core -e normal --depth 1; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; npm --prefix ui run typecheck; npm --prefix ui test; npm --prefix ui run build — all green",
+      "gradeResult": {
+        "phaseId": "show-expense-and-vendor-drop-downs",
+        "dimensionScores": [
+          {
+            "dimensionId": "expense-and-vendor-drop-downs-behave",
+            "score": 9,
+            "pass": true,
+            "evidence": "RECORD_KINDS adds expense/vendor after Tenant; tests assert order, rows and counts, combined payload, Unlinked disable+clear, drop/Add files target for one Expense/Vendor."
+          },
+          {
+            "dimensionId": "hidden-pill-and-link-dialog-rows",
+            "score": 9,
+            "pass": true,
+            "evidence": "Pill from row.hidden in drop-down and Link to…, presence/absence asserted in both; parentLabel detail shown for same-label Expenses; Apply payload asserted; placeholder updated and asserted."
+          },
+          {
+            "dimensionId": "ui-renders-only-what-rust-returns",
+            "score": 10,
+            "pass": true,
+            "evidence": "All greps clean; recordRefs.ts and DocumentsScreen.tsx untouched — no helper at all, only RECORD_KINDS entries and reads of row.hidden/parentLabel."
+          },
+          {
+            "dimensionId": "styling-and-wording",
+            "score": 9,
+            "pass": true,
+            "evidence": "No inline style; pill pill-ended reused; one .doc-option-hidden rule in screens/documents.css; no Avoid terms."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "The Expense drop-down lists every Expense ever recorded and has no search, so after years of receipts it becomes a long scroll (accepted for now by the horizon-30 decision).",
+        "sizeChecks": [],
+        "simplerPath": ""
+      }
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 use rentbook_core::application::{address_label, AppError, UnitOfWorkTransaction};
@@ -17,7 +18,7 @@ use rentbook_core::leasing::application::{LeaseRepository, TenantRepository};
 use rentbook_core::leasing::domain::{Lease, Tenant};
 use rentbook_core::properties::application::PropertyRepository;
 use rentbook_core::properties::domain::Property;
-use rentbook_core::shared::{DocumentId, TenantId, UnitId};
+use rentbook_core::shared::{DocumentId, PropertyId, TenantId, UnitId};
 use rentbook_store::SqliteUnitOfWork;
 use serde::{Deserialize, Serialize};
 use tauri::async_runtime::spawn_blocking;
@@ -85,7 +86,8 @@ pub struct TypeCountsDto {
 
 /// One row of the record filter. `depth` nests units under their property and leases under
 /// their unit; `count` is how many documents choosing this row lists. `parent_label` names the
-/// property a unit is in and the unit a lease is on.
+/// property a unit is in, the unit a lease is on, and the property an expense is on ('General'
+/// for an expense on none). `hidden` is true only for a hidden vendor.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecordRowDto {
@@ -95,6 +97,7 @@ pub struct RecordRowDto {
     pub depth: u8,
     pub count: usize,
     pub parent_label: Option<String>,
+    pub hidden: bool,
 }
 
 /// Which documents the Documents page lists. Ticked records of one kind widen the list and
@@ -390,7 +393,8 @@ pub fn browse_documents_in(
     session.with_store(|store, _| {
         on_documents(store, |tx| {
             let (documents, properties, leases, tenants, expenses, vendors) = tx.document_linking();
-            let browse = use_cases::browse_documents(documents, properties, leases, query)?;
+            let browse =
+                use_cases::browse_documents(documents, properties, leases, expenses, query)?;
             let records = Records::load(properties, leases, tenants, expenses, vendors)?;
             let labels = records.link_labels();
             Ok(BrowseDocumentsDto {
@@ -559,7 +563,7 @@ impl Records {
 }
 
 /// Each property, then its units, each followed by every lease ever drafted on it; then every
-/// tenant.
+/// tenant; then every expense, newest paid first; then every vendor, hidden ones included.
 fn record_rows(browse: &DocumentBrowse, records: &Records) -> Vec<RecordRowDto> {
     let names = records.tenant_names();
     let row = |kind: EntityKind, id: u64, label: String, depth: u8, parent_label: Option<&str>| {
@@ -573,6 +577,7 @@ fn record_rows(browse: &DocumentBrowse, records: &Records) -> Vec<RecordRowDto> 
                 entity_id: id,
             }),
             parent_label: parent_label.map(str::to_owned),
+            hidden: false,
         }
     };
 
@@ -609,6 +614,34 @@ fn record_rows(browse: &DocumentBrowse, records: &Records) -> Vec<RecordRowDto> 
     for tenant in &records.tenants {
         let label = tenant.display_name().to_owned();
         rows.push(row(EntityKind::Tenant, tenant.id().raw(), label, 0, None));
+    }
+    let addresses: BTreeMap<PropertyId, String> = records
+        .properties
+        .iter()
+        .map(|property| (property.id(), address_label(property.address())))
+        .collect();
+    let mut expenses: Vec<&Expense> = records.expenses.iter().collect();
+    expenses.sort_by_key(|expense| Reverse((expense.paid_on(), expense.id().raw())));
+    for expense in expenses {
+        let detail = match expense.property_id() {
+            Some(property) => addresses.get(&property).map(String::as_str),
+            None => Some("General"),
+        };
+        let label = expense_label(expense);
+        rows.push(row(
+            EntityKind::Expense,
+            expense.id().raw(),
+            label,
+            0,
+            detail,
+        ));
+    }
+    for vendor in &records.vendors {
+        let label = vendor.name().to_owned();
+        rows.push(RecordRowDto {
+            hidden: vendor.is_hidden(),
+            ..row(EntityKind::Vendor, vendor.id().raw(), label, 0, None)
+        });
     }
     rows
 }

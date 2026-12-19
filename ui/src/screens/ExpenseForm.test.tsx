@@ -1,11 +1,12 @@
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { EXPENSE_CATEGORIES } from "../ipc/contract";
-import { renderExpenses, ROOF, yearOf } from "./expenseFixture";
+import { BOILER, renderExpenses, ROOF, VISIBLE_CHOICES, yearOf } from "./expenseFixture";
 
 afterEach(cleanup);
 
-const listed = () => Promise.resolve(yearOf(2026, [ROOF], 45050));
+const listed = () => Promise.resolve(yearOf(2026, [ROOF, BOILER], 75050));
+const choices = (list = VISIBLE_CHOICES) => vi.fn(() => Promise.resolve(list));
 const form = (name: string) => screen.findByRole("form", { name });
 const field = (container: HTMLElement, label: string) =>
   within(container).getByLabelText(label) as HTMLInputElement & HTMLSelectElement;
@@ -43,6 +44,7 @@ test("records an expense for a unit with the amount in minor units and the date 
       amountMinor: 120050,
       paidOn: "2026-05-14",
       note: "yearly policy",
+      vendorId: null,
     },
   });
   expect(call).toHaveBeenLastCalledWith("list_expenses", { year: 2026 });
@@ -99,7 +101,7 @@ test("an amount that is not a plain number is caught before saving", async () =>
 
 test("edit opens prefilled and saves to the same expense", async () => {
   const editExpense = vi.fn(() => Promise.resolve());
-  renderExpenses(listed, { edit_expense: editExpense });
+  renderExpenses(listed, { edit_expense: editExpense, vendor_choices: choices() });
   fireEvent.click(await screen.findByRole("button", { name: "Edit expense Repair paid 2026-03-02" }));
   const edit = await form("Edit expense");
   expect(field(edit, "Amount (ILS)").value).toBe("450.50");
@@ -107,12 +109,21 @@ test("edit opens prefilled and saves to the same expense", async () => {
   expect(field(edit, "Category").value).toBe("Repair");
   expect(field(edit, "Note").value).toBe("roof leak");
   await vi.waitFor(() => expect(field(edit, "Unit").value).toBe("10"));
+  await vi.waitFor(() => expect(field(edit, "Vendor").value).toBe("3"));
   type(field(edit, "Amount (ILS)"), "500");
   fireEvent.click(within(edit).getByRole("button", { name: "Save expense" }));
   await vi.waitFor(() => expect(editExpense).toHaveBeenCalledOnce());
   expect(editExpense).toHaveBeenCalledWith({
     expenseId: 7,
-    details: { category: "Repair", propertyId: 1, unitId: 10, amountMinor: 50000, paidOn: "2026-03-02", note: "roof leak" },
+    details: {
+      category: "Repair",
+      propertyId: 1,
+      unitId: 10,
+      amountMinor: 50000,
+      paidOn: "2026-03-02",
+      note: "roof leak",
+      vendorId: 3,
+    },
   });
 });
 
@@ -122,4 +133,86 @@ test("closing the panel drops the input without asking", async () => {
   type(field(record, "Amount (ILS)"), "99");
   fireEvent.click(screen.getByRole("button", { name: "Close panel" }));
   expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+const BOILER_DETAILS = {
+  category: "Other",
+  propertyId: 1,
+  unitId: 10,
+  amountMinor: 30000,
+  paidOn: "2026-06-15",
+  note: "invented boiler service",
+};
+const HIDDEN_CHOICES = [...VISIBLE_CHOICES, { id: 5, name: "Made-up Heating", hidden: true }];
+
+async function openBoilerEdit(answers: Parameters<typeof renderExpenses>[1]) {
+  const call = renderExpenses(listed, answers);
+  fireEvent.click(await screen.findByRole("button", { name: "Edit expense Other paid 2026-06-15" }));
+  const edit = await form("Edit expense");
+  await vi.waitFor(() => expect(field(edit, "Vendor").options.length).toBe(4));
+  return { call, edit };
+}
+
+test("the vendor picker lists No vendor and exactly the vendors Rust returned for a new expense", async () => {
+  const vendorChoices = choices();
+  const { call, record } = await openRecordForm({ vendor_choices: vendorChoices });
+  await vi.waitFor(() => expect(field(record, "Vendor").options.length).toBe(3));
+  expect(optionLabels(field(record, "Vendor"))).toEqual(["No vendor", "Fictional Plumbing", "Invented Roofing"]);
+  expect(field(record, "Vendor").value).toBe("");
+  expect(call).toHaveBeenCalledWith("vendor_choices", { expenseId: null });
+});
+
+test("choosing a vendor for a new expense sends its id", async () => {
+  const recordExpense = vi.fn(() => Promise.resolve(9));
+  const { record } = await openRecordForm({ record_expense: recordExpense, vendor_choices: choices() });
+  await vi.waitFor(() => expect(field(record, "Vendor").options.length).toBe(3));
+  type(field(record, "Vendor"), "4");
+  type(field(record, "Amount (ILS)"), "80");
+  type(field(record, "Date paid"), "2026-01-31");
+  fireEvent.click(within(record).getByRole("button", { name: "Save expense" }));
+  await vi.waitFor(() => expect(recordExpense).toHaveBeenCalledOnce());
+  expect(recordExpense).toHaveBeenCalledWith({
+    details: {
+      category: "Repair",
+      propertyId: null,
+      unitId: null,
+      amountMinor: 8000,
+      paidOn: "2026-01-31",
+      note: null,
+      vendorId: 4,
+    },
+  });
+});
+
+test("editing an expense keeps its hidden vendor selected and sends it back unchanged", async () => {
+  const editExpense = vi.fn(() => Promise.resolve());
+  const vendorChoices = choices(HIDDEN_CHOICES);
+  const { call, edit } = await openBoilerEdit({ edit_expense: editExpense, vendor_choices: vendorChoices });
+  expect(call).toHaveBeenCalledWith("vendor_choices", { expenseId: 9 });
+  expect(field(edit, "Vendor").value).toBe("5");
+  expect(within(field(edit, "Vendor")).getByRole("option", { selected: true }).textContent).toBe(
+    "Made-up Heating (hidden)",
+  );
+  fireEvent.click(within(edit).getByRole("button", { name: "Save expense" }));
+  await vi.waitFor(() => expect(editExpense).toHaveBeenCalledOnce());
+  expect(editExpense).toHaveBeenCalledWith({ expenseId: 9, details: { ...BOILER_DETAILS, vendorId: 5 } });
+});
+
+test("choosing No vendor on an edit sends vendorId null", async () => {
+  const editExpense = vi.fn(() => Promise.resolve());
+  const { edit } = await openBoilerEdit({ edit_expense: editExpense, vendor_choices: choices(HIDDEN_CHOICES) });
+  type(field(edit, "Vendor"), "");
+  fireEvent.click(within(edit).getByRole("button", { name: "Save expense" }));
+  await vi.waitFor(() => expect(editExpense).toHaveBeenCalledOnce());
+  expect(editExpense).toHaveBeenCalledWith({ expenseId: 9, details: { ...BOILER_DETAILS, vendorId: null } });
+});
+
+test("a hidden-vendor refusal from Rust shows inside the panel", async () => {
+  const editExpense = vi.fn(() =>
+    Promise.reject({ kind: "Domain", message: "that vendor is hidden; unhide it to choose it" }),
+  );
+  const { edit } = await openBoilerEdit({ edit_expense: editExpense, vendor_choices: choices(HIDDEN_CHOICES) });
+  fireEvent.click(within(edit).getByRole("button", { name: "Save expense" }));
+  const alert = await within(screen.getByRole("dialog")).findByRole("alert");
+  expect(alert.textContent).toBe("that vendor is hidden; unhide it to choose it");
 });

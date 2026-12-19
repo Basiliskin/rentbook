@@ -1,0 +1,65 @@
+.vendors {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+  align-self: stretch;
+}
+
+.vendors-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.vendors-error {
+  color: var(--bad);
+}
+
+.vendors-show-hidden {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  color: var(--ink-2);
+}
+
+.vendors-hidden {
+  margin-left: 0.5rem;
+}
+
+.vendors-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.vendors-expenses {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.vendors-expenses-bar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.vendors-expenses-bar label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  color: var(--ink-2);
+}
+
+.vendors-expenses-total {
+  margin: 0;
+  color: var(--ink-2);
+}
+
+.vendors-expenses-total strong {
+  color: var(--ink);
+}

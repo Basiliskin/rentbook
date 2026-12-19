@@ -14,8 +14,8 @@ const CONTRACT: DocumentDto = { id: 12, originalName: "contract.pdf", size: 4096
 const SHEET: DocumentDto = { id: 13, originalName: "inventory.ods", size: 512, addedAt: "2026-11-04", viewableMime: null, fileType: "other", links: [], note: null };
 
 const RECORDS: BrowseDocumentsDto["records"] = [
-  { kind: "property", id: 1, label: "Elm Row 4, Lakeside", depth: 0, count: 1, parentLabel: null },
-  { kind: "tenant", id: 4, label: "Robin Ash", depth: 0, count: 1, parentLabel: null },
+  { kind: "property", id: 1, label: "Elm Row 4, Lakeside", depth: 0, count: 1, parentLabel: null, hidden: false },
+  { kind: "tenant", id: 4, label: "Robin Ash", depth: 0, count: 1, parentLabel: null, hidden: false },
 ];
 
 function browsedWith(...documents: DocumentDto[]): BrowseDocumentsDto {

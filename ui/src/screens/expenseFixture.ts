@@ -1,7 +1,7 @@
 import { render } from "@testing-library/react";
 import { createElement } from "react";
 import { vi } from "vitest";
-import type { CommandName, ExpenseRowDto, ExpensesYearDto, PropertyDto } from "../ipc/contract";
+import type { CommandName, ExpenseRowDto, ExpensesYearDto, PropertyDto, VendorChoiceDto } from "../ipc/contract";
 import type { Call } from "../ipc/invoke";
 import { ExpensesScreen } from "./ExpensesScreen";
 import { noRawCall, PROPERTY } from "./leaseFixture";
@@ -41,6 +41,23 @@ export const ACCOUNTANT: ExpenseRowDto = {
   vendorName: null,
   vendorHidden: null,
 };
+
+export const BOILER: ExpenseRowDto = {
+  ...ROOF,
+  id: 9,
+  category: "Other",
+  amountMinor: 30000,
+  paidOn: "2026-06-15",
+  note: "invented boiler service",
+  vendorId: 5,
+  vendorName: "Made-up Heating",
+  vendorHidden: true,
+};
+
+export const VISIBLE_CHOICES: VendorChoiceDto[] = [
+  { id: 4, name: "Fictional Plumbing", hidden: false },
+  { id: 3, name: "Invented Roofing", hidden: false },
+];
 
 export function yearOf(year: number, expenses: ExpenseRowDto[], totalMinor: number): ExpensesYearDto {
   return { year, years: [2026, 2025], expenses, totalMinor, currency: "ILS" };

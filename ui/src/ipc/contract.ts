@@ -265,8 +265,10 @@ export interface DocumentDto {
 }
 
 // records come in display order: each property (depth 0), its units (1), each unit's leases (2),
-// then tenants (0). A record's count is how many documents choosing it lists, ignoring the search.
-// parentLabel names a unit's property and a lease's unit; it is null on properties and tenants.
+// then tenants, expenses newest paid first, and vendors (all 0). A record's count is how many
+// documents choosing it lists, ignoring the search. parentLabel names a unit's property, a lease's
+// unit and an expense's property ("General" for none); it is null on properties, tenants and
+// vendors. hidden is true only on a hidden vendor.
 export interface RecordRowDto {
   kind: DocumentEntityKind;
   id: number;
@@ -274,6 +276,7 @@ export interface RecordRowDto {
   depth: number;
   count: number;
   parentLabel: string | null;
+  hidden: boolean;
 }
 
 // Counts of each type ignore the search and every filter.

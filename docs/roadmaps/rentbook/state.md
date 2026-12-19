@@ -59,3 +59,6 @@
 - 2026-12-18 | horizon 28 | planned | Expenses (record, store 0012, receipts, commands, page): 5 phases, gate pass (2 major healed), one round (lookup merged into expense step, 6→5)
 - 2026-12-18 | horizon 28 | completed | 5 phases: Expense core + INV-E1, migration 0012, expense document kind, 4 commands, Expenses page; 1 amendment, 0 overrides
 - 2026-12-18 | horizon 29 | planned | Vendors (record, store 0013, vendor document kind, vendor on Expense + INV-E3/E4, 7 commands, Vendors page, Expense picker): 7 phases, gate pass (1 major fixed in place), — see horizon-29 roadmap.md
+- 2026-12-19 | horizon 29 | completed | 7 phases, 0 amendments, 0 overrides
+- 2026-12-19 | horizon 30 | planned | Documents page catches up with Expenses and Vendors (roll-up INV-D22, Expense/Vendor rows with hidden flag, two drop-downs + Link to…): 3 phases, gate pass (1 minor fixed in place) — see horizon-30 roadmap.md
+- 2026-12-19 | horizon 30 | completed — 3 phases, 0 amendments, 0 overrides: Documents page Expense and Vendor drop-downs and Link to… rows, Rust roll-up to Expense receipts

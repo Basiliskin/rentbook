@@ -5,6 +5,7 @@ import {
   type ExpenseRowDto,
   type ExpensesYearDto,
   type PropertyDto,
+  type VendorChoiceDto,
 } from "../ipc/contract";
 import type { Call, RawCall } from "../ipc/invoke";
 import { BulkDeleteConfirm } from "./BulkDeleteConfirm";
@@ -24,6 +25,11 @@ type Panel =
   | { kind: "edit"; expense: ExpenseRowDto }
   | { kind: "documents"; expenseId: number };
 
+interface VendorChoices {
+  expenseId: number | null;
+  choices: VendorChoiceDto[];
+}
+
 export function ExpensesScreen({ call, callRaw, openRequest = 0 }: ExpensesScreenProps) {
   const [shown, setShown] = useState<ExpensesYearDto | null>(null);
   const [properties, setProperties] = useState<PropertyDto[]>([]);
@@ -32,6 +38,9 @@ export function ExpensesScreen({ call, callRaw, openRequest = 0 }: ExpensesScree
   const [refusal, setRefusal] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState<number | null>(null);
+  const [vendorChoices, setVendorChoices] = useState<VendorChoices | null>(null);
+
+  const formExpenseId = panel?.kind === "record" ? null : panel?.kind === "edit" ? panel.expense.id : undefined;
 
   const load = useCallback(
     async (year: number | null) => {
@@ -54,6 +63,18 @@ export function ExpensesScreen({ call, callRaw, openRequest = 0 }: ExpensesScree
     setRefusal(null);
     setPanel(next);
   }, []);
+
+  useEffect(() => {
+    if (formExpenseId === undefined) return;
+    let current = true;
+    call("vendor_choices", { expenseId: formExpenseId }).then(
+      (choices) => current && setVendorChoices({ expenseId: formExpenseId, choices }),
+      (failure) => current && setRefusal(errorMessage(failure)),
+    );
+    return () => {
+      current = false;
+    };
+  }, [call, formExpenseId]);
 
   useEffect(() => {
     if (openRequest > 0) openPanel({ kind: "record" });
@@ -102,6 +123,7 @@ export function ExpensesScreen({ call, callRaw, openRequest = 0 }: ExpensesScree
         title={title}
         initial={initial}
         properties={properties}
+        vendorChoices={vendorChoices?.expenseId === (initial?.id ?? null) ? vendorChoices.choices : []}
         currency={shown?.currency ?? ""}
         busy={busy}
         onInvalid={setRefusal}
@@ -150,6 +172,7 @@ export function ExpensesScreen({ call, callRaw, openRequest = 0 }: ExpensesScree
                     <th>Date paid</th>
                     <th>Category</th>
                     <th>Property</th>
+                    <th>Vendor</th>
                     <th className="num">Amount</th>
                     <th />
                   </tr>
@@ -236,6 +259,10 @@ function ExpenseRow({
         {expense.note && <small className="expenses-note">{expense.note}</small>}
       </td>
       <td className="muted">{placeOf(expense)}</td>
+      <td>
+        {expense.vendorName}
+        {expense.vendorHidden && <span className="pill pill-ended expenses-vendor-hidden">hidden</span>}
+      </td>
       <td className="num">{formatMinor(expense.amountMinor, currency)}</td>
       <td className="num">
         {confirming ? (

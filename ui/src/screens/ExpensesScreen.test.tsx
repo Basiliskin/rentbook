@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { ACCOUNTANT, renderExpenses, ROOF, yearOf } from "./expenseFixture";
+import { ACCOUNTANT, BOILER, renderExpenses, ROOF, yearOf } from "./expenseFixture";
 
 afterEach(cleanup);
 
@@ -24,7 +24,7 @@ test("a General Expense says General where the property would be", async () => {
   const [general, roof] = within(await table()).getAllByRole("row").slice(1);
   expect(within(general).getAllByRole("cell")[2].textContent).toBe("General");
   expect(within(roof).getAllByRole("cell")[2].textContent).toBe("Invented St 1, Haifa, IL — A");
-  expect(within(roof).getAllByRole("cell")[3].textContent).toBe("450.50 ILS");
+  expect(within(roof).getAllByRole("cell")[4].textContent).toBe("450.50 ILS");
 });
 
 test("choosing another year asks Rust for it and shows its total", async () => {
@@ -93,4 +93,16 @@ test("Documents opens the expense's documents", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Documents for expense Repair paid 2026-03-02" }));
   expect(screen.getByRole("dialog", { name: "Documents" })).not.toBeNull();
   await vi.waitFor(() => expect(listDocuments).toHaveBeenCalledWith({ kind: "expense", entityId: 7 }));
+});
+
+test("a row shows its vendor's name, and the hidden marker only for a hidden vendor", async () => {
+  renderExpenses(() => Promise.resolve(yearOf(2026, [ROOF, BOILER, ACCOUNTANT], 195050)));
+  const [roof, boiler, general] = within(await table())
+    .getAllByRole("row")
+    .slice(1)
+    .map((row) => within(row).getAllByRole("cell")[3]);
+  expect(roof.textContent).toBe("Invented Roofing");
+  expect(boiler.textContent).toBe("Made-up Heatinghidden");
+  expect(within(boiler).getByText("hidden").className).toContain("expenses-vendor-hidden");
+  expect(general.textContent).toBe("");
 });

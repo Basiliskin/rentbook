@@ -11,10 +11,10 @@ const SHEET: DocumentDto = { id: 13, originalName: "inventory.ods", size: 512, a
 const BROWSED: BrowseDocumentsDto = {
   documents: [SCAN, CONTRACT, SHEET],
   records: [
-    { kind: "property", id: 1, label: "Elm Row 4, Lakeside", depth: 0, count: 5, parentLabel: null },
-    { kind: "unit", id: 2, label: "Flat B", depth: 1, count: 3, parentLabel: "Elm Row 4, Lakeside" },
-    { kind: "lease", id: 3, label: "Flat B · Robin Ash", depth: 2, count: 1, parentLabel: "Flat B" },
-    { kind: "tenant", id: 4, label: "Robin Ash", depth: 0, count: 2, parentLabel: null },
+    { kind: "property", id: 1, label: "Elm Row 4, Lakeside", depth: 0, count: 5, parentLabel: null, hidden: false },
+    { kind: "unit", id: 2, label: "Flat B", depth: 1, count: 3, parentLabel: "Elm Row 4, Lakeside", hidden: false },
+    { kind: "lease", id: 3, label: "Flat B · Robin Ash", depth: 2, count: 1, parentLabel: "Flat B", hidden: false },
+    { kind: "tenant", id: 4, label: "Robin Ash", depth: 0, count: 2, parentLabel: null, hidden: false },
   ],
   unlinkedCount: 6,
   totalCount: 42,
@@ -145,9 +145,9 @@ test("the toolbar shows the counts and parent labels from the browse_documents a
 const SPREAD: BrowseDocumentsDto = {
   ...BROWSED,
   records: [
-    { kind: "property", id: 1, label: "Elm Row 4, Lakeside", depth: 0, count: 5, parentLabel: null },
-    { kind: "property", id: 7, label: "Birch Lane 9, Hillview", depth: 0, count: 2, parentLabel: null },
-    { kind: "tenant", id: 4, label: "Robin Ash", depth: 0, count: 2, parentLabel: null },
+    { kind: "property", id: 1, label: "Elm Row 4, Lakeside", depth: 0, count: 5, parentLabel: null, hidden: false },
+    { kind: "property", id: 7, label: "Birch Lane 9, Hillview", depth: 0, count: 2, parentLabel: null, hidden: false },
+    { kind: "tenant", id: 4, label: "Robin Ash", depth: 0, count: 2, parentLabel: null, hidden: false },
   ],
 };
 
@@ -214,6 +214,93 @@ test("choosing Unlinked clears and disables the record drop-downs and never send
   fireEvent.click(linkedButton("All"));
   expect(dropdown("Tenant").disabled).toBe(false);
   expect(option("Tenant", /^Robin Ash/).checked).toBe(false);
+});
+
+const WITH_EXPENSES_AND_VENDORS: BrowseDocumentsDto = {
+  ...BROWSED,
+  records: [
+    ...BROWSED.records,
+    { kind: "expense", id: 31, label: "Repair — 2026-03-10 — 80.00 ILS", depth: 0, count: 2, parentLabel: "Elm Row 4, Lakeside", hidden: false },
+    { kind: "expense", id: 32, label: "Insurance — 2026-02-01 — 120.00 ILS", depth: 0, count: 1, parentLabel: "General", hidden: false },
+    { kind: "vendor", id: 41, label: "Invented Plumbing", depth: 0, count: 4, parentLabel: null, hidden: false },
+    { kind: "vendor", id: 42, label: "Old Glazing Works", depth: 0, count: 7, parentLabel: null, hidden: true },
+  ],
+};
+
+function renderWithExpensesAndVendors() {
+  const call = fakeCall({ browse_documents: () => Promise.resolve(WITH_EXPENSES_AND_VENDORS) });
+  renderScreen(call);
+  return call;
+}
+
+const optionTexts = (kind: string) =>
+  within(openDropdown(kind))
+    .getAllByRole("checkbox")
+    .map((box) => box.closest("label")?.textContent);
+
+test("the Expense and Vendor drop-downs follow Tenant and list the rows and counts Rust sent", async () => {
+  renderWithExpensesAndVendors();
+  await screen.findByText("boiler-scan.png");
+
+  const kinds = screen
+    .getAllByRole("button", { expanded: false })
+    .map((button) => button.textContent)
+    .filter((text) => ["Property", "Unit", "Lease", "Tenant", "Expense", "Vendor", "Type"].includes(text ?? ""));
+  expect(kinds).toEqual(["Property", "Unit", "Lease", "Tenant", "Expense", "Vendor", "Type"]);
+  expect(optionTexts("Expense")).toEqual([
+    "Repair — 2026-03-10 — 80.00 ILSElm Row 4, Lakeside2",
+    "Insurance — 2026-02-01 — 120.00 ILSGeneral1",
+  ]);
+  expect(within(openDropdown("Expense")).queryByText(/Includes/)).toBeNull();
+  expect(optionTexts("Vendor")).toEqual(["Invented Plumbing4", "Old Glazing Workshidden7"]);
+  expect(within(openDropdown("Vendor")).getByText("Includes its Expenses.")).not.toBeNull();
+});
+
+test("the hidden pill shows only on a Vendor whose row is hidden", async () => {
+  renderWithExpensesAndVendors();
+  await screen.findByText("boiler-scan.png");
+
+  const pillOf = (name: RegExp) => option("Vendor", name).closest("label")?.querySelector(".pill.pill-ended");
+  expect(pillOf(/^Old Glazing Works/)?.textContent).toBe("hidden");
+  expect(pillOf(/^Invented Plumbing/)).toBeNull();
+});
+
+test("a ticked Expense and a ticked Vendor are both sent in the query", async () => {
+  const call = renderWithExpensesAndVendors();
+  await screen.findByText("boiler-scan.png");
+
+  tick("Expense", /^Insurance/);
+  tick("Vendor", /^Old Glazing Works/);
+
+  await vi.waitFor(() =>
+    expect(lastFilter(call)).toEqual({
+      ...ALL_FILTER,
+      records: [
+        { kind: "expense", id: 32 },
+        { kind: "vendor", id: 42 },
+      ],
+    }),
+  );
+  expect(dropdown("Expense").textContent).toBe("Expense: Insurance — 2026-02-01 — 120.00 ILS");
+  expect(dropdown("Vendor").textContent).toBe("Vendor: Old Glazing Works");
+});
+
+test("choosing Unlinked disables the Expense and Vendor drop-downs and clears their ticks", async () => {
+  const call = renderWithExpensesAndVendors();
+  await screen.findByText("boiler-scan.png");
+  tick("Expense", /^Repair/);
+  tick("Vendor", /^Invented Plumbing/);
+  await vi.waitFor(() => expect(lastFilter(call).records).toHaveLength(2));
+
+  fireEvent.click(linkedButton("Unlinked"));
+
+  await vi.waitFor(() => expect(lastFilter(call)).toEqual({ ...ALL_FILTER, linkedState: "unlinked" }));
+  expect(dropdown("Expense").disabled).toBe(true);
+  expect(dropdown("Vendor").disabled).toBe(true);
+
+  fireEvent.click(linkedButton("All"));
+  expect(option("Expense", /^Repair/).checked).toBe(false);
+  expect(option("Vendor", /^Invented Plumbing/).checked).toBe(false);
 });
 
 test("removing a chip unticks that option and asks again", async () => {

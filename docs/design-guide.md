@@ -57,6 +57,8 @@ add it to a Rust command (and to `ui/src/ipc/contract.ts`), and don't derive it 
   - **End lease** (h14): no typed phrase. The panel takes a date and shows a can't-be-undone
     warning naming the lease, and Save ends it.
   - **Bulk delete** of Documents (h27): a simple in-page Yes / Cancel (`BulkDeleteConfirm`).
+  - **Delete an Expense**, and **delete a Vendor** no Expense names (D28): the same in-page Yes /
+    Cancel. A Vendor an Expense names offers no Delete, only Hide (INV-E3).
   - **Write-off** (h20): a required reason instead of a typed phrase.
   - A new destructive action gets its confirmation style from a decision; don't pick one alone.
   Never use `window.confirm`, `alert` or `prompt` (g12).

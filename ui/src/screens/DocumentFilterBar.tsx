@@ -20,11 +20,15 @@ export interface DocumentPicks {
 
 export const NO_PICKS: DocumentPicks = { linkedState: "all", records: [], fileTypes: [] };
 
-const RECORD_KINDS: { kind: DocumentEntityKind; label: string; rollsUp: boolean }[] = [
-  { kind: "property", label: "Property", rollsUp: true },
-  { kind: "unit", label: "Unit", rollsUp: true },
-  { kind: "lease", label: "Lease", rollsUp: false },
-  { kind: "tenant", label: "Tenant", rollsUp: false },
+const ROLLS_UP = "Includes everything under it.";
+
+const RECORD_KINDS: { kind: DocumentEntityKind; label: string; note: string | null }[] = [
+  { kind: "property", label: "Property", note: ROLLS_UP },
+  { kind: "unit", label: "Unit", note: ROLLS_UP },
+  { kind: "lease", label: "Lease", note: null },
+  { kind: "tenant", label: "Tenant", note: null },
+  { kind: "expense", label: "Expense", note: null },
+  { kind: "vendor", label: "Vendor", note: "Includes its Expenses." },
 ];
 
 const FILE_TYPES: { type: DocumentFileType; label: string }[] = [
@@ -98,16 +102,20 @@ interface OptionProps {
   label: string;
   detail?: string | null;
   count: number;
+  hidden?: boolean;
   checked: boolean;
   onToggle: () => void;
 }
 
-function Option({ label, detail, count, checked, onToggle }: OptionProps) {
+function Option({ label, detail, count, hidden = false, checked, onToggle }: OptionProps) {
   return (
     <label className="doc-option">
       <input type="checkbox" checked={checked} onChange={onToggle} />
       <span className="doc-option-text">
-        <span>{label}</span>
+        <span>
+          {label}
+          {hidden && <span className="pill pill-ended doc-option-hidden">hidden</span>}
+        </span>
         {detail && <small className="doc-option-parent">{detail}</small>}
       </span>
       <small className="doc-option-count">{count}</small>
@@ -187,7 +195,7 @@ export function DocumentFilterBar({ browsed, searchText, picks, onSearchText, on
             </button>
           ))}
         </div>
-        {RECORD_KINDS.map(({ kind, label, rollsUp }) => {
+        {RECORD_KINDS.map(({ kind, label, note }) => {
           const rows = records.filter((row) => row.kind === kind);
           const picked = picks.records.filter((pick) => pick.kind === kind);
           const pickedLabels = picked.map((pick) => recordOf(pick)?.label ?? `#${pick.id}`);
@@ -202,12 +210,13 @@ export function DocumentFilterBar({ browsed, searchText, picks, onSearchText, on
                     label={row.label}
                     detail={row.parentLabel}
                     count={row.count}
+                    hidden={row.hidden}
                     checked={picked.some((pick) => pick.id === row.id)}
                     onToggle={() => toggleRecord({ kind, id: row.id })}
                   />
                 ))
               )}
-              {rollsUp && <p className="doc-dropdown-note">Includes everything under it.</p>}
+              {note && <p className="doc-dropdown-note">{note}</p>}
             </Dropdown>
           );
         })}
