@@ -1,6 +1,6 @@
 use rentbook_core::expenses::application::{ExpenseRepository, ExpenseRepositoryError};
 use rentbook_core::expenses::domain::{Expense, ExpenseDetails, ExpenseParts, ExpensesError};
-use rentbook_core::shared::{Currency, ExpenseId, PropertyId, UnitId};
+use rentbook_core::shared::{Currency, ExpenseId, PropertyId, UnitId, VendorId};
 use rusqlite::{params, Connection, Params, Row};
 use thiserror::Error;
 
@@ -10,7 +10,7 @@ use crate::mapping::{
 };
 
 const SELECT_EXPENSE: &str = "SELECT id, property_id, unit_id, category, amount_minor, currency, \
-                              paid_on, note FROM expenses_expense";
+                              paid_on, note, vendor_id FROM expenses_expense";
 
 #[derive(Debug, Error)]
 enum StoreError {
@@ -49,6 +49,7 @@ struct ExpenseRow {
     currency: String,
     paid_on: String,
     note: Option<String>,
+    vendor_id: Option<i64>,
 }
 
 impl ExpenseRow {
@@ -62,6 +63,7 @@ impl ExpenseRow {
             currency: row.get(5)?,
             paid_on: row.get(6)?,
             note: row.get(7)?,
+            vendor_id: row.get(8)?,
         })
     }
 
@@ -76,6 +78,7 @@ impl ExpenseRow {
                 amount: money_from_sql(self.amount_minor, &self.currency, installation)?,
                 paid_on: date_from_sql(&self.paid_on)?,
                 note: self.note,
+                vendor_id: raw_id(self.vendor_id)?.map(VendorId::from_raw),
             },
         })?)
     }
@@ -108,12 +111,14 @@ impl<'c> SqliteExpenseRepository<'c> {
         self.conn
             .prepare_cached(
                 "INSERT INTO expenses_expense \
-                 (id, property_id, unit_id, category, amount_minor, currency, paid_on, note) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8) \
+                 (id, property_id, unit_id, category, amount_minor, currency, paid_on, note, \
+                 vendor_id) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
                  ON CONFLICT (id) DO UPDATE SET property_id = excluded.property_id, \
                  unit_id = excluded.unit_id, category = excluded.category, \
                  amount_minor = excluded.amount_minor, currency = excluded.currency, \
-                 paid_on = excluded.paid_on, note = excluded.note",
+                 paid_on = excluded.paid_on, note = excluded.note, \
+                 vendor_id = excluded.vendor_id",
             )?
             .execute(params![
                 id_to_sql(expense.id().raw())?,
@@ -124,6 +129,7 @@ impl<'c> SqliteExpenseRepository<'c> {
                 amount.currency().as_str(),
                 date_to_sql(expense.paid_on())?,
                 expense.note(),
+                raw_id(expense.vendor_id().map(|id| id.raw()))?,
             ])?;
         Ok(())
     }
@@ -133,6 +139,14 @@ impl<'c> SqliteExpenseRepository<'c> {
             .prepare_cached("DELETE FROM expenses_expense WHERE id = ?1")?
             .execute([id_to_sql(id.raw())?])?;
         Ok(())
+    }
+
+    fn any_naming(&self, vendor: VendorId) -> Result<bool, StoreError> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM expenses_expense WHERE vendor_id = ?1)",
+            [id_to_sql(vendor.raw())?],
+            |row| row.get(0),
+        )?)
     }
 
     fn highest_stored(&self) -> Result<Option<u64>, StoreError> {
@@ -166,5 +180,9 @@ impl ExpenseRepository for SqliteExpenseRepository<'_> {
 
     fn list(&self) -> Result<Vec<Expense>, ExpenseRepositoryError> {
         Ok(self.select("", [])?)
+    }
+
+    fn names_vendor(&self, vendor: VendorId) -> Result<bool, ExpenseRepositoryError> {
+        Ok(self.any_naming(vendor)?)
     }
 }

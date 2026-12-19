@@ -1,0 +1,267 @@
+{
+  "roadmapFile": "docs/roadmaps/rentbook/horizons/horizon-29-vendors-roadmap.json",
+  "roadmapTask": "Vendors — vendor record, Vendors page, vendor on an Expense, hide/delete",
+  "createdAt": "2026-12-18T16:16:07Z",
+  "updatedAt": "2026-12-18T16:53:34Z",
+  "roadmapRevision": 0,
+  "phases": [
+    {
+      "phaseId": "vendor-core-record",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-18T16:16:07Z",
+      "baseRef": "743b6b4cd5a54cc9083900f455132938fd41f5ae",
+      "baseDirty": true,
+      "notes": "Already dirty at start: docs/roadmaps/rentbook/{blockers,decisions,discoveries,state}.md, next-horizon-brief.md (deleted), archive/*, horizons/horizon-29-vendors-roadmap.{json,md}. Changed: shared/{ids,mod,email(new)}.rs, leasing/domain/tenant.rs, expenses/domain/{vendor(new),errors,mod}.rs, expenses/application/{ports,vendor_use_cases(new),mod}.rs, application/error.rs, src-tauri/src/error.rs. Adds VendorId, shared is_plausible_email, the Vendor aggregate with restore and pickable_vendors, VendorRepository port, add/edit/set_vendor_hidden with INV-E2, vendor ExpensesError variants + AppError::VendorNotFound, and their redacted src-tauri mappings.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-18T16:21:11Z",
+      "gateRun": "scripts/check-pins.sh; cargo fmt --all --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; npm --prefix ui run typecheck/test/build; cargo tree -p rentbook-core -e normal --depth 1 (cargo deny/npm audit/gitleaks CI-only, not run)",
+      "gradeResult": {
+        "phaseId": "vendor-core-record",
+        "overallPass": true,
+        "scores": [
+          {
+            "dimensionId": "inv-e2-unique-name",
+            "score": 9,
+            "minScore": 8,
+            "pass": true
+          },
+          {
+            "dimensionId": "vendor-field-rules",
+            "score": 9,
+            "minScore": 8,
+            "pass": true
+          },
+          {
+            "dimensionId": "pickable-rule",
+            "score": 9,
+            "minScore": 8,
+            "pass": true
+          },
+          {
+            "dimensionId": "core-layer-and-errors",
+            "score": 9,
+            "minScore": 8,
+            "pass": true
+          }
+        ]
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "VendorInUse, VendorHidden, UnknownVendor and VendorRepository::remove have no caller yet (later phases); Vendor::restore refuses a blank name, so a corrupt stored row would fail to load.",
+        "sizeChecks": [
+          {
+            "what": "check_name_free lists every Vendor on add/edit",
+            "math": "~300 B x ~500 vendors = ~150 KB per call",
+            "limit": "process memory and interactive latency",
+            "ok": true
+          }
+        ]
+      }
+    },
+    {
+      "phaseId": "vendor-storage-migration",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-18T16:23:24Z",
+      "baseRef": "743b6b4cd5a54cc9083900f455132938fd41f5ae",
+      "baseDirty": true,
+      "notes": "Already dirty at start: crates/rentbook-core/src/application/error.rs,crates/rentbook-core/src/expenses/application/mod.rs,crates/rentbook-core/src/expenses/application/ports.rs,crates/rentbook-core/src/expenses/domain/errors.rs,crates/rentbook-core/src/expenses/domain/mod.rs,crates/rentbook-core/src/leasing/domain/tenant.rs,crates/rentbook-core/src/shared/ids.rs,crates/rentbook-core/src/shared/mod.rs,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/next-horizon-brief.md,docs/roadmaps/rentbook/state.md,src-tauri/src/error.rs,crates/rentbook-core/src/expenses/application/vendor_use_cases.rs,crates/rentbook-core/src/expenses/domain/vendor.rs,crates/rentbook-core/src/shared/email.rs,docs/roadmaps/rentbook/archive/discoveries-through-horizon-24.md,docs/roadmaps/rentbook/archive/next-horizon-brief-for-horizon-29.md,docs/roadmaps/rentbook/horizons/horizon-29-vendors-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-29-vendors-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-29-vendors-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-29-vendors-roadmap.status.last_good.json | Changed: core application/{unit_of_work.rs, contract.rs, mod.rs, contract_vendors.rs (new)}; store src/{migrations/0013_vendors.sql (new), migrations/mod.rs, vendor_repository.rs (new), lib.rs, unit_of_work.rs}; store tests/{vendor_migration.rs (new), expense_migration.rs, ledger_repository.rs, lease_repository.rs}. Adds migration 0013 (expenses_vendor table, nullable expenses_expense.vendor_id), SqliteVendorRepository, expenses_and_vendors() on both units of work, 4 vendor contract cases incl. inv_e2_, and an upgrade-from-0012 test. | Compensation known: copy the vault folder before first unlock with 0013; no down-migration — restore the copy to roll back.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-18T16:29:14Z",
+      "gateRun": "scripts/check-pins.sh; cargo fmt --all --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; npm --prefix ui run typecheck; npm --prefix ui test; npm --prefix ui run build — all green. Security scans (cargo deny, npm audit, gitleaks) not run: CI-only, need network.",
+      "gradeResult": {
+        "phaseId": "vendor-storage-migration",
+        "dimensionScores": [
+          {
+            "dimensionId": "migration-0013-upgrade",
+            "score": 9,
+            "pass": true
+          },
+          {
+            "dimensionId": "sqlite-vendor-adapter",
+            "score": 9,
+            "pass": true
+          },
+          {
+            "dimensionId": "uow-contract-both-sides",
+            "score": 9,
+            "pass": true
+          },
+          {
+            "dimensionId": "store-layer-boundary",
+            "score": 9,
+            "pass": true
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "next_id prevents id reuse only within one run; after a committed delete of the highest Vendor a later run reuses its id (same as Expenses), so the delete-vendor phase must unlink its Documents in the same run.",
+        "sizeChecks": [
+          {
+            "what": "expenses_vendor rows",
+            "math": "~0.5-8 KB/row x a few hundred vendors < 2 MB",
+            "limit": "SQLite size; list() loads all in memory",
+            "ok": true
+          }
+        ]
+      }
+    },
+    {
+      "phaseId": "documents-vendor-kind",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-18T16:32:19Z",
+      "baseRef": "743b6b4cd5a54cc9083900f455132938fd41f5ae",
+      "baseDirty": true,
+      "notes": "Already dirty at start: crates/rentbook-core/src/application/contract.rs crates/rentbook-core/src/application/error.rs crates/rentbook-core/src/application/mod.rs crates/rentbook-core/src/application/unit_of_work.rs crates/rentbook-core/src/expenses/application/mod.rs crates/rentbook-core/src/expenses/application/ports.rs crates/rentbook-core/src/expenses/domain/errors.rs crates/rentbook-core/src/expenses/domain/mod.rs crates/rentbook-core/src/leasing/domain/tenant.rs crates/rentbook-core/src/shared/ids.rs crates/rentbook-core/src/shared/mod.rs crates/rentbook-store/src/lib.rs crates/rentbook-store/src/migrations/mod.rs crates/rentbook-store/src/unit_of_work.rs crates/rentbook-store/tests/expense_migration.rs crates/rentbook-store/tests/lease_repository.rs crates/rentbook-store/tests/ledger_repository.rs docs/roadmaps/rentbook/blockers.md docs/roadmaps/rentbook/decisions.md docs/roadmaps/rentbook/discoveries.md docs/roadmaps/rentbook/next-horizon-brief.md docs/roadmaps/rentbook/state.md src-tauri/src/error.rs crates/rentbook-core/src/application/contract_vendors.rs crates/rentbook-core/src/expenses/application/vendor_use_cases.rs crates/rentbook-core/src/expenses/domain/vendor.rs crates/rentbook-core/src/shared/email.rs crates/rentbook-store/src/migrations/0013_vendors.sql crates/rentbook-store/src/vendor_repository.rs crates/rentbook-store/tests/vendor_migration.rs docs/roadmaps/rentbook/archive/discoveries-through-horizon-24.md docs/roadmaps/rentbook/archive/next-horizon-brief-for-horizon-29.md docs/roadmaps/rentbook/horizons/horizon-29-vendors-roadmap.json docs/roadmaps/rentbook/horizons/horizon-29-vendors-roadmap.md docs/roadmaps/rentbook/horizons/horizon-29-vendors-roadmap.status.json docs/roadmaps/rentbook/horizons/horizon-29-vendors-roadmap.status.last_good.json  | Changed (this phase): core documents/domain/document.rs, documents/application/{linked_entities.rs,use_cases.rs}, application/{unit_of_work.rs,contract.rs,contract_expenses.rs,contract_vendors.rs}; store src/unit_of_work.rs, tests/document_repository.rs; src-tauri src/commands/documents.rs, tests/documents_commands.rs; ui/src/ipc/contract.ts. unit_of_work.rs, contract.rs, contract_vendors.rs and store unit_of_work.rs were already dirty from phases 1-2 (diff against baseRef includes their changes). Adds EntityKind::Vendor (text vendor), widens document_linking() with a trailing &dyn VendorRepository, RepositoryLinkedEntities.vendors + exists arm, Vendor in rolled_up no-roll-up arm, Records loads vendors for link labels by name, missing label A vendor no longer on file, 2 new contract cases (unknown vendor refused; vendor added in same run links and commits), 2 new src-tauri tests (label, unknown vendor refused), unknown-kind tests now use boiler, contract.ts DocumentEntityKind gains vendor.",
+      "unplannedFiles": [],
+      "gateRun": "check-pins: pass, fmt: pass, clippy: pass, cargo-test: pass (1367), ui-typecheck: pass, ui-test: pass, ui-build: pass",
+      "failures": [
+        {
+          "at": "2026-12-18T16:37:31Z",
+          "attempt": 1,
+          "by": "execute",
+          "kind": "gate",
+          "gate": "cargo clippy --workspace --all-targets --locked -- -D warnings",
+          "detail": "clippy::type-complexity: very complex type used at crates/rentbook-core/src/application/unit_of_work.rs:104 (document_linking 6-tuple)",
+          "resolvedBy": "gate-fix",
+          "resolution": "Named the 6-tuple as pub type DocumentLinking<'a> in core application/unit_of_work.rs (re-exported); trait, InMemory and Sqlite impls return it"
+        }
+      ],
+      "completedAt": "2026-12-18T16:40:57Z",
+      "gradeResult": {
+        "phaseId": "documents-vendor-kind",
+        "dimensionScores": [
+          {
+            "dimensionId": "entity-kind-vendor",
+            "score": 9,
+            "pass": true,
+            "evidence": "as_text/parse arms, round-trip lists, exists() Vendor arm, no-roll-up arm, two contract cases listed in unit_of_work_contract!"
+          },
+          {
+            "dimensionId": "unknown-kind-tests-moved",
+            "score": 9,
+            "pass": true,
+            "evidence": "All 11 sites use boiler with original expectations; grep shows only real-kind vendor uses; 1367 tests pass"
+          },
+          {
+            "dimensionId": "vendor-label-in-rust",
+            "score": 9,
+            "pass": true,
+            "evidence": "Records loads vendors, link_labels names by vendor.name(), missing arm added, record_rows and RECORD_KINDS unchanged, contract.ts gains vendor, test covers label + missing label"
+          },
+          {
+            "dimensionId": "linking-signature-sites",
+            "score": 9,
+            "pass": true,
+            "evidence": "DocumentLinking alias ends in shared &dyn VendorRepository; all 10 sites updated; no new core dependency or SQL; clippy clean"
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "Records::load now also reads every Vendor on each document command, one more full-table read per call following the expenses pattern; fine at this scale but grows with each new record kind.",
+        "answers": {
+          "rightProblem": "Adds the kind at its single source plus existence arm, label and test moves.",
+          "simplest": "One variant, one field, one tuple slot; the alias exists only for clippy type-complexity.",
+          "reliable": "Refused links leave committed state unchanged on both backends; unknown vendor stores no blob.",
+          "fitsRepo": "Mirrors Horizon 28 Expense kind at every site."
+        },
+        "sizeChecks": [],
+        "lessonsApplied": [
+          "L1 — not applicable"
+        ],
+        "simplerPath": ""
+      }
+    },
+    {
+      "phaseId": "expense-names-vendor",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-18T16:41:37Z",
+      "baseRef": "743b6b4cd5a54cc9083900f455132938fd41f5ae",
+      "baseDirty": true,
+      "notes": "Already dirty at start: crates/rentbook-core/src/application/contract.rs crates/rentbook-core/src/application/contract_expenses.rs crates/rentbook-core/src/application/error.rs crates/rentbook-core/src/application/mod.rs crates/rentbook-core/src/application/unit_of_work.rs crates/rentbook-core/src/documents/application/linked_entities.rs crates/rentbook-core/src/documents/application/use_cases.rs crates/rentbook-core/src/documents/domain/document.rs crates/rentbook-core/src/expenses/application/mod.rs crates/rentbook-core/src/expenses/application/ports.rs crates/rentbook-core/src/expenses/domain/errors.rs crates/rentbook-core/src/expenses/domain/mod.rs crates/rentbook-core/src/leasing/domain/tenant.rs crates/rentbook-core/src/shared/ids.rs crates/rentbook-core/src/shared/mod.rs crates/rentbook-store/src/lib.rs crates/rentbook-store/src/migrations/mod.rs crates/rentbook-store/src/unit_of_work.rs crates/rentbook-store/tests/document_repository.rs crates/rentbook-store/tests/expense_migration.rs crates/rentbook-store/tests/lease_repository.rs crates/rentbook-store/tests/ledger_repository.rs docs/roadmaps/rentbook/blockers.md docs/roadmaps/rentbook/decisions.md docs/roadmaps/rentbook/discoveries.md docs/roadmaps/rentbook/next-horizon-brief.md docs/roadmaps/rentbook/state.md src-tauri/src/commands/documents.rs src-tauri/src/error.rs src-tauri/tests/documents_commands.rs ui/src/ipc/contract.ts crates/rentbook-core/src/application/contract_vendors.rs crates/rentbook-core/src/expenses/application/vendor_use_cases.rs crates/rentbook-core/src/expenses/domain/vendor.rs crates/rentbook-core/src/shared/email.rs crates/rentbook-store/src/migrations/0013_vendors.sql crates/rentbook-store/src/vendor_repository.rs crates/rentbook-store/tests/vendor_migration.rs docs/roadmaps/rentbook/archive/discoveries-through-horizon-24.md docs/roadmaps/rentbook/archive/next-horizon-brief-for-horizon-29.md docs/roadmaps/rentbook/horizons/horizon-29-vendors-roadmap.json docs/roadmaps/rentbook/horizons/horizon-29-vendors-roadmap.md docs/roadmaps/rentbook/horizons/horizon-29-vendors-roadmap.status.json docs/roadmaps/rentbook/horizons/horizon-29-vendors-roadmap.status.last_good.json  | Changed (this phase): core expenses/domain/expense.rs (vendor_id + accessor), expenses/application/{ports.rs (names_vendor), use_cases.rs (record/edit take &dyn VendorRepository, INV-E4 check_vendor, 4 inv_e4_ tests), year.rs (vendor_expenses_for_year + 3 tests), mod.rs}, application/{vendor_removal.rs (new, delete_vendor INV-E3), mod.rs, unit_of_work.rs (Stage names_vendor), broken_storage.rs (BrokenExpenses names_vendor), contract.rs (7 cases listed), contract_vendors.rs (inv_e3_/inv_e4_ contract cases), contract_expenses.rs (record/edit helpers via expenses_and_vendors)}, documents/application/use_cases.rs (literal); store src/expense_repository.rs (vendor_id in SELECT/row/upsert, names_vendor via SELECT EXISTS), tests/{vendor_migration.rs (old-vault expense inserted by raw SQL since 0012 has no vendor_id; new save/edit/read + names_vendor test), expense_migration.rs (literal)}; src-tauri src/commands/expenses.rs (expenses_and_vendors, vendor_id None until commands phase), tests/documents_commands.rs (literal). tests/expenses_commands.rs needed no change. contract_*.rs, unit_of_work.rs, ports.rs, mod.rs, documents use_cases.rs and documents_commands.rs were already dirty from phases 1-3. | No compensation on this phase. Grading payload: notes + 9 files, ~390 diff lines.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-18T16:48:29Z",
+      "gateRun": "check-pins: pass, fmt: pass, clippy: pass, cargo-test: pass, npm-ci: pass, ui-typecheck: pass, ui-test: pass, ui-build: pass",
+      "gradeResult": {
+        "phaseId": "expense-names-vendor",
+        "dimensionScores": [
+          {
+            "dimensionId": "inv-e3-delete-guard",
+            "score": 9,
+            "pass": true,
+            "evidence": "delete_vendor checks VendorNotFound then names_vendor before remove, unlinks only; 4 inv_e3_ contract cases x 2 backends cover named-delete refusal (incl. same run), hide keeps expenses and yearly total, unused delete keeps Documents unlinked, reused id inherits none."
+          },
+          {
+            "dimensionId": "inv-e4-hidden-pick",
+            "score": 9,
+            "pass": true,
+            "evidence": "check_vendor: UnknownVendor for missing, VendorHidden only when hidden and != stored vendor_id; 4 core + 2 contract inv_e4_ cases cover record refusal, unhide, keep-on-edit, switch refused, clear allowed."
+          },
+          {
+            "dimensionId": "vendor-id-persisted",
+            "score": 9,
+            "pass": true,
+            "evidence": "vendor_id in SELECT, row rebuild, INSERT and ON CONFLICT SET; names_vendor via SELECT EXISTS; 0012-vault expense reads back None; save/edit/clear store test; BrokenExpenses names_vendor returns Storage; no default trait body."
+          },
+          {
+            "dimensionId": "yearly-total-rust",
+            "score": 9,
+            "pass": true,
+            "evidence": "vendor_expenses_for_year filters by vendor_id and reuses expenses_for_year by paid_on, today as a parameter; tests cover year list incl. today's year, other vendor and unnamed expenses excluded."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "commands/expenses.rs expense_details sets vendor_id: None, so the edit_expense command would clear a stored vendor; harmless now since nothing can set one, but vendor-commands must add vendorId to ExpenseInput.",
+        "answers": {
+          "rightProblem": "Yes: field, INV-E3/E4 guards at the use-case layer, per-vendor year.",
+          "simplest": "One port method, a 23-line vendor_removal.rs, a filter reusing expenses_for_year.",
+          "reliable": "Checks before any write inside the caller's run; broken storage errors rather than Ok(false); InMemory names_vendor reads staged state.",
+          "fitsRepo": "Follows expense_removal, remove_record_documents, Stage impls, contract macro and store mapping helpers."
+        },
+        "sizeChecks": [],
+        "lessonsApplied": [
+          "L1 — not applicable"
+        ]
+      }
+    },
+    {
+      "phaseId": "vendor-commands",
+      "status": "awaiting-verification",
+      "attempts": 1,
+      "startedAt": "2026-12-18T16:50:08Z",
+      "baseRef": "743b6b4cd5a54cc9083900f455132938fd41f5ae",
+      "baseDirty": true,
+      "notes": "Already dirty at start: crates/rentbook-core/src/application/broken_storage.rs crates/rentbook-core/src/application/contract.rs crates/rentbook-core/src/application/contract_expenses.rs crates/rentbook-core/src/application/error.rs crates/rentbook-core/src/application/mod.rs crates/rentbook-core/src/application/unit_of_work.rs crates/rentbook-core/src/documents/application/linked_entities.rs crates/rentbook-core/src/documents/application/use_cases.rs crates/rentbook-core/src/documents/domain/document.rs crates/rentbook-core/src/expenses/application/mod.rs crates/rentbook-core/src/expenses/application/ports.rs crates/rentbook-core/src/expenses/application/use_cases.rs crates/rentbook-core/src/expenses/application/year.rs crates/rentbook-core/src/expenses/domain/errors.rs crates/rentbook-core/src/expenses/domain/expense.rs crates/rentbook-core/src/expenses/domain/mod.rs crates/rentbook-core/src/leasing/domain/tenant.rs crates/rentbook-core/src/shared/ids.rs crates/rentbook-core/src/shared/mod.rs crates/rentbook-store/src/expense_repository.rs crates/rentbook-store/src/lib.rs crates/rentbook-store/src/migrations/mod.rs crates/rentbook-store/src/unit_of_work.rs crates/rentbook-store/tests/document_repository.rs crates/rentbook-store/tests/expense_migration.rs crates/rentbook-store/tests/lease_repository.rs crates/rentbook-store/tests/ledger_repository.rs docs/roadmaps/rentbook/blockers.md docs/roadmaps/rentbook/decisions.md docs/roadmaps/rentbook/discoveries.md docs/roadmaps/rentbook/next-horizon-brief.md docs/roadmaps/rentbook/state.md src-tauri/src/commands/documents.rs src-tauri/src/commands/expenses.rs src-tauri/src/error.rs src-tauri/tests/documents_commands.rs ui/src/ipc/contract.ts crates/rentbook-core/src/application/contract_vendors.rs crates/rentbook-core/src/application/vendor_removal.rs crates/rentbook-core/src/expenses/application/vendor_use_cases.rs crates/rentbook-core/src/expenses/domain/vendor.rs crates/rentbook-core/src/shared/email.rs crates/rentbook-store/src/migrations/0013_vendors.sql crates/rentbook-store/src/vendor_repository.rs crates/rentbook-store/tests/vendor_migration.rs docs/roadmaps/rentbook/archive/discoveries-through-horizon-24.md docs/roadmaps/rentbook/archive/next-horizon-brief-for-horizon-29.md docs/roadmaps/rentbook/horizons/horizon-29-vendors-roadmap.json docs/roadmaps/rentbook/horizons/horizon-29-vendors-roadmap.md docs/roadmaps/rentbook/horizons/horizon-29-vendors-roadmap.status.json docs/roadmaps/rentbook/horizons/horizon-29-vendors-roadmap.status.last_good.json  | Changed (this phase): src-tauri/src/commands/vendors.rs (new: list_vendors, vendor_choices, vendor_expenses, add_vendor, edit_vendor, set_vendor_hidden, delete_vendor; VendorRowDto, VendorChoiceDto, VendorInput; vendor_expenses returns ExpensesYearDto), commands/mod.rs, commands/expenses.rs (ExpenseInput.vendor_id serde(default) passed through; ExpenseRowDto vendorId/vendorName/vendorHidden from a vendor map; in_run/year_dto pub(super) for reuse), build.rs, lib.rs, capabilities/default.json (+7 each), permissions/autogenerated/*vendor*.toml (7, generated by tauri-build), tests/commands.rs (57->64 x2), tests/no_path_commands.rs (third 57->64 count assert the plan did not list), tests/expenses_commands.rs (vendor_id in general() and the row literal), tests/vendors_commands.rs (new, 10 tests incl. inv_e2_/inv_e3_ x2/inv_e4_ x2), ui/src/ipc/contract.ts (7 commands + COMMAND_ARG_KEYS, VendorRowDto, VendorChoiceDto, VendorInput, VendorExpensesDto alias, ExpenseRowDto vendor fields, optional ExpenseInput.vendorId), ui/src/screens/expenseFixture.ts. contract.test.ts needed no change (it globs commands/*.rs). expenses.rs and contract.ts were already dirty from earlier phases.",
+      "unplannedFiles": [
+        "src-tauri/tests/no_path_commands.rs",
+        "src-tauri/permissions/autogenerated/add_vendor.toml",
+        "src-tauri/permissions/autogenerated/delete_vendor.toml",
+        "src-tauri/permissions/autogenerated/edit_vendor.toml",
+        "src-tauri/permissions/autogenerated/list_vendors.toml",
+        "src-tauri/permissions/autogenerated/set_vendor_hidden.toml",
+        "src-tauri/permissions/autogenerated/vendor_choices.toml",
+        "src-tauri/permissions/autogenerated/vendor_expenses.toml"
+      ]
+    },
+    {
+      "phaseId": "vendors-page",
+      "status": "not-started",
+      "attempts": 0
+    },
+    {
+      "phaseId": "expense-vendor-picker",
+      "status": "not-started",
+      "attempts": 0
+    }
+  ]
+}

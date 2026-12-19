@@ -1,4 +1,4 @@
-use crate::shared::TenantId;
+use crate::shared::{is_plausible_email, TenantId};
 
 use super::errors::LeasingError;
 
@@ -92,20 +92,6 @@ fn check_email(email: &Option<String>) -> Result<(), LeasingError> {
         Some(address) if !is_plausible_email(address) => Err(LeasingError::InvalidTenantEmail),
         _ => Ok(()),
     }
-}
-
-fn is_plausible_email(address: &str) -> bool {
-    if address.chars().any(char::is_whitespace) {
-        return false;
-    }
-    let Some((local, domain)) = address.split_once('@') else {
-        return false;
-    };
-    !local.is_empty()
-        && !domain.contains('@')
-        && domain.contains('.')
-        && !domain.starts_with('.')
-        && !domain.ends_with('.')
 }
 
 fn optional(value: Option<String>) -> Option<String> {

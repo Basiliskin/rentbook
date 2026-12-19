@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-vendor-expenses"
+description = "Enables the vendor_expenses command without any pre-configured scope."
+commands.allow = ["vendor_expenses"]
+
+[[permission]]
+identifier = "deny-vendor-expenses"
+description = "Denies the vendor_expenses command without any pre-configured scope."
+commands.deny = ["vendor_expenses"]

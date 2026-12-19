@@ -26,6 +26,7 @@ fn details(property_id: Option<PropertyId>, unit_id: Option<UnitId>, minor: i64)
         amount: Money::new(minor, ils(), ils()).unwrap(),
         paid_on: Date::from_calendar_date(2026, Month::March, 10).unwrap(),
         note: Some("invented boiler repair".into()),
+        vendor_id: None,
     }
 }
 
@@ -37,8 +38,28 @@ fn record(
     tx: &mut dyn UnitOfWorkTransaction,
     details: ExpenseDetails,
 ) -> Result<ExpenseId, AppError> {
-    let (expenses, properties) = tx.expenses();
-    record_expense(expenses, &RepositoryUnitLookup(properties), details)
+    let (expenses, vendors, properties) = tx.expenses_and_vendors();
+    record_expense(
+        expenses,
+        vendors,
+        &RepositoryUnitLookup(properties),
+        details,
+    )
+}
+
+fn edit(
+    tx: &mut dyn UnitOfWorkTransaction,
+    id: ExpenseId,
+    details: ExpenseDetails,
+) -> Result<(), AppError> {
+    let (expenses, vendors, properties) = tx.expenses_and_vendors();
+    edit_expense(
+        expenses,
+        vendors,
+        &RepositoryUnitLookup(properties),
+        id,
+        details,
+    )
 }
 
 fn listed(tx: &mut dyn UnitOfWorkTransaction) -> Result<Vec<Expense>, AppError> {
@@ -122,13 +143,7 @@ pub fn failing_run_leaves_expenses_unchanged<H: UnitOfWorkHarness>() {
     let outcome = harness.run(
         |tx| {
             record(tx, general(30_000))?;
-            let (expenses, properties) = tx.expenses();
-            edit_expense(
-                expenses,
-                &RepositoryUnitLookup(properties),
-                ExpenseId::from_raw(1),
-                general(99_000),
-            )?;
+            edit(tx, ExpenseId::from_raw(1), general(99_000))?;
             tx.expenses().0.remove(ExpenseId::from_raw(2))?;
             Err::<((), Vec<()>), _>(AppError::Storage("disk unplugged".into()))
         },
@@ -246,13 +261,7 @@ pub fn an_edited_expense_is_replaced_in_place<H: UnitOfWorkHarness>() {
     harness
         .run(
             |tx| {
-                let (expenses, properties) = tx.expenses();
-                edit_expense(
-                    expenses,
-                    &RepositoryUnitLookup(properties),
-                    id,
-                    edited.clone(),
-                )?;
+                edit(tx, id, edited.clone())?;
                 Ok(((), Vec::<()>::new()))
             },
             &[],
@@ -269,12 +278,13 @@ fn link_to_expense(
     document: DocumentId,
     expense: ExpenseId,
 ) -> Result<Document, AppError> {
-    let (documents, properties, leases, tenants, expenses) = tx.document_linking();
+    let (documents, properties, leases, tenants, expenses, vendors) = tx.document_linking();
     let linked = RepositoryLinkedEntities {
         properties,
         leases,
         tenants,
         expenses,
+        vendors,
     };
     let link = DocumentLink {
         kind: EntityKind::Expense,

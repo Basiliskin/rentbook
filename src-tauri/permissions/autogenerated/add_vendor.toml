@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-add-vendor"
+description = "Enables the add_vendor command without any pre-configured scope."
+commands.allow = ["add_vendor"]
+
+[[permission]]
+identifier = "deny-add-vendor"
+description = "Denies the add_vendor command without any pre-configured scope."
+commands.deny = ["add_vendor"]

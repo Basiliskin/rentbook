@@ -58,3 +58,4 @@
 - 2026-12-14 | horizon 27 | completed | 6 phases: bulk delete (delete_documents), tile buttons removed, note migration 0011, rename+note rules/commands, preview name/note editing, Unlock split restyle
 - 2026-12-18 | horizon 28 | planned | Expenses (record, store 0012, receipts, commands, page): 5 phases, gate pass (2 major healed), one round (lookup merged into expense step, 6→5)
 - 2026-12-18 | horizon 28 | completed | 5 phases: Expense core + INV-E1, migration 0012, expense document kind, 4 commands, Expenses page; 1 amendment, 0 overrides
+- 2026-12-18 | horizon 29 | planned | Vendors (record, store 0013, vendor document kind, vendor on Expense + INV-E3/E4, 7 commands, Vendors page, Expense picker): 7 phases, gate pass (1 major fixed in place), — see horizon-29 roadmap.md

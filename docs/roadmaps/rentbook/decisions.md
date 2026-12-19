@@ -202,3 +202,13 @@
 - 2026-12-18 | horizon 28 | Expenses get their own sidebar page, newest first, with a year picker; year list, default year and total come from Rust — user-decided
 - 2026-12-18 | horizon 28 | Expense amount above zero; date paid may be any date; note trimmed, at most 2000 chars; refusals reuse existing ErrorKinds — user-confirmed
 - 2026-12-18 | horizon 28 | No Expense filter on the Documents page and no property roll-up to expense receipts this horizon — user-confirmed
+- 2026-12-18 | horizon 29 | Deleting an unused Vendor keeps its linked Documents, only unlinked, in the same unit of work as the delete — user-decided
+- 2026-12-18 | horizon 29 | Vendor email gets the same plausible-format save-time check as Tenant email (rule moved to the shared kernel); phone and business number are free text — user-decided
+- 2026-12-18 | horizon 29 | INV-E2 compares trimmed names with Rust Unicode to_lowercase, hidden Vendors included; no SQLite UNIQUE/NOCASE index on the name (ASCII-only fold would disagree) — user-confirmed
+- 2026-12-18 | horizon 29 | expenses_expense.vendor_id is nullable with no foreign key; the core in-use check inside one unit of work guards INV-E3 — user-confirmed
+- 2026-12-18 | horizon 29 | Vendors page year list always includes today's year plus every year with that Vendor's Expenses; default year from the injected Clock; all in Rust — user-confirmed
+- 2026-12-18 | horizon 29 | An Expense row naming a hidden Vendor shows its current name plus a 'hidden' marker, both from Rust (vendorName, vendorHidden) — user-confirmed
+- 2026-12-18 | horizon 29 | edit_expense may keep the hidden Vendor already on it, may clear it, but may not switch to a hidden Vendor; the Expense-form picker list comes from Rust — user-confirmed
+- 2026-12-18 | horizon 29 | Vendor refusals reuse existing ErrorKinds (InvalidEmail, Validation, Domain); no new ErrorKind — user-confirmed
+- 2026-12-18 | horizon 29 | Before the first unlock with migration 0013, the user closes the app and copies the whole vault folder — user-confirmed
+- 2026-12-18 | horizon 29 | The h23–h25 owed hand checks stay open outside the horizons; planning does not wait for them — user-decided

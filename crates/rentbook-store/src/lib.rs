@@ -14,6 +14,7 @@ mod migrations;
 mod property_repository;
 mod tenant_repository;
 mod unit_of_work;
+mod vendor_repository;
 
 pub use document_repository::SqliteDocumentRepository;
 pub use expense_repository::SqliteExpenseRepository;
@@ -24,3 +25,4 @@ pub use migrations::migrations;
 pub use property_repository::SqlitePropertyRepository;
 pub use tenant_repository::SqliteTenantRepository;
 pub use unit_of_work::SqliteUnitOfWork;
+pub use vendor_repository::SqliteVendorRepository;

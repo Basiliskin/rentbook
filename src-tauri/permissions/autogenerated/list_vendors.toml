@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-list-vendors"
+description = "Enables the list_vendors command without any pre-configured scope."
+commands.allow = ["list_vendors"]
+
+[[permission]]
+identifier = "deny-list-vendors"
+description = "Denies the list_vendors command without any pre-configured scope."
+commands.deny = ["list_vendors"]

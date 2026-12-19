@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-edit-vendor"
+description = "Enables the edit_vendor command without any pre-configured scope."
+commands.allow = ["edit_vendor"]
+
+[[permission]]
+identifier = "deny-edit-vendor"
+description = "Denies the edit_vendor command without any pre-configured scope."
+commands.deny = ["edit_vendor"]

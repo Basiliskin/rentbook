@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-vendor-choices"
+description = "Enables the vendor_choices command without any pre-configured scope."
+commands.allow = ["vendor_choices"]
+
+[[permission]]
+identifier = "deny-vendor-choices"
+description = "Denies the vendor_choices command without any pre-configured scope."
+commands.deny = ["vendor_choices"]

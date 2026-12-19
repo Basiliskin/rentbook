@@ -212,7 +212,7 @@ fn an_unknown_entity_kind_in_a_row_is_a_storage_error() {
         .save(&document(1, address('1'), link(EntityKind::Lease, 5)))
         .unwrap();
     conn.execute(
-        "INSERT INTO documents_link (document_id, entity_kind, entity_id) VALUES (1, 'vendor', 5)",
+        "INSERT INTO documents_link (document_id, entity_kind, entity_id) VALUES (1, 'boiler', 5)",
         [],
     )
     .unwrap();
@@ -255,12 +255,13 @@ fn attach_to_new_tenant(
     SqliteUnitOfWork::new(vault.connection_mut(), installation).run(
         |tx| {
             tx.tenants().insert(invented_tenant(1))?;
-            let (documents, properties, leases, tenants, expenses) = tx.document_linking();
+            let (documents, properties, leases, tenants, expenses, vendors) = tx.document_linking();
             let linked = RepositoryLinkedEntities {
                 properties,
                 leases,
                 tenants,
                 expenses,
+                vendors,
             };
             let attached = attach_document(
                 documents,

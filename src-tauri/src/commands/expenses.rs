@@ -3,10 +3,10 @@ use std::sync::Arc;
 
 use rentbook_core::application::{self as app, address_label, AppError};
 use rentbook_core::expenses::application::{self as use_cases, ExpenseYear};
-use rentbook_core::expenses::domain::{Expense, ExpenseCategory, ExpenseDetails};
+use rentbook_core::expenses::domain::{Expense, ExpenseCategory, ExpenseDetails, Vendor};
 use rentbook_core::properties::application::RepositoryUnitLookup;
 use rentbook_core::properties::domain::Property;
-use rentbook_core::shared::{ExpenseId, Money, PropertyId, UnitId};
+use rentbook_core::shared::{ExpenseId, Money, PropertyId, UnitId, VendorId};
 use rentbook_store::SqliteUnitOfWork;
 use serde::{Deserialize, Serialize};
 use tauri::async_runtime::spawn_blocking;
@@ -42,6 +42,7 @@ pub struct ExpensesYearDto {
 }
 
 /// Labels are absent for a General Expense, and the unit label also for a whole-property one.
+/// The vendor fields are all absent when the Expense names no Vendor.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExpenseRowDto {
@@ -54,6 +55,9 @@ pub struct ExpenseRowDto {
     pub amount_minor: i64,
     pub paid_on: String,
     pub note: Option<String>,
+    pub vendor_id: Option<u64>,
+    pub vendor_name: Option<String>,
+    pub vendor_hidden: Option<bool>,
 }
 
 #[tauri::command]
@@ -112,6 +116,8 @@ pub struct ExpenseInput {
     pub paid_on: String,
     #[serde(default)]
     pub note: Option<String>,
+    #[serde(default)]
+    pub vendor_id: Option<u64>,
 }
 
 /// The chosen year, today's year without one, as the core picks it from the session's date.
@@ -121,14 +127,12 @@ pub fn list_expenses_in(
 ) -> Result<ExpensesYearDto, CommandError> {
     session.with_store(|store, today| {
         let installation = store.installation();
-        let (shown, properties) = in_run(store, |tx| {
-            let (expenses, properties) = tx.expenses();
+        in_run(store, |tx| {
+            let (expenses, vendors, properties) = tx.expenses_and_vendors();
             let all = expenses.list()?;
-            let properties = properties.all()?;
             let shown = use_cases::expenses_for_year(all, year, today, installation)?;
-            Ok((shown, properties))
-        })?;
-        Ok(year_dto(shown, &properties))
+            Ok(year_dto(shown, &properties.all()?, &vendors.list()?))
+        })
     })
 }
 
@@ -136,8 +140,13 @@ pub fn record_expense_in(session: &Session, input: ExpenseInput) -> Result<u64, 
     session.with_store(|store, _| {
         let details = expense_details(&input, store)?;
         let id = in_run(store, |tx| {
-            let (expenses, properties) = tx.expenses();
-            use_cases::record_expense(expenses, &RepositoryUnitLookup(properties), details)
+            let (expenses, vendors, properties) = tx.expenses_and_vendors();
+            use_cases::record_expense(
+                expenses,
+                vendors,
+                &RepositoryUnitLookup(properties),
+                details,
+            )
         })?;
         Ok(id.raw())
     })
@@ -151,9 +160,10 @@ pub fn edit_expense_in(
     session.with_store(|store, _| {
         let details = expense_details(&input, store)?;
         in_run(store, |tx| {
-            let (expenses, properties) = tx.expenses();
+            let (expenses, vendors, properties) = tx.expenses_and_vendors();
             use_cases::edit_expense(
                 expenses,
+                vendors,
                 &RepositoryUnitLookup(properties),
                 ExpenseId::from_raw(expense_id),
                 details,
@@ -171,7 +181,7 @@ pub fn delete_expense_in(session: &Session, expense_id: u64) -> Result<(), Comma
     })
 }
 
-fn in_run<T>(
+pub(super) fn in_run<T>(
     store: &mut SqliteUnitOfWork<'_>,
     work: impl FnOnce(&mut dyn app::UnitOfWorkTransaction) -> Result<T, AppError>,
 ) -> Result<T, CommandError> {
@@ -191,6 +201,7 @@ fn expense_details(
         amount: installation_money(input.amount_minor, store.installation())?,
         paid_on: parse_date(&input.paid_on)?,
         note: input.note.clone(),
+        vendor_id: input.vendor_id.map(VendorId::from_raw),
     })
 }
 
@@ -202,25 +213,36 @@ fn parse_category(text: &str) -> Result<ExpenseCategory, CommandError> {
         .ok_or_else(|| CommandError::validation("choose one of the listed categories"))
 }
 
-fn year_dto(shown: ExpenseYear, properties: &[Property]) -> ExpensesYearDto {
+pub(super) fn year_dto(
+    shown: ExpenseYear,
+    properties: &[Property],
+    vendors: &[Vendor],
+) -> ExpensesYearDto {
     let by_id: BTreeMap<PropertyId, &Property> = properties
         .iter()
         .map(|property| (property.id(), property))
         .collect();
+    let vendors: BTreeMap<VendorId, &Vendor> =
+        vendors.iter().map(|vendor| (vendor.id(), vendor)).collect();
     ExpensesYearDto {
         year: shown.year,
         years: shown.years,
         expenses: shown
             .expenses
             .iter()
-            .map(|expense| row_dto(expense, &by_id))
+            .map(|expense| row_dto(expense, &by_id, &vendors))
             .collect(),
         total_minor: shown.total.minor(),
         currency: shown.total.currency().as_str().to_owned(),
     }
 }
 
-fn row_dto(expense: &Expense, properties: &BTreeMap<PropertyId, &Property>) -> ExpenseRowDto {
+fn row_dto(
+    expense: &Expense,
+    properties: &BTreeMap<PropertyId, &Property>,
+    vendors: &BTreeMap<VendorId, &Vendor>,
+) -> ExpenseRowDto {
+    let vendor = expense.vendor_id().and_then(|id| vendors.get(&id).copied());
     let property = expense.property_id().map(|id| properties.get(&id).copied());
     let property_label = property.map(|found| {
         found.map_or("A property no longer on file".to_owned(), |property| {
@@ -245,6 +267,9 @@ fn row_dto(expense: &Expense, properties: &BTreeMap<PropertyId, &Property>) -> E
         amount_minor: expense.amount().minor(),
         paid_on: iso_date(expense.paid_on()),
         note: expense.note().map(str::to_owned),
+        vendor_id: expense.vendor_id().map(|id| id.raw()),
+        vendor_name: vendor.map(|vendor| vendor.name().to_owned()),
+        vendor_hidden: vendor.map(Vendor::is_hidden),
     }
 }
 

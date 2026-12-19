@@ -36,6 +36,7 @@ use crate::shared::{
 use super::{AppError, EventHandler, UnitOfWorkTransaction};
 
 pub use super::contract_expenses::*;
+pub use super::contract_vendors::*;
 
 /// A fresh unit of work plus read access to what it has committed.
 pub trait UnitOfWorkHarness: Sized {
@@ -135,6 +136,19 @@ macro_rules! unit_of_work_contract {
             deleting_an_expense_leaves_its_documents_unlinked,
             deleting_an_expense_not_on_record_changes_nothing,
             a_new_expense_reusing_a_deleted_id_inherits_no_documents,
+            a_hidden_vendor_with_every_field_is_read_back_and_committed,
+            failing_run_leaves_vendors_unchanged,
+            vendor_next_id_counts_removals_staged_in_the_same_run,
+            inv_e2_a_duplicate_vendor_name_is_refused_and_saves_nothing,
+            inv_d2_a_document_cannot_link_to_a_vendor_never_added,
+            a_document_links_to_a_vendor_added_earlier_in_the_same_run,
+            inv_e4_a_hidden_vendor_cannot_be_picked_until_it_is_unhidden,
+            inv_e4_an_edit_keeps_a_hidden_vendor_already_named_but_cannot_switch_to_one,
+            inv_e3_a_vendor_an_expense_names_cannot_be_deleted,
+            inv_e3_hiding_a_named_vendor_keeps_its_expenses_and_yearly_total,
+            inv_e3_deleting_an_unused_vendor_keeps_its_documents_stored_and_unlinked,
+            deleting_a_vendor_not_on_record_changes_nothing,
+            inv_e3_a_vendor_reusing_a_deleted_id_inherits_no_documents,
         );
     };
     (@cases $harness:ty; $($case:ident),+ $(,)?) => {
@@ -1695,12 +1709,13 @@ fn bulk_linked<H: UnitOfWorkHarness>(
     let ids: Vec<_> = ids.iter().copied().map(DocumentId::from_raw).collect();
     harness.run(
         |tx| {
-            let (documents, properties, leases, tenants, expenses) = tx.document_linking();
+            let (documents, properties, leases, tenants, expenses, vendors) = tx.document_linking();
             let linked = RepositoryLinkedEntities {
                 properties,
                 leases,
                 tenants,
                 expenses,
+                vendors,
             };
             bulk_link_documents(documents, &linked, &ids, changes)?;
             Ok(((), no_events()))

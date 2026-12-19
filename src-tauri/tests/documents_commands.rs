@@ -19,8 +19,8 @@ use rentbook_app_lib::error::{CommandError, ErrorKind};
 use rentbook_app_lib::session::Session;
 use rentbook_core::application::{AppError, UnitOfWorkTransaction};
 use rentbook_core::documents::domain::{DocumentLink, EntityKind, MAX_DOCUMENT_BYTES};
-use rentbook_core::expenses::application::record_expense;
-use rentbook_core::expenses::domain::{ExpenseCategory, ExpenseDetails};
+use rentbook_core::expenses::application::{add_vendor, record_expense};
+use rentbook_core::expenses::domain::{ExpenseCategory, ExpenseDetails, VendorDetails};
 use rentbook_core::leasing::domain::TenantDetails;
 use rentbook_core::properties::application::RepositoryUnitLookup;
 use rentbook_core::shared::{Currency, DocumentId, FixedClock, Money, PropertyId};
@@ -335,12 +335,12 @@ fn file_names_are_percent_decoded_and_malformed_escapes_are_refused() {
 fn a_kind_of_record_that_cannot_hold_documents_is_refused() {
     let profile = open_profile();
     let refused = read_upload(
-        &upload_headers("vendor", 1, "invoice.pdf", PDF.len()),
+        &upload_headers("boiler", 1, "invoice.pdf", PDF.len()),
         &InvokeBody::Raw(PDF.to_vec()),
     );
     assert_eq!(kind(refused), ErrorKind::Validation);
     assert_eq!(
-        kind(list_documents_in(&profile.session, "vendor", 1)),
+        kind(list_documents_in(&profile.session, "boiler", 1)),
         ErrorKind::Validation
     );
     assert!(profile.blob_files().is_empty());
@@ -731,7 +731,7 @@ fn inv_d2_a_refused_link_changes_nothing() {
         kind(link(id + 1, "property", property)),
         ErrorKind::DocumentNotFound
     );
-    assert_eq!(kind(link(id, "vendor", property)), ErrorKind::Validation);
+    assert_eq!(kind(link(id, "boiler", property)), ErrorKind::Validation);
 
     assert_eq!(listed(&profile, "tenant", tenant), vec![id]);
     assert_eq!(link_count(&profile), 1);
@@ -814,7 +814,7 @@ fn unlinking_an_unknown_document_or_kind_of_record_is_refused() {
         ErrorKind::DocumentNotFound
     );
     assert_eq!(
-        kind(unlink_document_in(&profile.session, id, "vendor", tenant)),
+        kind(unlink_document_in(&profile.session, id, "boiler", tenant)),
         ErrorKind::Validation
     );
     assert_eq!(listed(&profile, "tenant", tenant), vec![id]);
@@ -915,9 +915,9 @@ fn document_refusal_texts_name_no_ids_or_paths() {
         delete_document_in(&profile.session, 90).unwrap_err(),
         link_document_in(&profile.session, 90, "tenant", tenant).unwrap_err(),
         link_document_in(&profile.session, text_id, "unit", 40).unwrap_err(),
-        link_document_in(&profile.session, text_id, "vendor", tenant).unwrap_err(),
+        link_document_in(&profile.session, text_id, "boiler", tenant).unwrap_err(),
         unlink_document_in(&profile.session, 90, "tenant", tenant).unwrap_err(),
-        unlink_document_in(&profile.session, text_id, "vendor", tenant).unwrap_err(),
+        unlink_document_in(&profile.session, text_id, "boiler", tenant).unwrap_err(),
         rename_document_in(&profile.session, text_id, " ").unwrap_err(),
         rename_document_in(&profile.session, text_id, &"n".repeat(256)).unwrap_err(),
         set_document_note_in(&profile.session, text_id, Some(&"n".repeat(2001))).unwrap_err(),
@@ -1302,7 +1302,7 @@ fn a_record_filter_that_cannot_be_followed_is_refused_as_validation() {
     let refused = |filter| kind(browse(&profile, filter));
 
     assert_eq!(
-        refused(on("vendor", r.first_property)),
+        refused(on("boiler", r.first_property)),
         ErrorKind::Validation
     );
     assert_eq!(
@@ -1761,7 +1761,7 @@ fn inv_d17_a_refused_batch_changes_no_document() {
             &[first, second],
             &[
                 change("tenant", tenant, true),
-                change("vendor", tenant, true)
+                change("boiler", tenant, true)
             ]
         )),
         ErrorKind::Validation
@@ -1966,9 +1966,10 @@ fn an_expense_link_is_named_by_category_date_paid_and_amount() {
     let property = property(&profile.session);
     let expense = on_the_store(&profile, |tx| {
         let ils = Currency::new("ILS").unwrap();
-        let (expenses, properties) = tx.expenses();
+        let (expenses, vendors, properties) = tx.expenses_and_vendors();
         record_expense(
             expenses,
+            vendors,
             &RepositoryUnitLookup(properties),
             ExpenseDetails {
                 property_id: Some(PropertyId::from_raw(property)),
@@ -1977,6 +1978,7 @@ fn an_expense_link_is_named_by_category_date_paid_and_amount() {
                 amount: Money::new(12_500, ils, ils).unwrap(),
                 paid_on: Date::from_calendar_date(2026, Month::March, 10).unwrap(),
                 note: None,
+                vendor_id: None,
             },
         )
     });
@@ -2006,5 +2008,45 @@ fn inv_d2_a_document_is_not_filed_under_an_expense_never_recorded() {
     );
     assert_eq!(kind(refused), ErrorKind::UnknownLinkedEntity);
     assert!(listed(&profile, "expense", 9).is_empty());
+    assert!(profile.blob_files().is_empty());
+}
+
+#[test]
+fn a_vendor_link_is_named_by_the_vendor_name() {
+    let profile = open_profile();
+    let vendor = on_the_store(&profile, |tx| {
+        add_vendor(
+            tx.expenses_and_vendors().1,
+            VendorDetails {
+                name: "Invented Plumbing".into(),
+                ..VendorDetails::default()
+            },
+        )
+    });
+    let invoice = attach(&profile, EntityKind::Vendor, vendor.raw(), PDF);
+
+    let listed = list_documents_in(&profile.session, "vendor", vendor.raw()).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].id, invoice);
+    assert_eq!(listed[0].links[0].kind, "vendor");
+    assert_eq!(listed[0].links[0].label, "Invented Plumbing");
+
+    let browse = browse(&profile, every_file()).unwrap();
+    assert!(browse.records.iter().all(|row| row.kind != "vendor"));
+    assert_eq!(browse.documents[0].links[0].label, "Invented Plumbing");
+
+    on_the_store(&profile, |tx| {
+        Ok(tx.expenses_and_vendors().1.remove(vendor)?)
+    });
+    let listed = list_documents_in(&profile.session, "vendor", vendor.raw()).unwrap();
+    assert_eq!(listed[0].links[0].label, "A vendor no longer on file");
+}
+
+#[test]
+fn inv_d2_a_document_is_not_filed_under_a_vendor_never_added() {
+    let profile = open_profile();
+    let refused = attach_document_in(&profile.session, upload(EntityKind::Vendor, 9, "scan", PDF));
+    assert_eq!(kind(refused), ErrorKind::UnknownLinkedEntity);
+    assert!(listed(&profile, "vendor", 9).is_empty());
     assert!(profile.blob_files().is_empty());
 }

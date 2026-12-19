@@ -55,6 +55,7 @@ fn general(category: &str, minor: i64, paid_on: &str) -> ExpenseInput {
         amount_minor: minor,
         paid_on: paid_on.into(),
         note: None,
+        vendor_id: None,
     }
 }
 
@@ -166,6 +167,9 @@ fn rows_carry_labels_built_in_rust_and_none_for_a_general_expense() {
             amount_minor: 4_200,
             paid_on: "2026-02-01".into(),
             note: Some("invented quarterly fee".into()),
+            vendor_id: None,
+            vendor_name: None,
+            vendor_hidden: None,
         }
     );
     let flat = row(flat_id);

@@ -1,6 +1,6 @@
 use time::Date;
 
-use crate::shared::{ExpenseId, Money, PropertyId, UnitId};
+use crate::shared::{ExpenseId, Money, PropertyId, UnitId, VendorId};
 
 use super::errors::ExpensesError;
 
@@ -43,6 +43,7 @@ pub struct ExpenseDetails {
     pub amount: Money,
     pub paid_on: Date,
     pub note: Option<String>,
+    pub vendor_id: Option<VendorId>,
 }
 
 /// Every value of a stored expense, as `Expense::restore` takes it back.
@@ -52,8 +53,8 @@ pub struct ExpenseParts {
     pub details: ExpenseDetails,
 }
 
-/// Which property and unit an expense names is checked by the use cases (INV-E1), which can ask
-/// Properties; the aggregate checks only what it can see on its own.
+/// Which property, unit and vendor an expense names is checked by the use cases (INV-E1, INV-E4),
+/// which can ask the other stores; the aggregate checks only what it can see on its own.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Expense {
     id: ExpenseId,
@@ -106,6 +107,10 @@ impl Expense {
         self.details.note.as_deref()
     }
 
+    pub fn vendor_id(&self) -> Option<VendorId> {
+        self.details.vendor_id
+    }
+
     pub fn into_parts(self) -> ExpenseParts {
         ExpenseParts {
             id: self.id,
@@ -149,6 +154,7 @@ mod tests {
             amount: Money::new(minor, ils(), ils()).unwrap(),
             paid_on: date!(2026 - 03 - 10),
             note: note.map(str::to_owned),
+            vendor_id: None,
         }
     }
 

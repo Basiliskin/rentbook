@@ -13,6 +13,7 @@ pub mod restore;
 pub mod setup;
 pub mod tenants;
 pub mod unlock;
+pub mod vendors;
 
 use crate::error::CommandError;
 

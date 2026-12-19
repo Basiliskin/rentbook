@@ -22,6 +22,9 @@ export const ROOF: ExpenseRowDto = {
   amountMinor: 45050,
   paidOn: "2026-03-02",
   note: "roof leak",
+  vendorId: 3,
+  vendorName: "Invented Roofing",
+  vendorHidden: false,
 };
 
 export const ACCOUNTANT: ExpenseRowDto = {
@@ -34,6 +37,9 @@ export const ACCOUNTANT: ExpenseRowDto = {
   amountMinor: 120000,
   paidOn: "2026-11-20",
   note: null,
+  vendorId: null,
+  vendorName: null,
+  vendorHidden: null,
 };
 
 export function yearOf(year: number, expenses: ExpenseRowDto[], totalMinor: number): ExpensesYearDto {

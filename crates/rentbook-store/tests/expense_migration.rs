@@ -16,6 +16,7 @@ use time::macros::date;
 
 const PASSWORD: &str = "invented-password-for-tests";
 const BEFORE_EXPENSES_MIGRATION: usize = 10;
+const THROUGH_EXPENSES_MIGRATION: usize = 11;
 const EXPENSES_VERSION: i64 = 12;
 
 fn ils() -> Currency {
@@ -82,6 +83,7 @@ fn expense(id: u64, category: ExpenseCategory, place: Option<(u64, Option<u64>)>
             amount: Money::new(45_050, ils(), ils()).unwrap(),
             paid_on: date!(2026 - 03 - 10),
             note: Some("invented boiler repair".into()),
+            vendor_id: None,
         },
     )
     .unwrap()
@@ -104,7 +106,7 @@ fn a_vault_at_migration_11_upgrades_keeps_its_documents_and_stores_expenses() {
 
     assert_eq!(
         versions(vault.connection()),
-        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
     );
     let documents = SqliteDocumentRepository::new(vault.connection())
         .list_matching(&DocumentFilter::default())
@@ -121,7 +123,7 @@ fn a_vault_at_migration_11_upgrades_keeps_its_documents_and_stores_expenses() {
 #[test]
 fn the_expense_table_has_no_foreign_keys_and_leaves_property_unit_and_note_optional() {
     let profile = TempDir::new().unwrap();
-    let vault = new_vault(&profile, migrations());
+    let vault = new_vault(&profile, &migrations()[..THROUGH_EXPENSES_MIGRATION]);
     let conn = vault.connection();
 
     let foreign_keys: i64 = conn

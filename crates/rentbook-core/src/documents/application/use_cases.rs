@@ -241,7 +241,7 @@ fn rolled_up(
             None => Ok(BTreeSet::from([target])),
         },
         EntityKind::Unit => unit_branch(UnitId::from_raw(target.entity_id), leases),
-        EntityKind::Lease | EntityKind::Tenant | EntityKind::Expense => {
+        EntityKind::Lease | EntityKind::Tenant | EntityKind::Expense | EntityKind::Vendor => {
             Ok(BTreeSet::from([target]))
         }
     }
@@ -399,13 +399,15 @@ mod tests {
     use crate::application::{InMemoryUnitOfWork, UnitOfWorkTransaction};
     use crate::documents::application::RepositoryLinkedEntities;
     use crate::documents::domain::ViewableKind;
-    use crate::expenses::application::record_expense;
-    use crate::expenses::domain::{ExpenseCategory, ExpenseDetails};
+    use crate::expenses::application::{add_vendor, record_expense};
+    use crate::expenses::domain::{ExpenseCategory, ExpenseDetails, VendorDetails};
     use crate::leasing::application::{add_tenant, LeaseRepository};
     use crate::leasing::domain::{Lease, NewLease, TenantDetails};
     use crate::properties::application::{add_property, add_unit, RepositoryUnitLookup};
     use crate::properties::domain::{PropertyAddress, UnitSpecs};
-    use crate::shared::{Currency, DateRange, ExpenseId, LeaseId, Money, TenantId, UnitId};
+    use crate::shared::{
+        Currency, DateRange, ExpenseId, LeaseId, Money, TenantId, UnitId, VendorId,
+    };
 
     const TODAY: Date = date!(2026 - 05 - 04);
     const SHARED: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -445,12 +447,13 @@ mod tests {
         file: DocumentFile,
         link: Option<DocumentLink>,
     ) -> Result<DocumentId, AppError> {
-        let (documents, properties, leases, tenants, expenses) = tx.document_linking();
+        let (documents, properties, leases, tenants, expenses, vendors) = tx.document_linking();
         let linked = RepositoryLinkedEntities {
             properties,
             leases,
             tenants,
             expenses,
+            vendors,
         };
         attach_document(documents, &linked, file, link, TODAY).map(|attached| attached.id)
     }
@@ -504,9 +507,10 @@ mod tests {
                 deposit: Money::new(0, ils, ils).unwrap(),
             })?;
             LeaseRepository::insert(tx, lease)?;
-            let (expenses, properties) = tx.expenses();
+            let (expenses, vendors, properties) = tx.expenses_and_vendors();
             let expense = record_expense(
                 expenses,
+                vendors,
                 &RepositoryUnitLookup(properties),
                 ExpenseDetails {
                     property_id: Some(first),
@@ -515,10 +519,19 @@ mod tests {
                     amount: Money::new(12_500, ils, ils).unwrap(),
                     paid_on: date!(2026 - 06 - 05),
                     note: None,
+                    vendor_id: None,
+                },
+            )?;
+            let vendor = add_vendor(
+                tx.expenses_and_vendors().1,
+                VendorDetails {
+                    name: "Invented Plumbing".into(),
+                    ..VendorDetails::default()
                 },
             )?;
             assert_eq!((unit, tenant), (UnitId::from_raw(1), TenantId::from_raw(1)));
             assert_eq!(expense, ExpenseId::from_raw(1));
+            assert_eq!(vendor, VendorId::from_raw(1));
             Ok(())
         })
         .unwrap();
@@ -534,6 +547,7 @@ mod tests {
             EntityKind::Lease,
             EntityKind::Tenant,
             EntityKind::Expense,
+            EntityKind::Vendor,
         ] {
             let missing = link(kind, 9);
             let refused = in_run(&mut uow, |tx| attach(tx, file(SHARED, 10), missing));
@@ -555,7 +569,7 @@ mod tests {
         );
         assert!(listed(&mut uow, EntityKind::Unit, 2).is_empty());
         assert_eq!(
-            EntityKind::parse("vendor"),
+            EntityKind::parse("boiler"),
             Err(DocumentsError::UnknownEntityKind)
         );
     }
@@ -763,12 +777,13 @@ mod tests {
             ..file(SHARED, 10)
         };
         in_run(uow, |tx| {
-            let (documents, properties, leases, tenants, expenses) = tx.document_linking();
+            let (documents, properties, leases, tenants, expenses, vendors) = tx.document_linking();
             let linked = RepositoryLinkedEntities {
                 properties,
                 leases,
                 tenants,
                 expenses,
+                vendors,
             };
             attach_document(documents, &linked, file, Some(link), today)
         })
@@ -834,12 +849,13 @@ mod tests {
         link: DocumentLink,
     ) -> Result<Document, AppError> {
         in_run(uow, |tx| {
-            let (documents, properties, leases, tenants, expenses) = tx.document_linking();
+            let (documents, properties, leases, tenants, expenses, vendors) = tx.document_linking();
             let linked = RepositoryLinkedEntities {
                 properties,
                 leases,
                 tenants,
                 expenses,
+                vendors,
             };
             link_document(documents, &linked, id, link)
         })

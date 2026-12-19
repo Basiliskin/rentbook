@@ -16,6 +16,20 @@ pub enum ExpensesError {
     UnknownUnit,
     #[error("the property is not on record")]
     UnknownProperty,
+    #[error("a vendor needs a name")]
+    EmptyVendorName,
+    #[error("a vendor note can be at most 2000 characters")]
+    VendorNoteTooLong,
+    #[error("the vendor email address does not look right")]
+    InvalidVendorEmail,
+    #[error("another vendor already has that name")]
+    DuplicateVendorName,
+    #[error("the vendor is named by an expense")]
+    VendorInUse,
+    #[error("the vendor is hidden")]
+    VendorHidden,
+    #[error("the vendor is not on record")]
+    UnknownVendor,
     #[error(transparent)]
     Money(#[from] MoneyError),
 }

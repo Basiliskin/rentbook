@@ -5,7 +5,7 @@ use time::Date;
 
 use crate::application::AppError;
 use crate::expenses::domain::{Expense, ExpensesError};
-use crate::shared::{Currency, Money};
+use crate::shared::{Currency, Money, VendorId};
 
 /// One calendar year of expenses by date paid, as the Expenses page shows it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +50,22 @@ pub fn expenses_for_year(
     })
 }
 
+/// One vendor's expenses by date paid, with the same year rules as the Expenses page; a hidden
+/// vendor keeps every expense and total it had.
+pub fn vendor_expenses_for_year(
+    expenses: Vec<Expense>,
+    vendor: VendorId,
+    requested_year: Option<i32>,
+    today: Date,
+    installation: Currency,
+) -> Result<ExpenseYear, AppError> {
+    let named: Vec<Expense> = expenses
+        .into_iter()
+        .filter(|expense| expense.vendor_id() == Some(vendor))
+        .collect();
+    expenses_for_year(named, requested_year, today, installation)
+}
+
 #[cfg(test)]
 mod tests {
     use time::macros::date;
@@ -72,6 +88,7 @@ mod tests {
             amount: Money::new(minor, ils(), ils()).unwrap(),
             paid_on: on,
             note: None,
+            vendor_id: None,
         };
         Expense::new(ExpenseId::from_raw(id), details).unwrap()
     }
@@ -145,6 +162,61 @@ mod tests {
         let shown = expenses_for_year(expenses, None, TODAY, ils()).unwrap();
         assert_eq!(shown.total.minor(), 550);
         assert!(shown.expenses.iter().any(|e| e.property_id().is_none()));
+    }
+
+    fn paid_to(id: u64, vendor: Option<u64>, on: Date, minor: i64) -> Expense {
+        let details = ExpenseDetails {
+            vendor_id: vendor.map(VendorId::from_raw),
+            ..paid(id, on, minor).into_parts().details
+        };
+        Expense::new(ExpenseId::from_raw(id), details).unwrap()
+    }
+
+    const PLUMBING: VendorId = VendorId::from_raw(1);
+
+    #[test]
+    fn a_vendor_s_years_are_today_s_plus_every_year_it_was_paid_newest_first() {
+        let expenses = vec![
+            paid_to(1, Some(1), date!(2023 - 05 - 01), 100),
+            paid_to(2, Some(1), date!(2024 - 09 - 01), 200),
+            paid_to(3, Some(2), date!(2021 - 01 - 01), 300),
+        ];
+        let shown = vendor_expenses_for_year(expenses, PLUMBING, None, TODAY, ils()).unwrap();
+        assert_eq!(shown.years, vec![2026, 2024, 2023]);
+        assert_eq!(shown.year, 2026);
+        assert!(shown.expenses.is_empty());
+        assert_eq!(shown.total, Money::zero(ils()));
+    }
+
+    #[test]
+    fn a_vendor_s_total_counts_only_its_own_expenses_paid_that_year() {
+        let expenses = vec![
+            paid_to(1, Some(1), date!(2024 - 02 - 01), 100),
+            paid_to(2, Some(1), date!(2024 - 11 - 30), 250),
+            paid_to(3, Some(2), date!(2024 - 03 - 01), 9_000),
+            paid_to(4, None, date!(2024 - 04 - 01), 7_000),
+            paid_to(5, Some(1), date!(2025 - 01 - 01), 5_000),
+        ];
+        let shown = vendor_expenses_for_year(expenses, PLUMBING, Some(2024), TODAY, ils()).unwrap();
+        assert_eq!(ids(&shown), vec![2, 1]);
+        assert_eq!(shown.total.minor(), 350);
+    }
+
+    #[test]
+    fn an_expense_with_no_vendor_counts_toward_no_vendor() {
+        let expenses = vec![paid_to(1, None, date!(2026 - 02 - 01), 100)];
+        for vendor in [1, 2] {
+            let shown = vendor_expenses_for_year(
+                expenses.clone(),
+                VendorId::from_raw(vendor),
+                None,
+                TODAY,
+                ils(),
+            )
+            .unwrap();
+            assert!(shown.expenses.is_empty());
+            assert_eq!(shown.years, vec![2026]);
+        }
     }
 
     #[test]

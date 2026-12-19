@@ -7,12 +7,18 @@ pub(crate) mod broken_storage;
 pub mod contract;
 #[cfg(any(test, feature = "test-support"))]
 pub mod contract_expenses;
+#[cfg(any(test, feature = "test-support"))]
+pub mod contract_vendors;
 mod error;
 mod expense_removal;
 mod overview;
 mod unit_of_work;
+mod vendor_removal;
 
 pub use error::AppError;
 pub use expense_removal::delete_expense;
 pub use overview::{address_label, overview_summary, AttentionItem, OverviewSummary};
-pub use unit_of_work::{EventHandler, InMemoryUnitOfWork, Transaction, UnitOfWorkTransaction};
+pub use unit_of_work::{
+    DocumentLinking, EventHandler, InMemoryUnitOfWork, Transaction, UnitOfWorkTransaction,
+};
+pub use vendor_removal::delete_vendor;

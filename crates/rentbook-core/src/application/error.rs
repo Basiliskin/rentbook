@@ -4,14 +4,14 @@ use crate::billing::application::{LeaseTrackingRepositoryError, LedgerRepository
 use crate::billing::domain::BillingError;
 use crate::documents::application::DocumentRepositoryError;
 use crate::documents::domain::{DocumentLink, DocumentsError};
-use crate::expenses::application::ExpenseRepositoryError;
+use crate::expenses::application::{ExpenseRepositoryError, VendorRepositoryError};
 use crate::expenses::domain::ExpensesError;
 use crate::leasing::application::{LeaseRepositoryError, TenantRepositoryError};
 use crate::leasing::domain::LeasingError;
 use crate::properties::application::{PropertyRepositoryError, UnitLookupError};
 use crate::properties::domain::PropertiesError;
 use crate::shared::{
-    DocumentId, ExpenseId, LeaseId, PropertyId, RentPeriodError, TenantId, UnitId,
+    DocumentId, ExpenseId, LeaseId, PropertyId, RentPeriodError, TenantId, UnitId, VendorId,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -46,6 +46,8 @@ pub enum AppError {
     DocumentNotFound(DocumentId),
     #[error("expense {0:?} was not found")]
     ExpenseNotFound(ExpenseId),
+    #[error("vendor {0:?} was not found")]
+    VendorNotFound(VendorId),
     #[error("linked {0:?} was not found")]
     UnknownLinkedEntity(DocumentLink),
     #[error("event handler failed: {0}")]
@@ -113,6 +115,14 @@ impl From<ExpenseRepositoryError> for AppError {
     fn from(error: ExpenseRepositoryError) -> Self {
         match error {
             ExpenseRepositoryError::Storage(message) => AppError::Storage(message),
+        }
+    }
+}
+
+impl From<VendorRepositoryError> for AppError {
+    fn from(error: VendorRepositoryError) -> Self {
+        match error {
+            VendorRepositoryError::Storage(message) => AppError::Storage(message),
         }
     }
 }
@@ -209,6 +219,14 @@ mod tests {
     fn expense_storage_fault_keeps_its_message() {
         assert_eq!(
             AppError::from(ExpenseRepositoryError::Storage("locked".into())),
+            AppError::Storage("locked".into())
+        );
+    }
+
+    #[test]
+    fn vendor_storage_fault_keeps_its_message() {
+        assert_eq!(
+            AppError::from(VendorRepositoryError::Storage("locked".into())),
             AppError::Storage("locked".into())
         );
     }

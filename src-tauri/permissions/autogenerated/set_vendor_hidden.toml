@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-vendor-hidden"
+description = "Enables the set_vendor_hidden command without any pre-configured scope."
+commands.allow = ["set_vendor_hidden"]
+
+[[permission]]
+identifier = "deny-set-vendor-hidden"
+description = "Denies the set_vendor_hidden command without any pre-configured scope."
+commands.deny = ["set_vendor_hidden"]

@@ -1,9 +1,9 @@
 use crate::application::AppError;
 use crate::documents::domain::{DocumentLink, EntityKind};
-use crate::expenses::application::ExpenseRepository;
+use crate::expenses::application::{ExpenseRepository, VendorRepository};
 use crate::leasing::application::{LeaseRepository, TenantRepository};
 use crate::properties::application::PropertyRepository;
-use crate::shared::{ExpenseId, LeaseId, PropertyId, TenantId, UnitId};
+use crate::shared::{ExpenseId, LeaseId, PropertyId, TenantId, UnitId, VendorId};
 
 /// Whether the record a document link names is on file.
 pub trait LinkedEntityLookup {
@@ -15,6 +15,7 @@ pub struct RepositoryLinkedEntities<'a> {
     pub leases: &'a dyn LeaseRepository,
     pub tenants: &'a dyn TenantRepository,
     pub expenses: &'a dyn ExpenseRepository,
+    pub vendors: &'a dyn VendorRepository,
 }
 
 impl LinkedEntityLookup for RepositoryLinkedEntities<'_> {
@@ -29,6 +30,7 @@ impl LinkedEntityLookup for RepositoryLinkedEntities<'_> {
             EntityKind::Lease => self.leases.get(LeaseId::from_raw(id))?.is_some(),
             EntityKind::Tenant => self.tenants.get(TenantId::from_raw(id))?.is_some(),
             EntityKind::Expense => self.expenses.get(ExpenseId::from_raw(id))?.is_some(),
+            EntityKind::Vendor => self.vendors.get(VendorId::from_raw(id))?.is_some(),
         })
     }
 }

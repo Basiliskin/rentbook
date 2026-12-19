@@ -1,10 +1,10 @@
-use rentbook_core::application::{AppError, EventHandler, UnitOfWorkTransaction};
+use rentbook_core::application::{AppError, DocumentLinking, EventHandler, UnitOfWorkTransaction};
 use rentbook_core::billing::application::{
     LeaseLedgerRepository, LeaseTrackingRepository, LedgerRepositoryError,
 };
 use rentbook_core::billing::domain::LeaseLedger;
 use rentbook_core::documents::application::DocumentRepository;
-use rentbook_core::expenses::application::ExpenseRepository;
+use rentbook_core::expenses::application::{ExpenseRepository, VendorRepository};
 use rentbook_core::leasing::application::{
     LeaseRepository, LeaseRepositoryError, TenantRepository, TenantRepositoryError,
 };
@@ -17,7 +17,7 @@ use rusqlite::Connection;
 use crate::{
     SqliteDocumentRepository, SqliteExpenseRepository, SqliteLeaseLedgerRepository,
     SqliteLeaseRepository, SqliteLeaseTrackingRepository, SqlitePropertyRepository,
-    SqliteTenantRepository,
+    SqliteTenantRepository, SqliteVendorRepository,
 };
 
 /// Runs one command and its event handlers inside a single SQLite transaction on a borrowed
@@ -54,6 +54,7 @@ impl<'c> SqliteUnitOfWork<'c> {
                 tenants: SqliteTenantRepository::new(&tx),
                 documents: SqliteDocumentRepository::new(&tx),
                 expenses: SqliteExpenseRepository::new(&tx, self.installation),
+                vendors: SqliteVendorRepository::new(&tx),
             };
             let (value, events) = command(&mut views)?;
             for event in &events {
@@ -80,6 +81,7 @@ struct SqliteTransaction<'t> {
     tenants: SqliteTenantRepository<'t>,
     documents: SqliteDocumentRepository<'t>,
     expenses: SqliteExpenseRepository<'t>,
+    vendors: SqliteVendorRepository<'t>,
 }
 
 impl UnitOfWorkTransaction for SqliteTransaction<'_> {
@@ -135,21 +137,24 @@ impl UnitOfWorkTransaction for SqliteTransaction<'_> {
         (&mut self.expenses, &self.properties)
     }
 
-    fn document_linking(
+    fn expenses_and_vendors(
         &mut self,
     ) -> (
-        &mut dyn DocumentRepository,
+        &mut dyn ExpenseRepository,
+        &mut dyn VendorRepository,
         &dyn PropertyRepository,
-        &dyn LeaseRepository,
-        &dyn TenantRepository,
-        &dyn ExpenseRepository,
     ) {
+        (&mut self.expenses, &mut self.vendors, &self.properties)
+    }
+
+    fn document_linking(&mut self) -> DocumentLinking<'_> {
         (
             &mut self.documents,
             &self.properties,
             &self.leases,
             &self.tenants,
             &self.expenses,
+            &self.vendors,
         )
     }
 }

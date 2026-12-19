@@ -240,7 +240,7 @@ export interface ArrearsViewDto {
   inCredit: InCreditRowDto[];
 }
 
-export type DocumentEntityKind = "property" | "unit" | "lease" | "tenant" | "expense";
+export type DocumentEntityKind = "property" | "unit" | "lease" | "tenant" | "expense" | "vendor";
 
 // addedAt is YYYY-MM-DD; viewableMime is null when the app cannot show the file.
 // label names the record on its own: a unit or lease starts with its property's address.
@@ -385,6 +385,7 @@ export const EXPENSE_CATEGORIES = [
 export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number];
 
 // The labels are null for a General Expense, and unitLabel also for a whole-property one.
+// The vendor fields are all null when the Expense names no Vendor.
 export interface ExpenseRowDto {
   id: number;
   category: ExpenseCategory;
@@ -395,6 +396,9 @@ export interface ExpenseRowDto {
   amountMinor: number;
   paidOn: string;
   note: string | null;
+  vendorId: number | null;
+  vendorName: string | null;
+  vendorHidden: boolean | null;
 }
 
 // years always holds today's year; expenses are newest paid first and totalMinor sums them.
@@ -414,7 +418,42 @@ export interface ExpenseInput {
   amountMinor: number;
   paidOn: string;
   note: string | null;
+  // Absent or null: the Expense names no Vendor.
+  vendorId?: number | null;
 }
+
+// deletable is false while an Expense names the Vendor (INV-E3); then it can only be hidden.
+export interface VendorRowDto {
+  id: number;
+  name: string;
+  phone: string | null;
+  email: string | null;
+  address: string | null;
+  businessNumber: string | null;
+  note: string | null;
+  hidden: boolean;
+  deletable: boolean;
+}
+
+// The Expense form's vendor list, sorted by name: visible Vendors plus the hidden one the Expense
+// already names (INV-E4).
+export interface VendorChoiceDto {
+  id: number;
+  name: string;
+  hidden: boolean;
+}
+
+export interface VendorInput {
+  name: string;
+  phone: string | null;
+  email: string | null;
+  address: string | null;
+  businessNumber: string | null;
+  note: string | null;
+}
+
+// One Vendor's Expenses for a year, shaped like ExpensesYearDto.
+export type VendorExpensesDto = ExpensesYearDto;
 
 // Argument keys are camelCase: Tauri 2 renames snake_case Rust parameters by default.
 export interface Commands {
@@ -501,6 +540,13 @@ export interface Commands {
   edit_expense: { args: { expenseId: number; details: ExpenseInput }; result: void };
   // Its documents stay, unlinked from it.
   delete_expense: { args: { expenseId: number }; result: void };
+  list_vendors: { args: { showHidden: boolean }; result: VendorRowDto[] };
+  vendor_choices: { args: { expenseId: number | null }; result: VendorChoiceDto[] };
+  vendor_expenses: { args: { vendorId: number; year: number | null }; result: VendorExpensesDto };
+  add_vendor: { args: { details: VendorInput }; result: number };
+  edit_vendor: { args: { vendorId: number; details: VendorInput }; result: void };
+  set_vendor_hidden: { args: { vendorId: number; hidden: boolean }; result: void };
+  delete_vendor: { args: { vendorId: number }; result: void };
   export_vault: { args: NoArgs; result: ExportVaultDto };
   // The chosen file's name, or null if the landlord cancelled, which keeps an earlier choice.
   choose_import_file: { args: NoArgs; result: string | null };
@@ -572,6 +618,13 @@ export const COMMAND_ARG_KEYS: {
   record_expense: ["details"],
   edit_expense: ["expenseId", "details"],
   delete_expense: ["expenseId"],
+  list_vendors: ["showHidden"],
+  vendor_choices: ["expenseId"],
+  vendor_expenses: ["vendorId", "year"],
+  add_vendor: ["details"],
+  edit_vendor: ["vendorId", "details"],
+  set_vendor_hidden: ["vendorId", "hidden"],
+  delete_vendor: ["vendorId"],
   export_vault: [],
   choose_import_file: [],
   import_vault_with_password: ["password"],

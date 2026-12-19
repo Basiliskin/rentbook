@@ -9,15 +9,19 @@ use crate::billing::application::{
 use crate::billing::domain::{LeaseLedger, LeaseTracking};
 use crate::documents::application::{DocumentFilter, DocumentRepository, DocumentRepositoryError};
 use crate::documents::domain::{BlobAddress, Document, DocumentLink, EntityKind};
-use crate::expenses::application::{ExpenseRepository, ExpenseRepositoryError};
-use crate::expenses::domain::Expense;
+use crate::expenses::application::{
+    ExpenseRepository, ExpenseRepositoryError, VendorRepository, VendorRepositoryError,
+};
+use crate::expenses::domain::{Expense, Vendor};
 use crate::leasing::application::{
     LeaseRepository, LeaseRepositoryError, TenantRepository, TenantRepositoryError,
 };
 use crate::leasing::domain::{Lease, Tenant};
 use crate::properties::application::{PropertyRepository, PropertyRepositoryError};
 use crate::properties::domain::Property;
-use crate::shared::{DocumentId, ExpenseId, LeaseId, Money, PropertyId, TenantId, UnitId};
+use crate::shared::{
+    DocumentId, ExpenseId, LeaseId, Money, PropertyId, TenantId, UnitId, VendorId,
+};
 
 use super::error::AppError;
 
@@ -83,18 +87,30 @@ pub trait UnitOfWorkTransaction:
     /// expense can check a property and unit staged earlier in the same run (INV-E1).
     fn expenses(&mut self) -> (&mut dyn ExpenseRepository, &dyn PropertyRepository);
 
-    /// The document store beside every store a document link can name, for reading, so linking
-    /// can check a record staged earlier in the same run.
-    fn document_linking(
+    /// The expense and vendor stores written together, so naming a vendor on an expense and
+    /// deleting a vendor no expense names are checked in one run, beside the property store.
+    fn expenses_and_vendors(
         &mut self,
     ) -> (
-        &mut dyn DocumentRepository,
+        &mut dyn ExpenseRepository,
+        &mut dyn VendorRepository,
         &dyn PropertyRepository,
-        &dyn LeaseRepository,
-        &dyn TenantRepository,
-        &dyn ExpenseRepository,
     );
+
+    /// The document store beside every store a document link can name, for reading, so linking
+    /// can check a record staged earlier in the same run.
+    fn document_linking(&mut self) -> DocumentLinking<'_>;
 }
+
+/// What [`UnitOfWorkTransaction::document_linking`] lends out.
+pub type DocumentLinking<'a> = (
+    &'a mut dyn DocumentRepository,
+    &'a dyn PropertyRepository,
+    &'a dyn LeaseRepository,
+    &'a dyn TenantRepository,
+    &'a dyn ExpenseRepository,
+    &'a dyn VendorRepository,
+);
 
 /// Holds the committed stores. Each `run` stages changes on top of them and swaps them in only
 /// when the command and every handler succeed, so it maps onto one database transaction.
@@ -107,6 +123,7 @@ pub struct InMemoryUnitOfWork {
     tenants: BTreeMap<TenantId, Tenant>,
     documents: BTreeMap<DocumentId, Document>,
     expenses: BTreeMap<ExpenseId, Expense>,
+    vendors: BTreeMap<VendorId, Vendor>,
 }
 
 impl InMemoryUnitOfWork {
@@ -130,6 +147,7 @@ impl InMemoryUnitOfWork {
             tenants: Stage::over(&self.tenants),
             documents: Stage::over(&self.documents),
             expenses: Stage::over(&self.expenses),
+            vendors: Stage::over(&self.vendors),
         };
         let (value, events) = command(&mut transaction)?;
         for event in &events {
@@ -144,6 +162,7 @@ impl InMemoryUnitOfWork {
         let tenants = transaction.tenants.changes;
         let documents = transaction.documents.changes;
         let expenses = transaction.expenses.changes;
+        let vendors = transaction.vendors.changes;
         apply(&mut self.leases, leases);
         apply(&mut self.ledgers, ledgers);
         apply(&mut self.tracking, tracking);
@@ -151,6 +170,7 @@ impl InMemoryUnitOfWork {
         apply(&mut self.tenants, tenants);
         apply(&mut self.documents, documents);
         apply(&mut self.expenses, expenses);
+        apply(&mut self.vendors, vendors);
         Ok(value)
     }
 
@@ -182,6 +202,7 @@ pub struct Transaction<'a> {
     tenants: Stage<'a, TenantId, Tenant>,
     documents: Stage<'a, DocumentId, Document>,
     expenses: Stage<'a, ExpenseId, Expense>,
+    vendors: Stage<'a, VendorId, Vendor>,
 }
 
 impl Transaction<'_> {
@@ -243,21 +264,24 @@ impl UnitOfWorkTransaction for Transaction<'_> {
         (&mut self.expenses, &self.properties)
     }
 
-    fn document_linking(
+    fn expenses_and_vendors(
         &mut self,
     ) -> (
-        &mut dyn DocumentRepository,
+        &mut dyn ExpenseRepository,
+        &mut dyn VendorRepository,
         &dyn PropertyRepository,
-        &dyn LeaseRepository,
-        &dyn TenantRepository,
-        &dyn ExpenseRepository,
     ) {
+        (&mut self.expenses, &mut self.vendors, &self.properties)
+    }
+
+    fn document_linking(&mut self) -> DocumentLinking<'_> {
         (
             &mut self.documents,
             &self.properties,
             &self.leases,
             &self.tenants,
             &self.expenses,
+            &self.vendors,
         )
     }
 }
@@ -711,6 +735,39 @@ impl ExpenseRepository for Stage<'_, ExpenseId, Expense> {
     }
 
     fn list(&self) -> Result<Vec<Expense>, ExpenseRepositoryError> {
+        Ok(self.values())
+    }
+
+    fn names_vendor(&self, vendor: VendorId) -> Result<bool, ExpenseRepositoryError> {
+        Ok(self
+            .merged()
+            .values()
+            .any(|expense| expense.vendor_id() == Some(vendor)))
+    }
+}
+
+impl VendorRepository for Stage<'_, VendorId, Vendor> {
+    fn next_id(&self) -> Result<VendorId, VendorRepositoryError> {
+        Ok(VendorId::from_raw(after(
+            self.highest_key().map(|id| id.raw()),
+        )))
+    }
+
+    fn get(&self, id: VendorId) -> Result<Option<Vendor>, VendorRepositoryError> {
+        Ok(Stage::get(self, id))
+    }
+
+    fn save(&mut self, vendor: &Vendor) -> Result<(), VendorRepositoryError> {
+        self.put(vendor.id(), vendor.clone());
+        Ok(())
+    }
+
+    fn remove(&mut self, id: VendorId) -> Result<(), VendorRepositoryError> {
+        self.changes.insert(id, None);
+        Ok(())
+    }
+
+    fn list(&self) -> Result<Vec<Vendor>, VendorRepositoryError> {
         Ok(self.values())
     }
 }

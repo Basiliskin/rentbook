@@ -266,6 +266,7 @@ impl From<AppError> for CommandError {
             AppError::TenantNotFound(_) => Self::domain("that tenant is not on record"),
             AppError::LeaseNotFound(_) => Self::domain("that lease is not on record"),
             AppError::ExpenseNotFound(_) => Self::domain("that expense is not on record"),
+            AppError::VendorNotFound(_) => Self::domain("that vendor is not on record"),
             AppError::DocumentNotFound(_) => Self::new(
                 ErrorKind::DocumentNotFound,
                 "that document is not on record",
@@ -459,6 +460,24 @@ fn expenses_refusal(error: ExpensesError) -> CommandError {
         }
         ExpensesError::UnknownUnit => CommandError::domain("that unit is not on record"),
         ExpensesError::UnknownProperty => CommandError::domain("that property is not on record"),
+        ExpensesError::EmptyVendorName => CommandError::validation("a vendor needs a name"),
+        ExpensesError::VendorNoteTooLong => {
+            CommandError::validation("a vendor note can be at most two thousand characters")
+        }
+        ExpensesError::InvalidVendorEmail => CommandError::new(
+            ErrorKind::InvalidEmail,
+            "that email address does not look right",
+        ),
+        ExpensesError::DuplicateVendorName => {
+            CommandError::domain("another vendor already has that name")
+        }
+        ExpensesError::VendorInUse => CommandError::domain(
+            "an expense names this vendor, so it cannot be deleted; hide it instead",
+        ),
+        ExpensesError::VendorHidden => {
+            CommandError::domain("that vendor is hidden; unhide it to choose it")
+        }
+        ExpensesError::UnknownVendor => CommandError::domain("that vendor is not on record"),
         ExpensesError::Money(_) => {
             CommandError::domain("the change breaks one of the rules for these records")
         }
@@ -550,6 +569,41 @@ mod tests {
                 shown.message
             );
             assert!(!shown.message.contains("Expense"), "{}", shown.message);
+        }
+    }
+
+    #[test]
+    fn vendor_refusals_reuse_existing_kinds_and_name_no_id() {
+        use rentbook_core::shared::VendorId;
+
+        let cases = [
+            (
+                AppError::VendorNotFound(VendorId::from_raw(731)),
+                ErrorKind::Domain,
+            ),
+            (ExpensesError::EmptyVendorName.into(), ErrorKind::Validation),
+            (
+                ExpensesError::VendorNoteTooLong.into(),
+                ErrorKind::Validation,
+            ),
+            (
+                ExpensesError::InvalidVendorEmail.into(),
+                ErrorKind::InvalidEmail,
+            ),
+            (ExpensesError::DuplicateVendorName.into(), ErrorKind::Domain),
+            (ExpensesError::VendorInUse.into(), ErrorKind::Domain),
+            (ExpensesError::VendorHidden.into(), ErrorKind::Domain),
+            (ExpensesError::UnknownVendor.into(), ErrorKind::Domain),
+        ];
+        for (error, kind) in cases {
+            let shown = CommandError::from(error);
+            assert_eq!(shown.kind, kind, "{}", shown.message);
+            assert!(
+                !shown.message.chars().any(|c| c.is_ascii_digit()),
+                "{}",
+                shown.message
+            );
+            assert!(!shown.message.contains("Vendor"), "{}", shown.message);
         }
     }
 
