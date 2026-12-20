@@ -80,3 +80,42 @@ pub enum InconsistentLedgerParts {
     #[error("allocation {position} differs from what replaying the entries produces")]
     AllocationDiffersFromReplay { position: usize },
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum DepositError {
+    #[error(transparent)]
+    Money(#[from] MoneyError),
+    #[error("a deposit cannot be recorded on a draft lease")]
+    HoldOnDraftLease,
+    #[error("a deposit amount must be greater than zero")]
+    NonPositiveHold,
+    #[error("a deposit must be in the same currency as the agreed deposit")]
+    HoldCurrencyDiffersFromAgreed,
+    #[error("a deposit cannot be received after today")]
+    HoldReceivedInFuture,
+    #[error("this deposit is more than the agreed deposit still to come")]
+    HoldExceedsAgreed,
+    #[error("no such deposit entry on this lease")]
+    UnknownDepositEntry,
+    #[error("this deposit has already been undone")]
+    DepositHoldAlreadyReversed,
+    #[error("undoing a deposit cannot itself be undone")]
+    CannotReverseDepositReversal,
+    #[error("stored deposit entries are inconsistent: {0}")]
+    InconsistentParts(InconsistentDepositParts),
+}
+
+/// What was wrong with a stored deposit account that no command could have produced.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum InconsistentDepositParts {
+    #[error("deposit entry at position {position} is out of sequence")]
+    EntryIdOutOfSequence { position: usize },
+    #[error("deposit at position {position} is not greater than zero")]
+    NonPositiveHold { position: usize },
+    #[error("deposit at position {position} is in another currency than the account")]
+    HoldInOtherCurrency { position: usize },
+    #[error("deposit reversal at position {position} names no earlier deposit")]
+    ReversalOfNoEarlierHold { position: usize },
+    #[error("deposit reversal at position {position} undoes a deposit already undone")]
+    HoldReversedTwice { position: usize },
+}

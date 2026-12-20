@@ -17,6 +17,7 @@ import { tenantNames, unitName } from "./leaseDisplay";
 import { LeaseDetail, leaseStatusLabel } from "./LeaseDetail";
 import { formatMinor } from "./money";
 import { PostRentButton } from "./PostRentButton";
+import { RecordDepositForm } from "./RecordDepositForm";
 import { RecordPaymentForm, recordPaymentRefusal } from "./RecordPaymentForm";
 import { RenewForm, renewLeaseRefusal } from "./RenewForm";
 import { SlideOver } from "./SlideOver";
@@ -61,7 +62,8 @@ type Panel =
   | { kind: "changeRent"; lease: LeaseRowDto }
   | { kind: "renew"; lease: LeaseRowDto }
   | { kind: "recordPayment"; lease: LeaseRowDto }
-  | { kind: "setTrackingStart"; lease: LeaseRowDto };
+  | { kind: "setTrackingStart"; lease: LeaseRowDto }
+  | { kind: "depositReceived"; lease: LeaseRowDto };
 
 const cancelWording = (leaseId: number): ConfirmationWording => ({
   phrase: `cancel lease ${leaseId}`,
@@ -357,6 +359,20 @@ export function LeasesScreen({ call, callRaw, openRequest = 0 }: LeasesScreenPro
                 () => call("set_tracking_start", { leaseId: panel.lease.id, ...tracking }),
                 trackingStartRefusal,
               )
+            }
+          />
+        </SlideOver>
+      )}
+      {panel?.kind === "depositReceived" && records && (
+        <SlideOver title="Record deposit received" refusal={panelRefusal} onClose={closePanel}>
+          <RecordDepositForm
+            unit={unitName(records.properties, panel.lease.unitId)}
+            tenants={tenantNames(records.tenants, panel.lease.tenantIds)}
+            busy={busy}
+            onInvalid={setPanelRefusal}
+            onCancel={closePanel}
+            onSubmit={(received) =>
+              submitPanel(() => call("record_deposit_hold", { leaseId: panel.lease.id, ...received }), errorMessage)
             }
           />
         </SlideOver>

@@ -9,6 +9,13 @@ pub(crate) enum StoredAllocationKind {
     Released,
 }
 
+/// How a deposit entry row stores its kind; the row's other columns carry the entry's values.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StoredDepositKind {
+    Hold,
+    HoldReversal,
+}
+
 pub(crate) fn entry_kind_text(kind: EntryKind) -> &'static str {
     match kind {
         EntryKind::OpeningBalance => "OPENING_BALANCE",
@@ -49,6 +56,21 @@ pub(crate) fn allocation_kind_from_text(text: &str) -> Result<StoredAllocationKi
     }
 }
 
+pub(crate) fn deposit_kind_text(kind: StoredDepositKind) -> &'static str {
+    match kind {
+        StoredDepositKind::Hold => "DEPOSIT_HOLD",
+        StoredDepositKind::HoldReversal => "DEPOSIT_HOLD_REVERSAL",
+    }
+}
+
+pub(crate) fn deposit_kind_from_text(text: &str) -> Result<StoredDepositKind, MappingError> {
+    match text {
+        "DEPOSIT_HOLD" => Ok(StoredDepositKind::Hold),
+        "DEPOSIT_HOLD_REVERSAL" => Ok(StoredDepositKind::HoldReversal),
+        other => Err(MappingError::UnknownDepositKind(other.to_owned())),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -81,6 +103,17 @@ mod tests {
     }
 
     #[test]
+    fn every_deposit_kind_has_fixed_text_that_reads_back() {
+        for (kind, text) in [
+            (StoredDepositKind::Hold, "DEPOSIT_HOLD"),
+            (StoredDepositKind::HoldReversal, "DEPOSIT_HOLD_REVERSAL"),
+        ] {
+            assert_eq!(deposit_kind_text(kind), text);
+            assert_eq!(deposit_kind_from_text(text).unwrap(), kind);
+        }
+    }
+
+    #[test]
     fn unknown_or_differently_cased_text_is_rejected() {
         for bad in ["REFUND", "RentCharge", "rent_charge", ""] {
             assert!(
@@ -96,6 +129,21 @@ mod tests {
                 matches!(
                     allocation_kind_from_text(bad),
                     Err(MappingError::UnknownAllocationKind(ref text)) if text == bad
+                ),
+                "{bad:?} accepted"
+            );
+        }
+        for bad in [
+            "HOLD",
+            "DepositHold",
+            "deposit_hold",
+            "DEPOSIT_TRANSFER",
+            "",
+        ] {
+            assert!(
+                matches!(
+                    deposit_kind_from_text(bad),
+                    Err(MappingError::UnknownDepositKind(ref text)) if text == bad
                 ),
                 "{bad:?} accepted"
             );

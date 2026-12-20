@@ -3,10 +3,10 @@ use std::collections::BTreeMap;
 use time::Date;
 
 use crate::billing::application::{
-    LeaseLedgerRepository, LeaseTrackingRepository, LeaseTrackingRepositoryError,
-    LedgerRepositoryError,
+    DepositAccountRepository, DepositAccountRepositoryError, LeaseLedgerRepository,
+    LeaseTrackingRepository, LeaseTrackingRepositoryError, LedgerRepositoryError,
 };
-use crate::billing::domain::{LeaseLedger, LeaseTracking};
+use crate::billing::domain::{DepositAccount, LeaseLedger, LeaseTracking};
 use crate::documents::application::{DocumentFilter, DocumentRepository, DocumentRepositoryError};
 use crate::documents::domain::{BlobAddress, Document, DocumentLink, EntityKind};
 use crate::expenses::application::{
@@ -100,6 +100,10 @@ pub trait UnitOfWorkTransaction:
     /// The document store beside every store a document link can name, for reading, so linking
     /// can check a record staged earlier in the same run.
     fn document_linking(&mut self) -> DocumentLinking<'_>;
+
+    /// The deposit store for writing beside the lease store for reading, so recording a Hold can
+    /// check the lease's agreed deposit and status.
+    fn deposits(&mut self) -> (&mut dyn DepositAccountRepository, &dyn LeaseRepository);
 }
 
 /// What [`UnitOfWorkTransaction::document_linking`] lends out.
@@ -124,6 +128,7 @@ pub struct InMemoryUnitOfWork {
     documents: BTreeMap<DocumentId, Document>,
     expenses: BTreeMap<ExpenseId, Expense>,
     vendors: BTreeMap<VendorId, Vendor>,
+    deposits: BTreeMap<LeaseId, DepositAccount>,
 }
 
 impl InMemoryUnitOfWork {
@@ -148,6 +153,7 @@ impl InMemoryUnitOfWork {
             documents: Stage::over(&self.documents),
             expenses: Stage::over(&self.expenses),
             vendors: Stage::over(&self.vendors),
+            deposits: Stage::over(&self.deposits),
         };
         let (value, events) = command(&mut transaction)?;
         for event in &events {
@@ -163,6 +169,7 @@ impl InMemoryUnitOfWork {
         let documents = transaction.documents.changes;
         let expenses = transaction.expenses.changes;
         let vendors = transaction.vendors.changes;
+        let deposits = transaction.deposits.changes;
         apply(&mut self.leases, leases);
         apply(&mut self.ledgers, ledgers);
         apply(&mut self.tracking, tracking);
@@ -171,6 +178,7 @@ impl InMemoryUnitOfWork {
         apply(&mut self.documents, documents);
         apply(&mut self.expenses, expenses);
         apply(&mut self.vendors, vendors);
+        apply(&mut self.deposits, deposits);
         Ok(value)
     }
 
@@ -203,6 +211,7 @@ pub struct Transaction<'a> {
     documents: Stage<'a, DocumentId, Document>,
     expenses: Stage<'a, ExpenseId, Expense>,
     vendors: Stage<'a, VendorId, Vendor>,
+    deposits: Stage<'a, LeaseId, DepositAccount>,
 }
 
 impl Transaction<'_> {
@@ -283,6 +292,10 @@ impl UnitOfWorkTransaction for Transaction<'_> {
             &self.expenses,
             &self.vendors,
         )
+    }
+
+    fn deposits(&mut self) -> (&mut dyn DepositAccountRepository, &dyn LeaseRepository) {
+        (&mut self.deposits, &self.leases)
     }
 }
 
@@ -498,6 +511,33 @@ impl LeaseLedgerRepository for Stage<'_, LeaseId, LeaseLedger> {
 
     fn all(&self) -> Result<Vec<LeaseLedger>, LedgerRepositoryError> {
         Ok(self.values())
+    }
+}
+
+/// Refuses a save whose entries do not start with the ones already staged or committed, as the
+/// SQLite store does, so the contract suite holds both to append-only saves.
+impl DepositAccountRepository for Stage<'_, LeaseId, DepositAccount> {
+    fn get(
+        &self,
+        lease_id: LeaseId,
+    ) -> Result<Option<DepositAccount>, DepositAccountRepositoryError> {
+        Ok(Stage::get(self, lease_id))
+    }
+
+    fn save(&mut self, account: DepositAccount) -> Result<(), DepositAccountRepositoryError> {
+        if let Some(stored) = Stage::get(self, account.lease_id()) {
+            if stored.currency() != account.currency()
+                || !account.entries().starts_with(stored.entries())
+            {
+                return Err(DepositAccountRepositoryError::Storage(
+                    "deposit account differs from its stored history".into(),
+                ));
+            }
+        }
+        if !account.entries().is_empty() {
+            self.put(account.lease_id(), account);
+        }
+        Ok(())
     }
 }
 

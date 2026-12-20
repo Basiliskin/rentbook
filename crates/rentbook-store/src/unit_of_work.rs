@@ -1,6 +1,6 @@
 use rentbook_core::application::{AppError, DocumentLinking, EventHandler, UnitOfWorkTransaction};
 use rentbook_core::billing::application::{
-    LeaseLedgerRepository, LeaseTrackingRepository, LedgerRepositoryError,
+    DepositAccountRepository, LeaseLedgerRepository, LeaseTrackingRepository, LedgerRepositoryError,
 };
 use rentbook_core::billing::domain::LeaseLedger;
 use rentbook_core::documents::application::DocumentRepository;
@@ -15,9 +15,9 @@ use rentbook_core::shared::{Currency, LeaseId, PropertyId, TenantId, UnitId};
 use rusqlite::Connection;
 
 use crate::{
-    SqliteDocumentRepository, SqliteExpenseRepository, SqliteLeaseLedgerRepository,
-    SqliteLeaseRepository, SqliteLeaseTrackingRepository, SqlitePropertyRepository,
-    SqliteTenantRepository, SqliteVendorRepository,
+    SqliteDepositAccountRepository, SqliteDocumentRepository, SqliteExpenseRepository,
+    SqliteLeaseLedgerRepository, SqliteLeaseRepository, SqliteLeaseTrackingRepository,
+    SqlitePropertyRepository, SqliteTenantRepository, SqliteVendorRepository,
 };
 
 /// Runs one command and its event handlers inside a single SQLite transaction on a borrowed
@@ -55,6 +55,7 @@ impl<'c> SqliteUnitOfWork<'c> {
                 documents: SqliteDocumentRepository::new(&tx),
                 expenses: SqliteExpenseRepository::new(&tx, self.installation),
                 vendors: SqliteVendorRepository::new(&tx),
+                deposits: SqliteDepositAccountRepository::new(&tx, self.installation),
             };
             let (value, events) = command(&mut views)?;
             for event in &events {
@@ -82,6 +83,7 @@ struct SqliteTransaction<'t> {
     documents: SqliteDocumentRepository<'t>,
     expenses: SqliteExpenseRepository<'t>,
     vendors: SqliteVendorRepository<'t>,
+    deposits: SqliteDepositAccountRepository<'t>,
 }
 
 impl UnitOfWorkTransaction for SqliteTransaction<'_> {
@@ -156,6 +158,10 @@ impl UnitOfWorkTransaction for SqliteTransaction<'_> {
             &self.expenses,
             &self.vendors,
         )
+    }
+
+    fn deposits(&mut self) -> (&mut dyn DepositAccountRepository, &dyn LeaseRepository) {
+        (&mut self.deposits, &self.leases)
     }
 }
 

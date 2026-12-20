@@ -151,7 +151,7 @@ mod tests {
     use crate::billing::application::LedgerRepositoryError;
     use crate::billing::domain::LeaseTracking;
     use crate::leasing::application::RepositoryLeaseTerms;
-    use crate::leasing::application::{LeaseStanding, LeaseToPost};
+    use crate::leasing::application::{DepositTerms, LeaseStanding, LeaseToPost};
     use crate::shared::{Currency, FixedClock};
 
     /// Leasing as Billing sees it: every known lease and the leases billed today.
@@ -181,6 +181,9 @@ mod tests {
                 .iter()
                 .find(|standing| standing.lease_id == lease_id)
                 .cloned())
+        }
+        fn deposit_terms(&self, _lease_id: LeaseId) -> Result<Option<DepositTerms>, AppError> {
+            Ok(None)
         }
     }
 

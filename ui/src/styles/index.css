@@ -25,6 +25,7 @@
 @import "./screens/tenants.css";
 @import "./screens/leases.css";
 @import "./screens/ledger.css";
+@import "./screens/deposit.css";
 @import "./screens/arrears.css";
 @import "./screens/expenses.css";
 @import "./screens/vendors.css";

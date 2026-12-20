@@ -6,6 +6,8 @@ pub(crate) mod broken_storage;
 #[cfg(any(test, feature = "test-support"))]
 pub mod contract;
 #[cfg(any(test, feature = "test-support"))]
+pub mod contract_deposits;
+#[cfg(any(test, feature = "test-support"))]
 pub mod contract_expenses;
 #[cfg(any(test, feature = "test-support"))]
 pub mod contract_roll_up;

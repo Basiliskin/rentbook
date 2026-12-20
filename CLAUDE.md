@@ -92,6 +92,8 @@ Architecture rules:
   - bulk delete of Documents: a simple in-page Yes / Cancel (`BulkDeleteConfirm`, h27);
   - delete an Expense, and delete a vendor no Expense names: a simple in-page Yes / Cancel
     (D28). A vendor an Expense names is never deleted, only hidden (INV-E3);
+  - undo a deposit Hold: a simple in-page Yes / Cancel (`BulkDeleteConfirm` labelled "Confirm undo",
+    decision of 2026-12-19). It appends a Hold reversal; the Hold stays listed;
   - write-off: a required reason, no typed phrase (h20);
   - closing a slide-over drops unsaved input without asking (h13).
 

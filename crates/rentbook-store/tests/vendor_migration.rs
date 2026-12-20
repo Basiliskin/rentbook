@@ -15,6 +15,7 @@ use time::macros::date;
 const PASSWORD: &str = "invented-password-for-tests";
 const BEFORE_VENDORS_MIGRATION: usize = 11;
 const VENDORS_VERSION: i64 = 13;
+const LATEST_VERSION: i64 = 14;
 
 fn ils() -> Currency {
     Currency::new("ILS").unwrap()
@@ -107,7 +108,7 @@ fn a_vault_at_migration_12_upgrades_keeps_its_expenses_and_adds_an_empty_vendor_
     let vault = unlock_with_password_with(old.lock().dir(), PASSWORD, migrations()).unwrap();
     let conn = vault.connection();
 
-    assert_eq!(last_version(conn), VENDORS_VERSION);
+    assert_eq!(last_version(conn), LATEST_VERSION);
     let expenses = SqliteExpenseRepository::new(conn, ils()).list().unwrap();
     assert_eq!(expenses, [expense()]);
     assert_eq!(expenses[0].vendor_id(), None);

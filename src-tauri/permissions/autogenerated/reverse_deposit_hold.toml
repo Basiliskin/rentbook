@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-reverse-deposit-hold"
+description = "Enables the reverse_deposit_hold command without any pre-configured scope."
+commands.allow = ["reverse_deposit_hold"]
+
+[[permission]]
+identifier = "deny-reverse-deposit-hold"
+description = "Denies the reverse_deposit_hold command without any pre-configured scope."
+commands.deny = ["reverse_deposit_hold"]

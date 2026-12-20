@@ -9,8 +9,8 @@ use thiserror::Error;
 use time::{Date, Month};
 
 pub(crate) use billing::{
-    allocation_kind_from_text, allocation_kind_text, entry_kind_from_text, entry_kind_text,
-    StoredAllocationKind,
+    allocation_kind_from_text, allocation_kind_text, deposit_kind_from_text, deposit_kind_text,
+    entry_kind_from_text, entry_kind_text, StoredAllocationKind, StoredDepositKind,
 };
 pub(crate) use expenses::{category_from_text, category_text};
 pub(crate) use leasing::{end_reason_from_text, end_reason_text, status_from_text, status_text};
@@ -37,6 +37,8 @@ pub(crate) enum MappingError {
     UnknownEntryKind(String),
     #[error("unknown allocation kind {0:?}")]
     UnknownAllocationKind(String),
+    #[error("unknown deposit entry kind {0:?}")]
+    UnknownDepositKind(String),
     #[error("unknown expense category {0:?}")]
     UnknownCategory(String),
     #[error("stored position {0} is negative")]

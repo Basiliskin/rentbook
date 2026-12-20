@@ -24,6 +24,15 @@ pub struct LeaseStanding {
     pub ended: bool,
 }
 
+/// What deposit records need to know about one lease: the deposit agreed in its terms and
+/// whether it is still a Draft.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DepositTerms {
+    pub lease_id: LeaseId,
+    pub agreed: Money,
+    pub draft: bool,
+}
+
 /// Read-only view of lease terms for other modules; no Lease crosses it.
 pub trait LeaseTermsQuery {
     /// Active leases (holdover included) and leases that actually ended; Draft, Signed and
@@ -33,6 +42,10 @@ pub trait LeaseTermsQuery {
     /// None for an unknown lease. A lease counts as ended for every end reason, Cancelled
     /// and Renewed included.
     fn lease_standing(&self, lease_id: LeaseId) -> Result<Option<LeaseStanding>, AppError>;
+
+    /// None for an unknown lease. Only a Draft counts as draft; Signed, Active and Ended
+    /// leases, whatever the end reason, do not.
+    fn deposit_terms(&self, lease_id: LeaseId) -> Result<Option<DepositTerms>, AppError>;
 }
 
 pub struct RepositoryLeaseTerms<'a>(pub &'a dyn LeaseRepository);
@@ -53,6 +66,14 @@ impl LeaseTermsQuery for RepositoryLeaseTerms<'_> {
             lease_id,
             due_day: lease.due_day(),
             ended: lease.status() == LeaseStatus::Ended,
+        }))
+    }
+
+    fn deposit_terms(&self, lease_id: LeaseId) -> Result<Option<DepositTerms>, AppError> {
+        Ok(self.0.get(lease_id)?.map(|lease| DepositTerms {
+            lease_id,
+            agreed: lease.deposit(),
+            draft: lease.status() == LeaseStatus::Draft,
         }))
     }
 }
@@ -456,5 +477,85 @@ mod tests {
             Err(storage_fault())
         );
         assert_eq!(terms.leases_to_post(TODAY), Err(storage_fault()));
+        assert_eq!(
+            terms.deposit_terms(LeaseId::from_raw(1)),
+            Err(storage_fault())
+        );
+    }
+
+    fn deposit_terms_of(lease: Lease) -> DepositTerms {
+        let raw = lease.id().raw();
+        RepositoryLeaseTerms(&Leases(vec![lease]))
+            .deposit_terms(LeaseId::from_raw(raw))
+            .unwrap()
+            .unwrap()
+    }
+
+    #[test]
+    fn draft_lease_reports_draft_with_its_agreed_deposit() {
+        let terms = deposit_terms_of(draft(3, date!(2026 - 03 - 15), date!(2027 - 03 - 14)));
+
+        assert_eq!(
+            terms,
+            DepositTerms {
+                lease_id: LeaseId::from_raw(3),
+                agreed: shekels(900_000),
+                draft: true,
+            }
+        );
+    }
+
+    #[test]
+    fn signed_active_and_ended_leases_are_not_draft_whatever_the_end_reason() {
+        let mut prior = active(5, date!(2026 - 03 - 15), date!(2026 - 11 - 30));
+        let renewal = Lease::draft_renewal(
+            &prior,
+            NewLease {
+                unit_id: prior.unit_id(),
+                ..new_lease(6, date!(2026 - 12 - 01), date!(2027 - 11 - 30))
+            },
+        )
+        .unwrap();
+        prior.end_for_renewal(&renewal).unwrap();
+        let leases = [
+            signed(1, date!(2027 - 01 - 01), date!(2027 - 12 - 31)),
+            active(2, date!(2026 - 03 - 15), date!(2027 - 03 - 14)),
+            ended(
+                3,
+                date!(2026 - 03 - 15),
+                date!(2027 - 03 - 14),
+                date!(2026 - 06 - 17),
+            ),
+            cancelled(4, date!(2027 - 01 - 01), date!(2027 - 12 - 31)),
+            prior,
+        ];
+
+        for lease in leases {
+            let terms = deposit_terms_of(lease);
+            assert!(!terms.draft, "{:?}", terms.lease_id);
+            assert_eq!(terms.agreed, shekels(900_000));
+        }
+    }
+
+    #[test]
+    fn unknown_lease_has_no_deposit_terms() {
+        let leases = Leases(vec![active(
+            1,
+            date!(2026 - 03 - 15),
+            date!(2027 - 03 - 14),
+        )]);
+
+        assert_eq!(
+            RepositoryLeaseTerms(&leases).deposit_terms(LeaseId::from_raw(42)),
+            Ok(None)
+        );
+    }
+
+    #[test]
+    fn a_cancelled_lease_stays_ended_for_rent_and_not_draft_for_deposits() {
+        let lease = cancelled(1, date!(2027 - 01 - 01), date!(2027 - 12 - 31));
+
+        assert!(is_ended(lease.clone()));
+        assert!(!deposit_terms_of(lease).draft);
     }
 }

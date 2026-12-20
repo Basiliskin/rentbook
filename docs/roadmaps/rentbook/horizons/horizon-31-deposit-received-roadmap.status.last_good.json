@@ -1,0 +1,359 @@
+{
+  "roadmapFile": "docs/roadmaps/rentbook/horizons/horizon-31-deposit-received-roadmap.json",
+  "roadmapTask": "Deposit received (first slice of Slice 3 deposit accounts): a per-lease DepositAccount where the landlord records that deposit money arrived (a Hold, in full or in part) and can undo a mistaken Hold, while the lease page shows the agreed deposit, held and still to come, all computed in Rust.",
+  "createdAt": "2026-12-20T16:06:27Z",
+  "updatedAt": "2026-12-20T17:08:31Z",
+  "roadmapRevision": 0,
+  "phases": [
+    {
+      "phaseId": "deposit-account-domain",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-20T16:06:27Z",
+      "baseRef": "f7fdc2339e773ce2bcc239949163a0d2894ea953",
+      "baseDirty": true,
+      "notes": "Already dirty at start (planning output, not this phase): docs/roadmaps/rentbook/{MAP,decisions,discoveries,state}.md, horizons/horizon-31-deposit-received-roadmap.{json,md} | Changed: crates/rentbook-core/src/billing/domain/{deposit_account.rs (new), errors.rs, mod.rs}, crates/rentbook-core/tests/deposit_account_properties.rs (new), GLOSSARY.md, docs/roadmaps/rentbook/decisions.md (2 INV lines appended). DepositAccount with DepositHold/DepositHoldReversal entries, record_hold/reverse_hold/restore/held/still_to_come, DepositError + InconsistentDepositParts; INV-B6, B15-B19 allocated, next free B20.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-20T16:14:05Z",
+      "gradeResult": {
+        "phaseId": "deposit-account-domain",
+        "dimensionScores": [
+          {
+            "dimensionId": "hold-refusals-at-boundaries",
+            "score": 9,
+            "pass": true,
+            "evidence": "Exact-boundary accept/refuse tests for cap (300_000 ok / 300_001 refused), agreed 0, date today/today+1 via param, amount 0/negative, currency, draft flag; 5 distinct variants; no clock read."
+          },
+          {
+            "dimensionId": "reverse-once-append-only",
+            "score": 9,
+            "pass": true,
+            "evidence": "inv_b18 tests: append keeps original, reverse once, reversal never reversed, earlier hold reversible after later reversed; unknown id refused; no remove/retain/iter_mut; released amount re-accepted."
+          },
+          {
+            "dimensionId": "held-invariants-and-restore",
+            "score": 9,
+            "pass": true,
+            "evidence": "inv_b6 tests + proptest (Hold incl. invalid, Reverse, ReverseLastReversal, ReverseTwice) asserting 0<=held<=agreed and restore round-trip each step; restore refusals tested; restore accepts holds above smaller agreed; inv_b15..b19 present."
+          },
+          {
+            "dimensionId": "domain-purity-and-naming",
+            "score": 9,
+            "pass": true,
+            "evidence": "Imports std/time/shared/errors only; no LeaseLedger/EntryKind/LeaseTracking; Deposit-prefixed names; messages say deposit, no ids; GLOSSARY entries incl. Held unrelated to Held lease; cargo tree thiserror+time."
+          }
+        ],
+        "overallPass": true
+      },
+      "gateRun": "scripts/check-pins.sh; cargo fmt --all --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo tree -p rentbook-core -e normal --depth 1; cargo test --workspace --locked; npm --prefix ui run typecheck/test/build — all green",
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "still_to_come() can be negative after restore over a smaller agreed deposit; the deposit view/lease page must decide how to show it.",
+        "sizeChecks": [
+          {
+            "what": "DepositAccount entries per lease in memory",
+            "math": "~48 B x a few dozen entries < 2 KB; held() O(n^2) ~1k comparisons",
+            "limit": "memory / command latency",
+            "ok": true
+          }
+        ]
+      },
+      "failures": [
+        {
+          "at": "2026-12-20T16:14:05Z",
+          "attempt": 1,
+          "by": "execute",
+          "kind": "gate",
+          "gate": "cargo test --workspace --locked",
+          "detail": "7 tests in src-tauri/tests/documents_commands.rs failed at line 63: confirm_setup returned Storage error, while UI gates ran concurrently; phase touched no src-tauri code",
+          "resolvedBy": "retry",
+          "resolution": "Binary alone passed 68/68 and a full rerun of cargo test --workspace --locked exited 0; flake under load, noted in discoveries.md"
+        }
+      ]
+    },
+    {
+      "phaseId": "deposit-use-cases",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-20T16:15:56Z",
+      "baseRef": "f7fdc2339e773ce2bcc239949163a0d2894ea953",
+      "baseDirty": true,
+      "notes": "Already dirty at start (phase 1 work + planning output, uncommitted): GLOSSARY.md, crates/rentbook-core/src/billing/domain/{deposit_account.rs,errors.rs,mod.rs}, crates/rentbook-core/tests/deposit_account_properties.rs, docs/roadmaps/rentbook/{MAP,decisions,discoveries,state}.md, horizons/horizon-31-* | Changed: leasing/application/{lease_terms_query.rs (DepositTerms + deposit_terms + tests), mod.rs}; billing/application/{deposit_account.rs (new: deposit_view, record_deposit_hold, reverse_deposit_hold, DepositView/DepositLine, tests incl. inv_b20), ports.rs (DepositAccountRepository + error), mod.rs, arrears.rs + write_off.rs (Terms doubles)}; application/{error.rs (AppError::Deposit + From DepositAccountRepositoryError), broken_storage.rs (BrokenDeposits)}; src-tauri/src/error.rs (deposit_refusal, redacted, test); decisions.md (INV-B20 line, next free B21). lease_account.rs and rent_poster.rs needed no change (no LeaseTermsQuery doubles there). | grading payload: notes + 10 files, 240 diff lines + new deposit_account.rs; dirty-at-start excluded. No compensation.",
+      "unplannedFiles": [
+        "docs/roadmaps/rentbook/decisions.md"
+      ],
+      "completedAt": "2026-12-20T16:22:30Z",
+      "gateRun": [
+        {
+          "name": "pins",
+          "command": "scripts/check-pins.sh",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "core-deps",
+          "command": "cargo tree -p rentbook-core -e normal --depth 1 --prefix none --locked",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "fmt",
+          "command": "cargo fmt --all --check",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "clippy",
+          "command": "cargo clippy --workspace --all-targets --locked -- -D warnings",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "test",
+          "command": "cargo test --workspace --locked",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "ui-typecheck",
+          "command": "npm --prefix ui run typecheck",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "ui-test",
+          "command": "npm --prefix ui test",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "ui-build",
+          "command": "npm --prefix ui run build",
+          "exit": 0,
+          "pass": true
+        }
+      ],
+      "gradeResult": {
+        "phaseId": "deposit-use-cases",
+        "dimensionScores": [
+          {
+            "dimensionId": "read-port-only-widening",
+            "score": 9,
+            "pass": true,
+            "evidence": "Only leasing::application::{DepositTerms, LeaseTermsQuery} imported; LeaseStanding/lease_standing unchanged; tests cover Draft, Signed, Active, Ended, Cancelled, Renewed, unknown; doubles gain only deposit_terms."
+          },
+          {
+            "dimensionId": "use-case-behaviour",
+            "score": 9,
+            "pass": true,
+            "evidence": "Domain refuses before save; view from domain held/still_to_come; refusal tests keep saves unchanged; LeaseNotFound from all three; inv_b20 tests; no ledger/tracking repo in signatures; today and received_on required."
+          },
+          {
+            "dimensionId": "port-and-error-redaction",
+            "score": 9,
+            "pass": true,
+            "evidence": "Port mirrors LeaseLedgerRepository; From impl to AppError::Storage tested; AppError::Deposit + deposit_refusal in src-tauri with no-digit test; BrokenDeposits test covers all three use cases."
+          },
+          {
+            "dimensionId": "application-layer-boundary",
+            "score": 9,
+            "pass": true,
+            "evidence": "core deps thiserror+time; no SQL/now() in deposit_account.rs; arrears/write_off diffs only add the method; full cargo test green."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "Storage-fault test only covers a failing get(); 'domain accepts, save() fails' in record/reverse is untested (propagates via ?, low risk).",
+        "sizeChecks": [
+          {
+            "what": "DepositAccount entries per lease",
+            "math": "~64 B x a few entries per lease < 1 KB",
+            "limit": "process memory / SQLite row limits",
+            "ok": true
+          }
+        ],
+        "simplerPath": ""
+      }
+    },
+    {
+      "phaseId": "deposit-store",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-20T16:24:10Z",
+      "baseRef": "f7fdc2339e773ce2bcc239949163a0d2894ea953",
+      "baseDirty": true,
+      "notes": "Already dirty at start (phases 1-2 + planning output, uncommitted): GLOSSARY.md crates/rentbook-core/src/application/broken_storage.rs crates/rentbook-core/src/application/error.rs crates/rentbook-core/src/billing/application/arrears.rs crates/rentbook-core/src/billing/application/mod.rs crates/rentbook-core/src/billing/application/ports.rs crates/rentbook-core/src/billing/application/write_off.rs crates/rentbook-core/src/billing/domain/errors.rs crates/rentbook-core/src/billing/domain/mod.rs crates/rentbook-core/src/leasing/application/lease_terms_query.rs crates/rentbook-core/src/leasing/application/mod.rs docs/roadmaps/rentbook/MAP.md docs/roadmaps/rentbook/decisions.md docs/roadmaps/rentbook/discoveries.md docs/roadmaps/rentbook/state.md src-tauri/src/error.rs crates/rentbook-core/src/billing/application/deposit_account.rs crates/rentbook-core/src/billing/domain/deposit_account.rs crates/rentbook-core/tests/deposit_account_properties.rs docs/roadmaps/rentbook/horizons/horizon-31-deposit-received-roadmap.json docs/roadmaps/rentbook/horizons/horizon-31-deposit-received-roadmap.md docs/roadmaps/rentbook/horizons/horizon-31-deposit-received-roadmap.status.json docs/roadmaps/rentbook/horizons/horizon-31-deposit-received-roadmap.status.last_good.json  | Changed: crates/rentbook-store/src/{migrations/0014_billing_deposits.sql (new), migrations/mod.rs (array 13), deposit_repository.rs (new SqliteDepositAccountRepository: append-only prefix-checked save in a savepoint, load via DepositAccount::restore), mapping/billing.rs (StoredDepositKind DEPOSIT_HOLD/DEPOSIT_HOLD_REVERSAL + round-trip test), mapping/mod.rs (UnknownDepositKind), unit_of_work.rs (deposits field + accessor), lib.rs}; crates/rentbook-core/src/application/{unit_of_work.rs (deposits() on the trait, in-memory Stage with the same append-only refusal; empty account stores nothing), contract_deposits.rs (new, 5 cases), contract.rs (macro list), mod.rs}; crates/rentbook-store/tests/{deposit_migration.rs (new, 0013 vault upgrade), deposit_repository.rs (new: append-once, rewrite/drop refused, inv_b6_ raw-row refusals, over-cap loads, malformed rows), expense_migration.rs, lease_repository.rs, ledger_repository.rs (lists end 13, 14]), vendor_migration.rs (LATEST_VERSION 14)}; discoveries.md (1 line). tests/unit_of_work_contract.rs needed no change: the macro brings the new cases. | grading payload: notes + 11 files, ~650 lines. Compensation known: before release drop the commit (0014 + array entry together); after any vault opened with 0014, add a later migration instead.",
+      "unplannedFiles": [
+        "crates/rentbook-store/src/mapping/mod.rs",
+        "crates/rentbook-store/tests/deposit_repository.rs"
+      ],
+      "completedAt": "2026-12-20T16:33:27Z",
+      "gateRun": [
+        {
+          "name": "check-pins",
+          "command": "scripts/check-pins.sh",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "fmt",
+          "command": "cargo fmt --all --check",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "clippy",
+          "command": "cargo clippy --workspace --all-targets --locked -- -D warnings",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "core-deps",
+          "command": "cargo tree -p rentbook-core -e normal --depth 1 --prefix none --locked",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "cargo-test",
+          "command": "cargo test --workspace --locked",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "npm-ci",
+          "command": "npm ci --ignore-scripts --prefix ui",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "ui-typecheck",
+          "command": "npm --prefix ui run typecheck",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "ui-test",
+          "command": "npm --prefix ui test",
+          "exit": 0,
+          "pass": true
+        },
+        {
+          "name": "ui-build",
+          "command": "npm --prefix ui run build",
+          "exit": 0,
+          "pass": true
+        }
+      ],
+      "gradeResult": {
+        "phaseId": "deposit-store",
+        "dimensionScores": [
+          {
+            "dimensionId": "migration-0014-shape",
+            "score": 9,
+            "pass": true,
+            "evidence": "Only mod.rs changed under migrations/ plus new 0014; [Migration; 13] ending in version 14; PK (lease_id, entry_id), INTEGER amount, TEXT currency, nullable reverses, no REFERENCES; pinned lists end 13, 14]. Not 10: no CHECK tying kind to columns."
+          },
+          {
+            "dimensionId": "fixed-mapping-and-append-only-save",
+            "score": 9,
+            "pass": true,
+            "evidence": "Literal match arms DEPOSIT_HOLD/DEPOSIT_HOLD_REVERSAL, UnknownDepositKind, round-trip test; save prefix-checks and inserts only the tail in a savepoint; rewrite/drop refused and append-once tests pass."
+          },
+          {
+            "dimensionId": "load-rechecks-account-rules",
+            "score": 9,
+            "pass": true,
+            "evidence": "load goes through DepositAccount::restore; inv_b6_ raw-row tests refuse missing-Hold and twice-reversed; over-cap Holds load; 5 malformed shapes refused. Minor: over-cap test seeds no lease row."
+          },
+          {
+            "dimensionId": "unit-of-work-and-upgrade",
+            "score": 9,
+            "pass": true,
+            "evidence": "deposits() on trait, in-memory Stage applied on commit with the same refusal, SqliteTransaction field; 5 cases in macro run for both; rollback case; 0013 vault upgrade test with leases and ledger, empty accounts, ledgers identical; TempDir only."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "0014 has no CHECK constraints, so bad row shapes are caught only at load as MalformedEntry; acceptable since only this repo writes.",
+        "sizeChecks": [
+          {
+            "what": "billing_deposit_entry rows read per get/save",
+            "math": "~5 entries per lease x tens of leases = a few hundred rows; each get reads one lease's ~5 rows",
+            "limit": "SQLite limits, orders of magnitude above",
+            "ok": true
+          }
+        ],
+        "simplerPath": ""
+      }
+    },
+    {
+      "phaseId": "deposit-commands",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-20T16:35:29Z",
+      "baseRef": "f7fdc2339e773ce2bcc239949163a0d2894ea953",
+      "baseDirty": true,
+      "notes": "Already dirty at start: GLOSSARY.md crates/rentbook-core/src/application/broken_storage.rs crates/rentbook-core/src/application/contract.rs crates/rentbook-core/src/application/error.rs crates/rentbook-core/src/application/mod.rs crates/rentbook-core/src/application/unit_of_work.rs crates/rentbook-core/src/billing/application/arrears.rs crates/rentbook-core/src/billing/application/mod.rs crates/rentbook-core/src/billing/application/ports.rs crates/rentbook-core/src/billing/application/write_off.rs crates/rentbook-core/src/billing/domain/errors.rs crates/rentbook-core/src/billing/domain/mod.rs crates/rentbook-core/src/leasing/application/lease_terms_query.rs crates/rentbook-core/src/leasing/application/mod.rs crates/rentbook-store/src/lib.rs crates/rentbook-store/src/mapping/billing.rs crates/rentbook-store/src/mapping/mod.rs crates/rentbook-store/src/migrations/mod.rs crates/rentbook-store/src/unit_of_work.rs crates/rentbook-store/tests/expense_migration.rs crates/rentbook-store/tests/lease_repository.rs crates/rentbook-store/tests/ledger_repository.rs crates/rentbook-store/tests/vendor_migration.rs docs/roadmaps/rentbook/MAP.md docs/roadmaps/rentbook/decisions.md docs/roadmaps/rentbook/discoveries.md docs/roadmaps/rentbook/state.md src-tauri/src/error.rs crates/rentbook-core/src/application/contract_deposits.rs crates/rentbook-core/src/billing/application/deposit_account.rs crates/rentbook-core/src/billing/domain/deposit_account.rs crates/rentbook-core/tests/deposit_account_properties.rs crates/rentbook-store/src/deposit_repository.rs crates/rentbook-store/src/migrations/0014_billing_deposits.sql crates/rentbook-store/tests/deposit_migration.rs crates/rentbook-store/tests/deposit_repository.rs docs/roadmaps/rentbook/horizons/horizon-31-deposit-received-roadmap.json docs/roadmaps/rentbook/horizons/horizon-31-deposit-received-roadmap.md docs/roadmaps/rentbook/horizons/horizon-31-deposit-received-roadmap.status.json docs/roadmaps/rentbook/horizons/horizon-31-deposit-received-roadmap.status.last_good.json  | Changed: src-tauri/src/commands/billing.rs (DepositViewDto, DepositEntryDto, get_lease_deposit / record_deposit_hold / reverse_deposit_hold + _in fns), build.rs, lib.rs, capabilities/default.json, tests/commands.rs + no_path_commands.rs (64->67), new tests/deposit_commands.rs (10 tests), ui/src/ipc/contract.ts (DepositViewDto, DepositEntryDto, Commands, COMMAND_ARG_KEYS). error.rs deposit_refusal arms and their unit test were already present (dirty at start, written with the core DepositError) and are reused unchanged. contract.test.ts needed no change: it derives commands and arg keys from lib.rs and the Rust sources. Gates run locally all green.",
+      "unplannedFiles": [
+        "src-tauri/permissions/autogenerated/get_lease_deposit.toml",
+        "src-tauri/permissions/autogenerated/record_deposit_hold.toml",
+        "src-tauri/permissions/autogenerated/reverse_deposit_hold.toml"
+      ],
+      "completedAt": "2026-12-20T16:45:21Z",
+      "gateRun": "scripts/check-pins.sh; cargo fmt --all --check; cargo tree -p rentbook-core -e normal; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; npm --prefix ui run typecheck; npm --prefix ui test; npm --prefix ui run build (all exit 0)",
+      "gradeResult": {
+        "phaseId": "deposit-commands",
+        "dimensionScores": [
+          {
+            "dimensionId": "command-wiring",
+            "score": 9,
+            "pass": true
+          },
+          {
+            "dimensionId": "plain-redacted-refusals",
+            "score": 9,
+            "pass": true
+          },
+          {
+            "dimensionId": "dto-from-rust-and-clock",
+            "score": 9,
+            "pass": true
+          },
+          {
+            "dimensionId": "deposit-isolated-from-rent",
+            "score": 9,
+            "pass": true
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "DepositEntryDto is one flat struct with nullable amount/reverses; the lease-page phase must branch on kind, not on null checks.",
+        "sizeChecks": [
+          {
+            "what": "Deposit entries per DepositViewDto response",
+            "math": "~100 B x ~10 entries per lease ~ 1 KB",
+            "limit": "Tauri IPC payload, MBs",
+            "ok": true
+          }
+        ],
+        "simplerPath": ""
+      }
+    },
+    {
+      "phaseId": "deposit-lease-page",
+      "status": "awaiting-verification",
+      "attempts": 1,
+      "startedAt": "2026-12-20T17:05:25Z",
+      "baseRef": "f7fdc2339e773ce2bcc239949163a0d2894ea953",
+      "baseDirty": true,
+      "notes": "dirty at start (earlier horizon-31 phases, uncommitted): GLOSSARY.md,crates/rentbook-core/src/application/broken_storage.rs,crates/rentbook-core/src/application/contract.rs,crates/rentbook-core/src/application/error.rs,crates/rentbook-core/src/application/mod.rs,crates/rentbook-core/src/application/unit_of_work.rs,crates/rentbook-core/src/billing/application/arrears.rs,crates/rentbook-core/src/billing/application/mod.rs,crates/rentbook-core/src/billing/application/ports.rs,crates/rentbook-core/src/billing/application/write_off.rs,crates/rentbook-core/src/billing/domain/errors.rs,crates/rentbook-core/src/billing/domain/mod.rs,crates/rentbook-core/src/leasing/application/lease_terms_query.rs,crates/rentbook-core/src/leasing/application/mod.rs,crates/rentbook-store/src/lib.rs,crates/rentbook-store/src/mapping/billing.rs,crates/rentbook-store/src/mapping/mod.rs,crates/rentbook-store/src/migrations/mod.rs,crates/rentbook-store/src/unit_of_work.rs,crates/rentbook-store/tests/expense_migration.rs,crates/rentbook-store/tests/lease_repository.rs,crates/rentbook-store/tests/ledger_repository.rs,crates/rentbook-store/tests/vendor_migration.rs,docs/roadmaps/rentbook/MAP.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/state.md,src-tauri/build.rs,src-tauri/capabilities/default.json,src-tauri/src/commands/billing.rs,src-tauri/src/error.rs,src-tauri/src/lib.rs,src-tauri/tests/commands.rs,src-tauri/tests/no_path_commands.rs,ui/src/ipc/contract.ts,crates/rentbook-core/src/application/contract_deposits.rs,crates/rentbook-core/src/billing/application/deposit_account.rs,crates/rentbook-core/src/billing/domain/deposit_account.rs,crates/rentbook-core/tests/deposit_account_properties.rs,crates/rentbook-store/src/deposit_repository.rs,crates/rentbook-store/src/migrations/0014_billing_deposits.sql,crates/rentbook-store/tests/deposit_migration.rs,crates/rentbook-store/tests/deposit_repository.rs,docs/roadmaps/rentbook/horizons/horizon-31-deposit-received-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-31-deposit-received-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-31-deposit-received-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-31-deposit-received-roadmap.status.last_good.json,src-tauri/permissions/autogenerated/get_lease_deposit.toml,src-tauri/permissions/autogenerated/record_deposit_hold.toml,src-tauri/permissions/autogenerated/reverse_deposit_hold.toml,src-tauri/tests/deposit_commands.rs | changed: CLAUDE.md, docs/design-guide.md, ui/src/screens/{BulkDeleteConfirm,DepositPanel,DepositPanel.test,LeaseDetail,LeasesScreen,RecordDepositForm,RecordDepositForm.test}.tsx, ui/src/screens/leaseFixture.ts, ui/src/styles/index.css, ui/src/styles/screens/deposit.css. DepositPanel on the lease detail shows Rust's agreed/held/still-to-come and the Hold list, Undo via BulkDeleteConfirm (new optional label prop, 'Confirm undo'); 'Record deposit received' (all but Draft) opens a depositReceived slide-over with RecordDepositForm (blank required date); fixture answers get_lease_deposit by default. decisions.md line already written at planning, not edited.",
+      "unplannedFiles": []
+    }
+  ]
+}

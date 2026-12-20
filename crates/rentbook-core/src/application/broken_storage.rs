@@ -1,5 +1,8 @@
-use crate::billing::application::{LeaseLedgerRepository, LedgerRepositoryError};
-use crate::billing::domain::LeaseLedger;
+use crate::billing::application::{
+    DepositAccountRepository, DepositAccountRepositoryError, LeaseLedgerRepository,
+    LedgerRepositoryError,
+};
+use crate::billing::domain::{DepositAccount, LeaseLedger};
 use crate::expenses::application::{ExpenseRepository, ExpenseRepositoryError};
 use crate::expenses::domain::Expense;
 use crate::leasing::application::{
@@ -59,6 +62,18 @@ impl LeaseLedgerRepository for BrokenLedgers {
     }
     fn all(&self) -> Result<Vec<LeaseLedger>, LedgerRepositoryError> {
         Err(LedgerRepositoryError::Storage(FAULT.into()))
+    }
+}
+
+/// Fails every call, as a database that cannot be reached would.
+pub struct BrokenDeposits;
+
+impl DepositAccountRepository for BrokenDeposits {
+    fn get(&self, _: LeaseId) -> Result<Option<DepositAccount>, DepositAccountRepositoryError> {
+        Err(DepositAccountRepositoryError::Storage(FAULT.into()))
+    }
+    fn save(&mut self, _: DepositAccount) -> Result<(), DepositAccountRepositoryError> {
+        Err(DepositAccountRepositoryError::Storage(FAULT.into()))
     }
 }
 

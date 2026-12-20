@@ -1,7 +1,9 @@
 use thiserror::Error;
 
-use crate::billing::application::{LeaseTrackingRepositoryError, LedgerRepositoryError};
-use crate::billing::domain::BillingError;
+use crate::billing::application::{
+    DepositAccountRepositoryError, LeaseTrackingRepositoryError, LedgerRepositoryError,
+};
+use crate::billing::domain::{BillingError, DepositError};
 use crate::documents::application::DocumentRepositoryError;
 use crate::documents::domain::{DocumentLink, DocumentsError};
 use crate::expenses::application::{ExpenseRepositoryError, VendorRepositoryError};
@@ -20,6 +22,8 @@ pub enum AppError {
     Leasing(#[from] LeasingError),
     #[error(transparent)]
     Billing(#[from] BillingError),
+    #[error(transparent)]
+    Deposit(#[from] DepositError),
     #[error(transparent)]
     Properties(#[from] PropertiesError),
     #[error(transparent)]
@@ -91,6 +95,14 @@ impl From<LeaseTrackingRepositoryError> for AppError {
     }
 }
 
+impl From<DepositAccountRepositoryError> for AppError {
+    fn from(error: DepositAccountRepositoryError) -> Self {
+        match error {
+            DepositAccountRepositoryError::Storage(message) => AppError::Storage(message),
+        }
+    }
+}
+
 impl From<PropertyRepositoryError> for AppError {
     fn from(error: PropertyRepositoryError) -> Self {
         match error {
@@ -151,6 +163,10 @@ mod tests {
         );
         assert_eq!(
             AppError::from(LeaseTrackingRepositoryError::Storage("locked".into())),
+            AppError::Storage("locked".into())
+        );
+        assert_eq!(
+            AppError::from(DepositAccountRepositoryError::Storage("locked".into())),
             AppError::Storage("locked".into())
         );
     }

@@ -66,6 +66,26 @@ _Avoid_: Overpayment (as the record name), prepayment, balance (when meaning cre
 Money a tenant transferred to the landlord as security, held for them and owed back at the end of the lease minus deductions. It is never income.
 _Avoid_: Security, guarantee (when meaning money held)
 
+**Agreed deposit**:
+The deposit amount written in the lease. Holds can never add up to more than it.
+_Avoid_: Required deposit, deposit due
+
+**Hold**:
+A record that deposit money for a lease arrived, in full or in part, on the date it was received. It can be recorded once a lease is past Draft.
+_Avoid_: Deposit payment, deposit received (as the record name)
+
+**Hold reversal**:
+The undo of a Hold recorded by mistake. The Hold stays listed; a Hold is reversed only once, and a reversal is never reversed.
+_Avoid_: Delete deposit, refund (a refund gives money back; a reversal corrects a mistake)
+
+**Held (deposit)**:
+The deposit money held for a lease now: its Holds minus the Holds reversed. It is unrelated to a Held lease, which is a lease not billed until its tracking start is set.
+_Avoid_: Deposit balance, Held (without saying deposit)
+
+**Still to come**:
+The part of the Agreed deposit not received yet: Agreed deposit minus Held.
+_Avoid_: Deposit owed, deposit outstanding
+
 **Guarantee**:
 A bank guarantee or promissory note a tenant gives as security instead of money. It has an amount and an expiry date, and is not money held.
 _Avoid_: Deposit (when meaning a guarantee), collateral

@@ -1,12 +1,13 @@
 import { useCallback, useState, type ReactNode } from "react";
 import type { LeaseDisplayStatus, LeaseRowDto } from "../ipc/contract";
 import type { Call, RawCall } from "../ipc/invoke";
+import { DepositPanel } from "./DepositPanel";
 import { DocumentsPanel } from "./DocumentsPanel";
 import { formatDay, termRemaining } from "./leaseDisplay";
 import { LedgerPanel } from "./LedgerPanel";
 import { formatMinor } from "./money";
 
-export type LeasePanelKind = "end" | "changeRent" | "renew" | "recordPayment" | "setTrackingStart";
+export type LeasePanelKind = "end" | "changeRent" | "renew" | "recordPayment" | "setTrackingStart" | "depositReceived";
 
 const RENT_CHANGEABLE: ReadonlySet<LeaseDisplayStatus> = new Set(["Draft", "Signed", "Active"]);
 
@@ -221,6 +222,15 @@ export function LeaseDetail({
           <dd>{formatMinor(lease.deposit, lease.currency)}</dd>
         </div>
       </dl>
+
+      <DepositPanel
+        key={version}
+        call={call}
+        leaseId={id}
+        canRecord={status !== "Draft"}
+        busy={busy}
+        onRecord={() => onOpen("depositReceived")}
+      />
 
       <div className="lease-tabs" role="tablist" aria-label="Lease records">
         <button type="button" role="tab" aria-selected={tab === "ledger"} onClick={() => showTab("ledger")}>

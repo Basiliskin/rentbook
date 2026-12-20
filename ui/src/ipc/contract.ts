@@ -214,6 +214,28 @@ export interface LedgerViewDto {
   closingBalance: number;
 }
 
+export type DepositEntryKind = "Hold" | "HoldReversal";
+
+// A Hold has an amount and may be reversed; a HoldReversal has no amount and names the Hold it
+// reverses. date is the ISO date received (Hold) or undone (HoldReversal).
+export interface DepositEntryDto {
+  id: number;
+  kind: DepositEntryKind;
+  amount: number | null;
+  date: string;
+  reversed: boolean;
+  reverses: number | null;
+}
+
+// Minor units in `currency`, all computed in Rust.
+export interface DepositViewDto {
+  currency: string;
+  agreed: number;
+  held: number;
+  stillToCome: number;
+  entries: DepositEntryDto[];
+}
+
 // outstanding and credit are signed minor units in `currency`; agingDays counts days past due.
 // chargeId is null, and pending true, for an opening balance not yet entered in the ledger.
 export interface OverdueChargeDto {
@@ -511,6 +533,16 @@ export interface Commands {
     args: { leaseId: number; amount: number; reason: string };
     result: void;
   };
+  get_lease_deposit: { args: { leaseId: number }; result: DepositViewDto };
+  // amount is minor units in the installation currency; receivedOn is required (YYYY-MM-DD).
+  record_deposit_hold: {
+    args: { leaseId: number; amount: number; receivedOn: string };
+    result: DepositViewDto;
+  };
+  reverse_deposit_hold: {
+    args: { leaseId: number; entryId: number };
+    result: DepositViewDto;
+  };
   attach_document: { args: NoArgs; result: AttachedDocumentDto };
   list_documents: {
     args: { kind: DocumentEntityKind; entityId: number };
@@ -606,6 +638,9 @@ export const COMMAND_ARG_KEYS: {
   get_lease_ledger: ["leaseId"],
   get_arrears: [],
   write_off_lease_debt: ["leaseId", "amount", "reason"],
+  get_lease_deposit: ["leaseId"],
+  record_deposit_hold: ["leaseId", "amount", "receivedOn"],
+  reverse_deposit_hold: ["leaseId", "entryId"],
   attach_document: [],
   list_documents: ["kind", "entityId"],
   browse_documents: ["filter"],

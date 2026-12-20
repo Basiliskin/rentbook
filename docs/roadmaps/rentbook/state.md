@@ -62,3 +62,5 @@
 - 2026-12-19 | horizon 29 | completed | 7 phases, 0 amendments, 0 overrides
 - 2026-12-19 | horizon 30 | planned | Documents page catches up with Expenses and Vendors (roll-up INV-D22, Expense/Vendor rows with hidden flag, two drop-downs + Link to…): 3 phases, gate pass (1 minor fixed in place) — see horizon-30 roadmap.md
 - 2026-12-19 | horizon 30 | completed — 3 phases, 0 amendments, 0 overrides: Documents page Expense and Vendor drop-downs and Link to… rows, Rust roll-up to Expense receipts
+- 2026-12-19 | horizon 31 | planned | Deposit received (DepositAccount + INV-B6, Hold and Hold reversal, migration 0014, 3 commands, lease-page panel): 5 phases, gate pass (1 blocker + 2 major fixed in place) — see horizon-31 roadmap.md
+- 2026-12-20 | horizon 31 | completed — 5 phases, 0 amendments, 0 overrides: DepositAccount with Hold and Hold reversal (INV-B6, B15–B20), migration 0014, 3 commands, lease-page Deposit panel

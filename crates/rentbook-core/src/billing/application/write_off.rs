@@ -38,7 +38,7 @@ mod tests {
     use crate::billing::application::LedgerRepositoryError;
     use crate::billing::domain::{EntryKind, LeaseLedger};
     use crate::leasing::application::RepositoryLeaseTerms;
-    use crate::leasing::application::{LeaseStanding, LeaseToPost};
+    use crate::leasing::application::{DepositTerms, LeaseStanding, LeaseToPost};
     use crate::shared::{Currency, FixedClock, RentPeriod};
 
     const TODAY: Date = date!(2026 - 12 - 06);
@@ -57,6 +57,9 @@ mod tests {
                 .iter()
                 .find(|standing| standing.lease_id == lease_id)
                 .cloned())
+        }
+        fn deposit_terms(&self, _lease_id: LeaseId) -> Result<Option<DepositTerms>, AppError> {
+            Ok(None)
         }
     }
 

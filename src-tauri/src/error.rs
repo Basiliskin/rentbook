@@ -1,5 +1,5 @@
 use rentbook_core::application::AppError;
-use rentbook_core::billing::domain::BillingError;
+use rentbook_core::billing::domain::{BillingError, DepositError};
 use rentbook_core::documents::domain::DocumentsError;
 use rentbook_core::expenses::domain::ExpensesError;
 use rentbook_core::leasing::domain::LeasingError;
@@ -284,6 +284,7 @@ impl From<AppError> for CommandError {
             }
             AppError::Leasing(error) => leasing_refusal(error),
             AppError::Billing(error) => billing_refusal(error),
+            AppError::Deposit(error) => deposit_refusal(error),
             AppError::Period(_) => {
                 Self::domain("the change breaks one of the rules for these records")
             }
@@ -408,6 +409,36 @@ fn billing_refusal(error: BillingError) -> CommandError {
             "this lease has no unpaid charge to write off",
         ),
         _ => CommandError::domain("the change breaks one of the rules for these records"),
+    }
+}
+
+fn deposit_refusal(error: DepositError) -> CommandError {
+    match error {
+        DepositError::HoldOnDraftLease => {
+            CommandError::domain("a deposit can be recorded once the lease is signed")
+        }
+        DepositError::NonPositiveHold => {
+            CommandError::validation("a deposit amount must be more than zero")
+        }
+        DepositError::HoldCurrencyDiffersFromAgreed => {
+            CommandError::validation("a deposit must be in the currency of the agreed deposit")
+        }
+        DepositError::HoldReceivedInFuture => {
+            CommandError::validation("the received date cannot be after today")
+        }
+        DepositError::HoldExceedsAgreed => {
+            CommandError::domain("that is more than the agreed deposit still to come")
+        }
+        DepositError::UnknownDepositEntry => CommandError::domain("that deposit is not on record"),
+        DepositError::DepositHoldAlreadyReversed => {
+            CommandError::domain("this deposit has already been undone")
+        }
+        DepositError::CannotReverseDepositReversal => {
+            CommandError::domain("undoing a deposit cannot itself be undone")
+        }
+        DepositError::Money(_) | DepositError::InconsistentParts(_) => {
+            CommandError::domain("the change breaks one of the rules for these records")
+        }
     }
 }
 
@@ -569,6 +600,45 @@ mod tests {
                 shown.message
             );
             assert!(!shown.message.contains("Expense"), "{}", shown.message);
+        }
+    }
+
+    #[test]
+    fn deposit_refusals_reuse_existing_kinds_and_name_no_id() {
+        use rentbook_core::billing::domain::InconsistentDepositParts;
+        use rentbook_core::shared::MoneyError;
+
+        let cases = [
+            (DepositError::HoldOnDraftLease, ErrorKind::Domain),
+            (DepositError::NonPositiveHold, ErrorKind::Validation),
+            (
+                DepositError::HoldCurrencyDiffersFromAgreed,
+                ErrorKind::Validation,
+            ),
+            (DepositError::HoldReceivedInFuture, ErrorKind::Validation),
+            (DepositError::HoldExceedsAgreed, ErrorKind::Domain),
+            (DepositError::UnknownDepositEntry, ErrorKind::Domain),
+            (DepositError::DepositHoldAlreadyReversed, ErrorKind::Domain),
+            (
+                DepositError::CannotReverseDepositReversal,
+                ErrorKind::Domain,
+            ),
+            (DepositError::Money(MoneyError::Overflow), ErrorKind::Domain),
+            (
+                DepositError::InconsistentParts(InconsistentDepositParts::HoldReversedTwice {
+                    position: 731,
+                }),
+                ErrorKind::Domain,
+            ),
+        ];
+        for (error, kind) in cases {
+            let shown = CommandError::from(AppError::from(error));
+            assert_eq!(shown.kind, kind, "{}", shown.message);
+            assert!(
+                !shown.message.chars().any(|c| c.is_ascii_digit()),
+                "{}",
+                shown.message
+            );
         }
     }
 

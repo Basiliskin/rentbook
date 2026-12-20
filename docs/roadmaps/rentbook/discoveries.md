@@ -204,3 +204,32 @@
 - 2026-12-19 | horizon 30 | guard g16: invented fixtures: Fixtures use 'Invented Plumbing', 'Ana Invented', 'Robin Ash'.
 - 2026-12-19 | horizon 30 | guard g21: glossary: GLOSSARY.md:135-137 Hidden vendor; avoid Archived, deleted, inactive.
 - 2026-12-19 | horizon 30 | flaky test: DocumentsScreen.test.tsx "no more than four thumbnails load at the same time" failed once under load (parallel cargo test), passed on rerun — timing-dependent
+- 2026-12-19 | horizon 31 | needs: LeaseTermsQuery exposes agreed deposit and Draft vs other status: Widen the port (new method e.g. deposit_terms(lease_id) or new LeaseStanding fields) keeping 'ended' meaning (INV-B9, INV-B12). Implement
+- 2026-12-19 | horizon 31 | needs: Billing domain home and errors: Add deposit_account.rs; new BillingError variants or DepositError.
+- 2026-12-19 | horizon 31 | conflict: Held name collision: Code names DepositHold/deposit_held; add GLOSSARY entries Hold, Hold reversal, Still to come.
+- 2026-12-19 | horizon 31 | needs: ports and error wiring: Add DepositAccountRepository + error; use cases in billing/application/deposit_account.rs.
+- 2026-12-19 | horizon 31 | needs: read-view pattern: deposit_view mirrors it; its 'writes nothing' rule gets its own INV id.
+- 2026-12-19 | horizon 31 | needs: next free billing INV id: INV-B6 + INV-B15 onward.
+- 2026-12-19 | horizon 31 | conflict: horizon 4 line: Superseding decision line + reorder line.
+- 2026-12-19 | horizon 31 | needs: proptest: tests/deposit_account_properties.rs; no dependency change.
+- 2026-12-19 | horizon 31 | needs: unit-of-work accessor: Add deposits() -> (&mut dyn DepositAccountRepository, &dyn LeaseRepository); in-memory Stage; SqliteTransaction impl in the same phase so the workspace compiles (fold in).
+- 2026-12-19 | horizon 31 | needs: contract suite: contract_deposits.rs + harness reader.
+- 2026-12-19 | horizon 31 | needs: persistence precedent: Per-account entry ids like LedgerEntryId; append-only save.
+- 2026-12-19 | horizon 31 | needs: migration 0014: 0014_billing_deposits.sql, array 13, mapping + round-trip test.
+- 2026-12-19 | horizon 31 | guard g18: pinned version lists: Update them; add tests/deposit_migration.rs from a 0013 vault.
+- 2026-12-19 | horizon 31 | needs: SqliteUnitOfWork wiring: deposits field + accessor.
+- 2026-12-19 | horizon 31 | needs: Tauri billing commands: get_lease_deposit, record_deposit_hold, reverse_deposit_hold.
+- 2026-12-19 | horizon 31 | conflict: default date: User decides: blank required date (as payments) or Rust-supplied today in the deposit view DTO.
+- 2026-12-19 | horizon 31 | guard g1: command count pinned 3 times: Raise all three to 67.
+- 2026-12-19 | horizon 31 | needs: ErrorKind mapping: Map deposit variants with redacted text; reuse Validation/Domain.
+- 2026-12-19 | horizon 31 | guard g3: contract pins: Mirror in the same phase as Rust commands.
+- 2026-12-19 | horizon 31 | needs: lease detail: DepositPanel keyed by version.
+- 2026-12-19 | horizon 31 | needs: slide-over owner: depositReceived panel + RecordDepositForm.
+- 2026-12-19 | horizon 31 | guard g20: Yes/Cancel: Reuse with optional label prop; add design-guide bullet.
+- 2026-12-19 | horizon 31 | guard g13: UI test: panel shows DTO stillToCome even when != agreed-held.
+- 2026-12-19 | horizon 31 | needs: storage-fault doubles: BrokenDeposits.
+- 2026-12-19 | horizon 31 | needs: command test precedent: src-tauri/tests/deposit_commands.rs.
+- 2026-12-19 | horizon 31 | conflict: Cancelled display: Button shown for everything but Draft; test Cancelled.
+- 2026-12-19 | horizon 31 | guard g14: First unlock with 0014 is a user hand check (copy vault folder first).
+- 2026-12-20 | horizon 31 | src-tauri/tests/documents_commands.rs setup (confirm_setup) can fail with a Storage error when the cargo test run overlaps the UI gates; passes alone and on rerun — run gates sequentially
+- 2026-12-20 | horizon 31 | deposit store: one row per entry, each carrying the currency; a reversal row has NULL amount. An account with no entries stores nothing and reads back as None in both units of work

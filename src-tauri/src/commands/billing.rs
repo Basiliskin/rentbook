@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use rentbook_core::application::AppError;
 use rentbook_core::billing::application::{
-    self as use_cases, LedgerLine, LedgerView, Payment, PaymentSplit,
+    self as use_cases, DepositLine, DepositView, LedgerLine, LedgerView, Payment, PaymentSplit,
 };
-use rentbook_core::billing::domain::EntryKind;
+use rentbook_core::billing::domain::{DepositEntryId, EntryKind};
 use rentbook_core::leasing::application::RepositoryLeaseTerms;
 use rentbook_core::leasing::domain::LeasingEvent;
 use rentbook_core::shared::{FixedClock, LeaseId};
@@ -97,6 +97,74 @@ impl From<LedgerLine> for LedgerLineDto {
     }
 }
 
+/// Amounts are minor units in `currency`; `held` and `stillToCome` are computed in Rust.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DepositViewDto {
+    pub currency: String,
+    pub agreed: i64,
+    pub held: i64,
+    pub still_to_come: i64,
+    pub entries: Vec<DepositEntryDto>,
+}
+
+/// A Hold has an amount and may be `reversed`; a HoldReversal has no amount and names the Hold
+/// it `reverses`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DepositEntryDto {
+    pub id: u64,
+    pub kind: String,
+    pub amount: Option<i64>,
+    pub date: String,
+    pub reversed: bool,
+    pub reverses: Option<u64>,
+}
+
+impl From<DepositView> for DepositViewDto {
+    fn from(view: DepositView) -> Self {
+        Self {
+            currency: view.agreed.currency().as_str().to_owned(),
+            agreed: view.agreed.minor(),
+            held: view.held.minor(),
+            still_to_come: view.still_to_come.minor(),
+            entries: view.lines.into_iter().map(DepositEntryDto::from).collect(),
+        }
+    }
+}
+
+impl From<DepositLine> for DepositEntryDto {
+    fn from(line: DepositLine) -> Self {
+        match line {
+            DepositLine::Hold {
+                entry_id,
+                amount,
+                received_on,
+                reversed,
+            } => Self {
+                id: entry_id.raw(),
+                kind: "Hold".to_owned(),
+                amount: Some(amount.minor()),
+                date: iso_date(received_on),
+                reversed,
+                reverses: None,
+            },
+            DepositLine::HoldReversal {
+                entry_id,
+                reverses,
+                on,
+            } => Self {
+                id: entry_id.raw(),
+                kind: "HoldReversal".to_owned(),
+                amount: None,
+                date: iso_date(on),
+                reversed: false,
+                reverses: Some(reverses.raw()),
+            },
+        }
+    }
+}
+
 fn entry_kind_name(kind: EntryKind) -> &'static str {
     match kind {
         EntryKind::OpeningBalance => "OpeningBalance",
@@ -181,6 +249,42 @@ pub async fn get_lease_ledger(
 ) -> Result<LedgerViewDto, CommandError> {
     let session = Arc::clone(&session);
     spawn_blocking(move || get_lease_ledger_in(&session, lease_id))
+        .await
+        .map_err(join_failed)?
+}
+
+#[tauri::command]
+pub async fn get_lease_deposit(
+    session: State<'_, Arc<Session>>,
+    lease_id: u64,
+) -> Result<DepositViewDto, CommandError> {
+    let session = Arc::clone(&session);
+    spawn_blocking(move || get_lease_deposit_in(&session, lease_id))
+        .await
+        .map_err(join_failed)?
+}
+
+#[tauri::command]
+pub async fn record_deposit_hold(
+    session: State<'_, Arc<Session>>,
+    lease_id: u64,
+    amount: i64,
+    received_on: String,
+) -> Result<DepositViewDto, CommandError> {
+    let session = Arc::clone(&session);
+    spawn_blocking(move || record_deposit_hold_in(&session, lease_id, amount, &received_on))
+        .await
+        .map_err(join_failed)?
+}
+
+#[tauri::command]
+pub async fn reverse_deposit_hold(
+    session: State<'_, Arc<Session>>,
+    lease_id: u64,
+    entry_id: u64,
+) -> Result<DepositViewDto, CommandError> {
+    let session = Arc::clone(&session);
+    spawn_blocking(move || reverse_deposit_hold_in(&session, lease_id, entry_id))
         .await
         .map_err(join_failed)?
 }
@@ -366,6 +470,84 @@ pub fn get_lease_ledger_in(
                     &*tracking,
                     lease_id,
                     installation,
+                )?;
+                Ok((view, Vec::<LeasingEvent>::new()))
+            },
+            &[],
+        )?;
+        Ok(view.into())
+    })
+}
+
+/// A lease's agreed deposit, how much of it is held and what is still to come; nothing is stored.
+pub fn get_lease_deposit_in(
+    session: &Session,
+    lease_id: u64,
+) -> Result<DepositViewDto, CommandError> {
+    let lease_id = LeaseId::from_raw(lease_id);
+    session.with_store(|store, _today| {
+        let view = store.run(
+            |tx| {
+                let (deposits, leases) = tx.deposits();
+                let view =
+                    use_cases::deposit_view(&RepositoryLeaseTerms(leases), &*deposits, lease_id)?;
+                Ok((view, Vec::<LeasingEvent>::new()))
+            },
+            &[],
+        )?;
+        Ok(view.into())
+    })
+}
+
+/// Records deposit money received on `received_on` (required) of `amount` minor units in the
+/// installation currency; a date after the session's today is refused.
+pub fn record_deposit_hold_in(
+    session: &Session,
+    lease_id: u64,
+    amount: i64,
+    received_on: &str,
+) -> Result<DepositViewDto, CommandError> {
+    let received_on = parse_date(received_on)?;
+    let lease_id = LeaseId::from_raw(lease_id);
+    session.with_store(|store, today| {
+        let amount = installation_money(amount, store.installation())?;
+        let view = store.run(
+            |tx| {
+                let (deposits, leases) = tx.deposits();
+                let view = use_cases::record_deposit_hold(
+                    &RepositoryLeaseTerms(leases),
+                    deposits,
+                    lease_id,
+                    amount,
+                    received_on,
+                    today,
+                )?;
+                Ok((view, Vec::<LeasingEvent>::new()))
+            },
+            &[],
+        )?;
+        Ok(view.into())
+    })
+}
+
+/// Undoes a Hold recorded by mistake, dated the session's today; the Hold stays listed.
+pub fn reverse_deposit_hold_in(
+    session: &Session,
+    lease_id: u64,
+    entry_id: u64,
+) -> Result<DepositViewDto, CommandError> {
+    let lease_id = LeaseId::from_raw(lease_id);
+    let entry_id = DepositEntryId::from_raw(entry_id);
+    session.with_store(|store, today| {
+        let view = store.run(
+            |tx| {
+                let (deposits, leases) = tx.deposits();
+                let view = use_cases::reverse_deposit_hold(
+                    &RepositoryLeaseTerms(leases),
+                    deposits,
+                    lease_id,
+                    entry_id,
+                    today,
                 )?;
                 Ok((view, Vec::<LeasingEvent>::new()))
             },

@@ -46,9 +46,10 @@ export function lease(overrides: Partial<LeaseRowDto>): LeaseRowDto {
 
 export type Answer = (args: unknown) => Promise<unknown>;
 
-/** What the selected lease's inline ledger and documents get when a test does not answer them itself. */
+/** What the selected lease's inline ledger, deposit and documents get when a test does not answer them itself. */
 const DEFAULT_ANSWERS: Partial<Record<CommandName, unknown>> = {
   get_lease_ledger: { lines: [], closingBalance: 0 },
+  get_lease_deposit: { currency: "ILS", agreed: 900000, held: 0, stillToCome: 900000, entries: [] },
   list_documents: [],
 };
 

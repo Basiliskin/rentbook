@@ -1,7 +1,7 @@
 use thiserror::Error;
 use time::Date;
 
-use crate::billing::domain::{LeaseLedger, LeaseTracking};
+use crate::billing::domain::{DepositAccount, LeaseLedger, LeaseTracking};
 use crate::shared::{LeaseId, Money};
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
@@ -41,4 +41,18 @@ pub trait LeaseTrackingRepository {
     fn pending_opening_balances(
         &self,
     ) -> Result<Vec<(LeaseId, Date, Money)>, LeaseTrackingRepositoryError>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum DepositAccountRepositoryError {
+    #[error("deposit storage failed: {0}")]
+    Storage(String),
+}
+
+pub trait DepositAccountRepository {
+    fn get(
+        &self,
+        lease_id: LeaseId,
+    ) -> Result<Option<DepositAccount>, DepositAccountRepositoryError>;
+    fn save(&mut self, account: DepositAccount) -> Result<(), DepositAccountRepositoryError>;
 }

@@ -35,6 +35,7 @@ use crate::shared::{
 
 use super::{AppError, EventHandler, UnitOfWorkTransaction};
 
+pub use super::contract_deposits::*;
 pub use super::contract_expenses::*;
 pub use super::contract_roll_up::*;
 pub use super::contract_vendors::*;
@@ -156,6 +157,11 @@ macro_rules! unit_of_work_contract {
             inv_e3_deleting_an_unused_vendor_keeps_its_documents_stored_and_unlinked,
             deleting_a_vendor_not_on_record_changes_nothing,
             inv_e3_a_vendor_reusing_a_deleted_id_inherits_no_documents,
+            a_deposit_hold_is_read_in_its_run_and_committed_with_it,
+            a_failing_run_leaves_the_deposit_account_unchanged,
+            a_hold_reversal_is_appended_after_the_hold_it_undoes,
+            a_deposit_account_with_a_rewritten_entry_is_refused,
+            a_deposit_account_with_no_entries_saves_nothing,
         );
     };
     (@cases $harness:ty; $($case:ident),+ $(,)?) => {
