@@ -8,7 +8,9 @@ use time::{Date, Month};
 use crate::documents::application::{browse_documents, DocumentBrowse, DocumentQuery};
 use crate::documents::domain::{DocumentLink, EntityKind};
 use crate::expenses::application::{add_vendor, record_expense, set_vendor_hidden};
-use crate::expenses::domain::{ExpenseCategory, ExpenseDetails, VendorDetails};
+use crate::expenses::domain::{
+    seeded_category_id, ExpenseDetails, SeededCategoryKey, VendorDetails,
+};
 use crate::properties::application::{add_property, add_unit, RepositoryUnitLookup};
 use crate::properties::domain::{PropertyAddress, UnitSpecs};
 use crate::shared::{Currency, Money, PropertyId, UnitId, VendorId};
@@ -42,15 +44,16 @@ fn paid(
     vendor: VendorId,
 ) -> Result<DocumentLink, AppError> {
     let ils = Currency::new("ILS").unwrap();
-    let (expenses, vendors, properties) = tx.expenses_and_vendors();
+    let (expenses, categories, vendors, properties) = tx.expenses();
     let id = record_expense(
         expenses,
+        categories,
         vendors,
         &RepositoryUnitLookup(properties),
         ExpenseDetails {
             property_id: on.0,
             unit_id: on.1,
-            category: ExpenseCategory::Repair,
+            category: seeded_category_id(SeededCategoryKey::Repair),
             amount: Money::new(30_000, ils, ils).unwrap(),
             paid_on: Date::from_calendar_date(2026, Month::July, 2).unwrap(),
             note: None,

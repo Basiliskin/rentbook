@@ -1,45 +1,17 @@
 use time::Date;
 
-use crate::shared::{ExpenseId, Money, PropertyId, UnitId, VendorId};
+use crate::shared::{ExpenseCategoryId, ExpenseId, Money, PropertyId, UnitId, VendorId};
 
 use super::errors::ExpensesError;
 
 pub const MAX_NOTE_CHARS: usize = 2000;
-
-/// The seeded categories, until a Settings screen lets the landlord add and rename them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum ExpenseCategory {
-    Repair,
-    Insurance,
-    PropertyTax,
-    BuildingFees,
-    AgentFees,
-    Accountant,
-    BankFees,
-    MortgageInterest,
-    Other,
-}
-
-impl ExpenseCategory {
-    pub const ALL: [ExpenseCategory; 9] = [
-        ExpenseCategory::Repair,
-        ExpenseCategory::Insurance,
-        ExpenseCategory::PropertyTax,
-        ExpenseCategory::BuildingFees,
-        ExpenseCategory::AgentFees,
-        ExpenseCategory::Accountant,
-        ExpenseCategory::BankFees,
-        ExpenseCategory::MortgageInterest,
-        ExpenseCategory::Other,
-    ];
-}
 
 /// What the landlord records about one payment. With no property it is a General Expense.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExpenseDetails {
     pub property_id: Option<PropertyId>,
     pub unit_id: Option<UnitId>,
-    pub category: ExpenseCategory,
+    pub category: ExpenseCategoryId,
     pub amount: Money,
     pub paid_on: Date,
     pub note: Option<String>,
@@ -91,7 +63,7 @@ impl Expense {
         self.details.unit_id
     }
 
-    pub fn category(&self) -> ExpenseCategory {
+    pub fn category(&self) -> ExpenseCategoryId {
         self.details.category
     }
 
@@ -140,6 +112,7 @@ mod tests {
     use time::macros::date;
 
     use super::*;
+    use crate::expenses::domain::{seeded_category_id, SeededCategoryKey};
     use crate::shared::Currency;
 
     fn ils() -> Currency {
@@ -150,7 +123,7 @@ mod tests {
         ExpenseDetails {
             property_id: None,
             unit_id: None,
-            category: ExpenseCategory::Repair,
+            category: seeded_category_id(SeededCategoryKey::Repair),
             amount: Money::new(minor, ils(), ils()).unwrap(),
             paid_on: date!(2026 - 03 - 10),
             note: note.map(str::to_owned),
@@ -251,12 +224,5 @@ mod tests {
         on_property.edit(details(200, None)).unwrap();
         assert_eq!(on_property.property_id(), None);
         assert_eq!(on_property.amount().minor(), 200);
-    }
-
-    #[test]
-    fn all_lists_the_nine_seeded_categories_once() {
-        let mut sorted = ExpenseCategory::ALL.to_vec();
-        sorted.dedup();
-        assert_eq!(sorted.len(), 9);
     }
 }

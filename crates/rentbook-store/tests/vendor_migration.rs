@@ -1,6 +1,7 @@
 use rentbook_core::expenses::application::{ExpenseRepository, VendorRepository};
 use rentbook_core::expenses::domain::{
-    Expense, ExpenseCategory, ExpenseDetails, Vendor, VendorDetails, VendorParts,
+    seeded_category_id, Expense, ExpenseDetails, SeededCategoryKey, Vendor, VendorDetails,
+    VendorParts,
 };
 use rentbook_core::shared::{Currency, ExpenseId, Money, VendorId};
 use rentbook_store::{migrations, SqliteExpenseRepository, SqliteVendorRepository};
@@ -15,7 +16,7 @@ use time::macros::date;
 const PASSWORD: &str = "invented-password-for-tests";
 const BEFORE_VENDORS_MIGRATION: usize = 11;
 const VENDORS_VERSION: i64 = 13;
-const LATEST_VERSION: i64 = 14;
+const LATEST_VERSION: i64 = 15;
 
 fn ils() -> Currency {
     Currency::new("ILS").unwrap()
@@ -65,7 +66,7 @@ fn expense() -> Expense {
         ExpenseDetails {
             property_id: None,
             unit_id: None,
-            category: ExpenseCategory::Repair,
+            category: seeded_category_id(SeededCategoryKey::Repair),
             amount: Money::new(45_050, ils(), ils()).unwrap(),
             paid_on: date!(2026 - 03 - 10),
             note: Some("invented boiler repair".into()),

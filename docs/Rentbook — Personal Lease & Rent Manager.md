@@ -280,6 +280,14 @@ documentIds[].
 - `category` comes from a list seeded at setup: Repair, Insurance, PropertyTax,
   BuildingFees, AgentFees, Accountant, BankFees, MortgageInterest, Other. The landlord can
   add and rename categories in Settings; a category in use cannot be deleted.
+- **INV-E5** A category any Expense names, of any year or Property, is never deleted, and
+  neither is one of the nine built-in categories, whatever it has been renamed to (they are
+  told apart by their seed key, not their name). A landlord-added category no Expense names
+  can be deleted after a simple in-page Yes / Cancel.
+- **INV-E6** Expense category names are trimmed, non-empty, at most 255 characters and
+  unique ignoring case (compared trimmed, with Unicode lowercase). A rename keeps the
+  category's id and, for a built-in one, its seed key, so every Expense in it shows the
+  new name.
 - **Mortgages:** only the interest is recorded, as a `MortgageInterest` expense. Loan
   principal and balances are out of scope.
 - Repairs are ordinary Expenses (category `Repair`) with photos/invoices attached.

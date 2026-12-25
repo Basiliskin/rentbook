@@ -6,7 +6,9 @@ use crate::billing::application::{
 use crate::billing::domain::{BillingError, DepositError};
 use crate::documents::application::DocumentRepositoryError;
 use crate::documents::domain::{DocumentLink, DocumentsError};
-use crate::expenses::application::{ExpenseRepositoryError, VendorRepositoryError};
+use crate::expenses::application::{
+    ExpenseCategoryRepositoryError, ExpenseRepositoryError, VendorRepositoryError,
+};
 use crate::expenses::domain::ExpensesError;
 use crate::leasing::application::{LeaseRepositoryError, TenantRepositoryError};
 use crate::leasing::domain::LeasingError;
@@ -131,6 +133,14 @@ impl From<ExpenseRepositoryError> for AppError {
     }
 }
 
+impl From<ExpenseCategoryRepositoryError> for AppError {
+    fn from(error: ExpenseCategoryRepositoryError) -> Self {
+        match error {
+            ExpenseCategoryRepositoryError::Storage(message) => AppError::Storage(message),
+        }
+    }
+}
+
 impl From<VendorRepositoryError> for AppError {
     fn from(error: VendorRepositoryError) -> Self {
         match error {
@@ -235,6 +245,14 @@ mod tests {
     fn expense_storage_fault_keeps_its_message() {
         assert_eq!(
             AppError::from(ExpenseRepositoryError::Storage("locked".into())),
+            AppError::Storage("locked".into())
+        );
+    }
+
+    #[test]
+    fn expense_category_storage_fault_keeps_its_message() {
+        assert_eq!(
+            AppError::from(ExpenseCategoryRepositoryError::Storage("locked".into())),
             AppError::Storage("locked".into())
         );
     }

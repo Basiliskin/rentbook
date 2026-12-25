@@ -12,13 +12,10 @@ use rentbook_core::documents::domain::{
     Document, DocumentFile, DocumentLink, DocumentsError, EntityKind, FileType, ViewableKind,
     MAX_DOCUMENT_BYTES,
 };
-use rentbook_core::expenses::application::{ExpenseRepository, VendorRepository};
 use rentbook_core::expenses::domain::{Expense, Vendor};
-use rentbook_core::leasing::application::{LeaseRepository, TenantRepository};
 use rentbook_core::leasing::domain::{Lease, Tenant};
-use rentbook_core::properties::application::PropertyRepository;
 use rentbook_core::properties::domain::Property;
-use rentbook_core::shared::{DocumentId, PropertyId, TenantId, UnitId};
+use rentbook_core::shared::{DocumentId, ExpenseCategoryId, PropertyId, TenantId, UnitId};
 use rentbook_store::SqliteUnitOfWork;
 use serde::{Deserialize, Serialize};
 use tauri::async_runtime::spawn_blocking;
@@ -373,10 +370,9 @@ pub fn list_documents_in(
     let kind = EntityKind::parse(kind).map_err(AppError::from)?;
     session.with_store(|store, _| {
         on_documents(store, |tx| {
-            let (documents, properties, leases, tenants, expenses, vendors) = tx.document_linking();
+            let documents = tx.document_linking().0;
             let listed = use_cases::list_documents(documents, kind, entity_id)?;
-            let labels =
-                Records::load(properties, leases, tenants, expenses, vendors)?.link_labels();
+            let labels = Records::load(tx)?.link_labels();
             Ok(listed
                 .iter()
                 .map(|document| document_row(document, &labels))
@@ -392,10 +388,10 @@ pub fn browse_documents_in(
     let query = document_query(filter)?;
     session.with_store(|store, _| {
         on_documents(store, |tx| {
-            let (documents, properties, leases, tenants, expenses, vendors) = tx.document_linking();
+            let (documents, properties, leases, _, expenses, _) = tx.document_linking();
             let browse =
                 use_cases::browse_documents(documents, properties, leases, expenses, query)?;
-            let records = Records::load(properties, leases, tenants, expenses, vendors)?;
+            let records = Records::load(tx)?;
             let labels = records.link_labels();
             Ok(BrowseDocumentsDto {
                 documents: browse
@@ -478,24 +474,28 @@ struct Records {
     leases: Vec<Lease>,
     tenants: Vec<Tenant>,
     expenses: Vec<Expense>,
+    category_names: BTreeMap<ExpenseCategoryId, String>,
     vendors: Vec<Vendor>,
 }
 
 impl Records {
-    fn load(
-        properties: &dyn PropertyRepository,
-        leases: &dyn LeaseRepository,
-        tenants: &dyn TenantRepository,
-        expenses: &dyn ExpenseRepository,
-        vendors: &dyn VendorRepository,
-    ) -> Result<Self, AppError> {
+    fn load(tx: &mut dyn UnitOfWorkTransaction) -> Result<Self, AppError> {
+        let (_, properties, leases, tenants, expenses, vendors) = tx.document_linking();
         let mut records = Self {
             properties: properties.all()?,
             leases: leases.all()?,
             tenants: tenants.all()?,
             expenses: expenses.list()?,
+            category_names: BTreeMap::new(),
             vendors: vendors.list()?,
         };
+        records.category_names = tx
+            .expenses()
+            .1
+            .list()?
+            .into_iter()
+            .map(|category| (category.id(), category.name().to_owned()))
+            .collect();
         records
             .properties
             .sort_by_key(|property| property.id().raw());
@@ -548,7 +548,7 @@ impl Records {
             name(
                 EntityKind::Expense,
                 expense.id().raw(),
-                expense_label(expense),
+                expense_label(expense, &self.category_names),
             );
         }
         for vendor in &self.vendors {
@@ -627,7 +627,7 @@ fn record_rows(browse: &DocumentBrowse, records: &Records) -> Vec<RecordRowDto> 
             Some(property) => addresses.get(&property).map(String::as_str),
             None => Some("General"),
         };
-        let label = expense_label(expense);
+        let label = expense_label(expense, &records.category_names);
         rows.push(row(
             EntityKind::Expense,
             expense.id().raw(),
@@ -699,8 +699,7 @@ pub fn link_document_in(
                 vendors,
             };
             let document = use_cases::link_document(documents, &linked, id, link)?;
-            let labels =
-                Records::load(properties, leases, tenants, expenses, vendors)?.link_labels();
+            let labels = Records::load(tx)?.link_labels();
             Ok(document_row(&document, &labels))
         })
     })
@@ -758,10 +757,9 @@ pub fn unlink_document_in(
     };
     session.with_store(|store, _| {
         on_documents(store, |tx| {
-            let (documents, properties, leases, tenants, expenses, vendors) = tx.document_linking();
+            let documents = tx.document_linking().0;
             let document = use_cases::unlink_document(documents, id, link)?;
-            let labels =
-                Records::load(properties, leases, tenants, expenses, vendors)?.link_labels();
+            let labels = Records::load(tx)?.link_labels();
             Ok(document_row(&document, &labels))
         })
     })
@@ -775,10 +773,9 @@ pub fn rename_document_in(
     let id = DocumentId::from_raw(id);
     session.with_store(|store, _| {
         on_documents(store, |tx| {
-            let (documents, properties, leases, tenants, expenses, vendors) = tx.document_linking();
+            let documents = tx.document_linking().0;
             let document = use_cases::rename_document(documents, id, name)?;
-            let labels =
-                Records::load(properties, leases, tenants, expenses, vendors)?.link_labels();
+            let labels = Records::load(tx)?.link_labels();
             Ok(document_row(&document, &labels))
         })
     })
@@ -792,10 +789,9 @@ pub fn set_document_note_in(
     let id = DocumentId::from_raw(id);
     session.with_store(|store, _| {
         on_documents(store, |tx| {
-            let (documents, properties, leases, tenants, expenses, vendors) = tx.document_linking();
+            let documents = tx.document_linking().0;
             let document = use_cases::set_document_note(documents, id, note)?;
-            let labels =
-                Records::load(properties, leases, tenants, expenses, vendors)?.link_labels();
+            let labels = Records::load(tx)?.link_labels();
             Ok(document_row(&document, &labels))
         })
     })

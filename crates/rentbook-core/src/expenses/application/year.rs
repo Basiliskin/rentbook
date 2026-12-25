@@ -71,7 +71,7 @@ mod tests {
     use time::macros::date;
 
     use super::*;
-    use crate::expenses::domain::{ExpenseCategory, ExpenseDetails};
+    use crate::expenses::domain::{seeded_category_id, ExpenseDetails, SeededCategoryKey};
     use crate::shared::{ExpenseId, MoneyError, PropertyId};
 
     const TODAY: Date = date!(2026 - 06 - 01);
@@ -84,7 +84,7 @@ mod tests {
         let details = ExpenseDetails {
             property_id: None,
             unit_id: None,
-            category: ExpenseCategory::Repair,
+            category: seeded_category_id(SeededCategoryKey::Repair),
             amount: Money::new(minor, ils(), ils()).unwrap(),
             paid_on: on,
             note: None,

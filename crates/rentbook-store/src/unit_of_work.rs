@@ -1,10 +1,14 @@
-use rentbook_core::application::{AppError, DocumentLinking, EventHandler, UnitOfWorkTransaction};
+use rentbook_core::application::{
+    AppError, DocumentLinking, EventHandler, ExpenseStores, UnitOfWorkTransaction,
+};
 use rentbook_core::billing::application::{
     DepositAccountRepository, LeaseLedgerRepository, LeaseTrackingRepository, LedgerRepositoryError,
 };
 use rentbook_core::billing::domain::LeaseLedger;
 use rentbook_core::documents::application::DocumentRepository;
-use rentbook_core::expenses::application::{ExpenseRepository, VendorRepository};
+use rentbook_core::expenses::application::{
+    ExpenseCategoryRepository, ExpenseRepository, VendorRepository,
+};
 use rentbook_core::leasing::application::{
     LeaseRepository, LeaseRepositoryError, TenantRepository, TenantRepositoryError,
 };
@@ -15,9 +19,10 @@ use rentbook_core::shared::{Currency, LeaseId, PropertyId, TenantId, UnitId};
 use rusqlite::Connection;
 
 use crate::{
-    SqliteDepositAccountRepository, SqliteDocumentRepository, SqliteExpenseRepository,
-    SqliteLeaseLedgerRepository, SqliteLeaseRepository, SqliteLeaseTrackingRepository,
-    SqlitePropertyRepository, SqliteTenantRepository, SqliteVendorRepository,
+    SqliteDepositAccountRepository, SqliteDocumentRepository, SqliteExpenseCategoryRepository,
+    SqliteExpenseRepository, SqliteLeaseLedgerRepository, SqliteLeaseRepository,
+    SqliteLeaseTrackingRepository, SqlitePropertyRepository, SqliteTenantRepository,
+    SqliteVendorRepository,
 };
 
 /// Runs one command and its event handlers inside a single SQLite transaction on a borrowed
@@ -55,6 +60,7 @@ impl<'c> SqliteUnitOfWork<'c> {
                 documents: SqliteDocumentRepository::new(&tx),
                 expenses: SqliteExpenseRepository::new(&tx, self.installation),
                 vendors: SqliteVendorRepository::new(&tx),
+                expense_categories: SqliteExpenseCategoryRepository::new(&tx),
                 deposits: SqliteDepositAccountRepository::new(&tx, self.installation),
             };
             let (value, events) = command(&mut views)?;
@@ -83,6 +89,7 @@ struct SqliteTransaction<'t> {
     documents: SqliteDocumentRepository<'t>,
     expenses: SqliteExpenseRepository<'t>,
     vendors: SqliteVendorRepository<'t>,
+    expense_categories: SqliteExpenseCategoryRepository<'t>,
     deposits: SqliteDepositAccountRepository<'t>,
 }
 
@@ -135,8 +142,23 @@ impl UnitOfWorkTransaction for SqliteTransaction<'_> {
         )
     }
 
-    fn expenses(&mut self) -> (&mut dyn ExpenseRepository, &dyn PropertyRepository) {
-        (&mut self.expenses, &self.properties)
+    fn expenses(&mut self) -> ExpenseStores<'_> {
+        (
+            &mut self.expenses,
+            &self.expense_categories,
+            &self.vendors,
+            &self.properties,
+        )
+    }
+
+    fn expense_categories(&mut self) -> &mut dyn ExpenseCategoryRepository {
+        &mut self.expense_categories
+    }
+
+    fn expense_categories_and_expenses(
+        &mut self,
+    ) -> (&mut dyn ExpenseCategoryRepository, &dyn ExpenseRepository) {
+        (&mut self.expense_categories, &self.expenses)
     }
 
     fn expenses_and_vendors(

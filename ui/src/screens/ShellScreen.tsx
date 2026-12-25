@@ -12,6 +12,7 @@ import { PropertiesScreen } from "./PropertiesScreen";
 import { restoreFailureMessage } from "./RestoreForm";
 import { goBackFailureMessage } from "./SafetyCopyCard";
 import type { SecretKind } from "./SecretFields";
+import { SettingsScreen } from "./SettingsScreen";
 import { Sidebar, type Page } from "./Sidebar";
 import { TenantsScreen } from "./TenantsScreen";
 import { VendorsScreen } from "./VendorsScreen";
@@ -168,6 +169,7 @@ export function ShellScreen({ call, callRaw, activationWarning, onLocked }: Shel
         {page === "Vendors" && <VendorsScreen call={call} callRaw={callRaw} openRequest={openRequest} />}
         {page === "Documents" && <DocumentsScreen call={call} callRaw={callRaw} />}
         {page === "Backup" && <BackupScreen call={call} actions={backupActions} />}
+        {page === "Settings" && <SettingsScreen call={call} />}
       </div>
     </div>
   );

@@ -9,7 +9,9 @@ use rentbook_app_lib::commands::documents::{
     BrowseDocumentsDto, BrowseFilterInput, DocumentDto, LinkChangeInput, RecordInput, RecordRowDto,
     Upload,
 };
-use rentbook_app_lib::commands::expenses::{record_expense_in, ExpenseInput};
+use rentbook_app_lib::commands::expenses::{
+    list_expense_categories_in, record_expense_in, ExpenseInput,
+};
 use rentbook_app_lib::commands::leases::{
     discard_lease_in, draft_lease_in, sign_lease_in, LeaseTerms,
 };
@@ -25,7 +27,7 @@ use rentbook_app_lib::session::Session;
 use rentbook_core::application::{AppError, UnitOfWorkTransaction};
 use rentbook_core::documents::domain::{DocumentLink, EntityKind, MAX_DOCUMENT_BYTES};
 use rentbook_core::expenses::application::{add_vendor, record_expense};
-use rentbook_core::expenses::domain::{ExpenseCategory, ExpenseDetails, VendorDetails};
+use rentbook_core::expenses::domain::{ExpenseDetails, SeededCategoryKey, VendorDetails};
 use rentbook_core::leasing::domain::TenantDetails;
 use rentbook_core::properties::application::RepositoryUnitLookup;
 use rentbook_core::shared::{Currency, DocumentId, FixedClock, Money, PropertyId};
@@ -1073,10 +1075,16 @@ fn expense_paid(
     paid_on: &str,
     vendor_id: Option<u64>,
 ) -> u64 {
+    let category_id = list_expense_categories_in(session)
+        .unwrap()
+        .into_iter()
+        .find(|row| row.name == category)
+        .unwrap()
+        .id;
     record_expense_in(
         session,
         ExpenseInput {
-            category: category.into(),
+            category_id,
             property_id,
             unit_id,
             amount_minor: 38_000,
@@ -2088,15 +2096,19 @@ fn an_expense_link_is_named_by_category_date_paid_and_amount() {
     let property = property(&profile.session);
     let expense = on_the_store(&profile, |tx| {
         let ils = Currency::new("ILS").unwrap();
-        let (expenses, vendors, properties) = tx.expenses_and_vendors();
+        let (expenses, categories, vendors, properties) = tx.expenses();
+        let property_tax = categories
+            .find_by_key(SeededCategoryKey::PropertyTax)?
+            .expect("Property tax is seeded");
         record_expense(
             expenses,
+            categories,
             vendors,
             &RepositoryUnitLookup(properties),
             ExpenseDetails {
                 property_id: Some(PropertyId::from_raw(property)),
                 unit_id: None,
-                category: ExpenseCategory::PropertyTax,
+                category: property_tax.id(),
                 amount: Money::new(12_500, ils, ils).unwrap(),
                 paid_on: Date::from_calendar_date(2026, Month::March, 10).unwrap(),
                 note: None,

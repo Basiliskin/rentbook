@@ -23,6 +23,7 @@ pub use error::AppError;
 pub use expense_removal::delete_expense;
 pub use overview::{address_label, overview_summary, AttentionItem, OverviewSummary};
 pub use unit_of_work::{
-    DocumentLinking, EventHandler, InMemoryUnitOfWork, Transaction, UnitOfWorkTransaction,
+    DocumentLinking, EventHandler, ExpenseStores, InMemoryUnitOfWork, Transaction,
+    UnitOfWorkTransaction,
 };
 pub use vendor_removal::delete_vendor;

@@ -6,6 +6,7 @@
 
 mod deposit_repository;
 mod document_repository;
+mod expense_category_repository;
 mod expense_repository;
 mod lease_repository;
 mod lease_tracking_repository;
@@ -19,6 +20,7 @@ mod vendor_repository;
 
 pub use deposit_repository::SqliteDepositAccountRepository;
 pub use document_repository::SqliteDocumentRepository;
+pub use expense_category_repository::SqliteExpenseCategoryRepository;
 pub use expense_repository::SqliteExpenseRepository;
 pub use lease_repository::SqliteLeaseRepository;
 pub use lease_tracking_repository::SqliteLeaseTrackingRepository;

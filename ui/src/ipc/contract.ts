@@ -395,25 +395,22 @@ export interface DraftLeaseTerms extends LeaseTerms {
   openingBalance?: number;
 }
 
-// Accepted as typed, in this order; Rust refuses any other text.
-export const EXPENSE_CATEGORIES = [
-  "Repair",
-  "Insurance",
-  "Property tax",
-  "Building fees",
-  "Agent fees",
-  "Accountant",
-  "Bank fees",
-  "Mortgage interest",
-  "Other",
-] as const;
-export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number];
+// builtIn marks the nine seeded categories; inUse is true while any Expense names the
+// category. Rust decides both.
+export interface ExpenseCategoryRowDto {
+  id: number;
+  name: string;
+  builtIn: boolean;
+  inUse: boolean;
+}
 
 // The labels are null for a General Expense, and unitLabel also for a whole-property one.
 // The vendor fields are all null when the Expense names no Vendor.
 export interface ExpenseRowDto {
   id: number;
-  category: ExpenseCategory;
+  categoryId: number;
+  // The category's stored name.
+  category: string;
   propertyId: number | null;
   unitId: number | null;
   propertyLabel: string | null;
@@ -437,7 +434,7 @@ export interface ExpensesYearDto {
 
 // Without a property it is a General Expense; a unit needs its property.
 export interface ExpenseInput {
-  category: ExpenseCategory;
+  categoryId: number;
   propertyId: number | null;
   unitId: number | null;
   amountMinor: number;
@@ -446,6 +443,38 @@ export interface ExpenseInput {
   // Absent or null: the Expense names no Vendor.
   vendorId?: number | null;
 }
+
+// Every field of these DTOs, so contract.test.ts can compare them with the Rust structs.
+export const EXPENSE_CATEGORY_ROW_FIELDS = {
+  id: true,
+  name: true,
+  builtIn: true,
+  inUse: true,
+} satisfies Record<keyof ExpenseCategoryRowDto, true>;
+export const EXPENSE_ROW_FIELDS = {
+  id: true,
+  categoryId: true,
+  category: true,
+  propertyId: true,
+  unitId: true,
+  propertyLabel: true,
+  unitLabel: true,
+  amountMinor: true,
+  paidOn: true,
+  note: true,
+  vendorId: true,
+  vendorName: true,
+  vendorHidden: true,
+} satisfies Record<keyof ExpenseRowDto, true>;
+export const EXPENSE_INPUT_FIELDS = {
+  categoryId: true,
+  propertyId: true,
+  unitId: true,
+  amountMinor: true,
+  paidOn: true,
+  note: true,
+  vendorId: true,
+} satisfies Record<keyof ExpenseInput, true>;
 
 // deletable is false while an Expense names the Vendor (INV-E3); then it can only be hidden.
 export interface VendorRowDto {
@@ -488,6 +517,8 @@ export interface Commands {
   unlock_with_password: { args: { password: string }; result: Opened };
   recover_with_words: { args: { words: string }; result: void };
   set_new_password: { args: { newPassword: string }; result: Opened };
+  // The open vault stays open; the recovery words and the records are untouched.
+  change_password: { args: { currentPassword: string; newPassword: string }; result: void };
   lock: { args: NoArgs; result: void };
   record_activity: { args: NoArgs; result: void };
   list_properties: { args: NoArgs; result: PropertyDto[] };
@@ -571,6 +602,14 @@ export interface Commands {
   delete_documents: { args: { documentIds: number[] }; result: void };
   // Without a year, today's year.
   list_expenses: { args: { year: number | null }; result: ExpensesYearDto };
+  // The built-in ones first, in their seeded order, then the landlord's own.
+  list_expense_categories: { args: NoArgs; result: ExpenseCategoryRowDto[] };
+  // The name is trimmed; another category's name in any case is refused.
+  add_expense_category: { args: { name: string }; result: number };
+  // A built-in category keeps its seed key; every Expense in it shows the new name.
+  rename_expense_category: { args: { categoryId: number; name: string }; result: void };
+  // Refused for a built-in category and for one any Expense names (INV-E5).
+  delete_expense_category: { args: { categoryId: number }; result: void };
   record_expense: { args: { details: ExpenseInput }; result: number };
   edit_expense: { args: { expenseId: number; details: ExpenseInput }; result: void };
   // Its documents stay, unlinked from it.
@@ -612,6 +651,7 @@ export const COMMAND_ARG_KEYS: {
   unlock_with_password: ["password"],
   recover_with_words: ["words"],
   set_new_password: ["newPassword"],
+  change_password: ["currentPassword", "newPassword"],
   lock: [],
   record_activity: [],
   list_properties: [],
@@ -653,6 +693,10 @@ export const COMMAND_ARG_KEYS: {
   delete_document: ["documentId"],
   delete_documents: ["documentIds"],
   list_expenses: ["year"],
+  list_expense_categories: [],
+  add_expense_category: ["name"],
+  rename_expense_category: ["categoryId", "name"],
+  delete_expense_category: ["categoryId"],
   record_expense: ["details"],
   edit_expense: ["expenseId", "details"],
   delete_expense: ["expenseId"],

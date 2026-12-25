@@ -1,15 +1,15 @@
 use rentbook_core::expenses::application::{ExpenseRepository, ExpenseRepositoryError};
 use rentbook_core::expenses::domain::{Expense, ExpenseDetails, ExpenseParts, ExpensesError};
-use rentbook_core::shared::{Currency, ExpenseId, PropertyId, UnitId, VendorId};
+use rentbook_core::shared::{Currency, ExpenseCategoryId, ExpenseId, PropertyId, UnitId, VendorId};
 use rusqlite::{params, Connection, Params, Row};
 use thiserror::Error;
 
 use crate::mapping::{
-    category_from_text, category_text, date_from_sql, date_to_sql, id_from_sql, id_to_sql,
-    money_from_sql, money_to_sql, MappingError,
+    date_from_sql, date_to_sql, id_from_sql, id_to_sql, money_from_sql, money_to_sql, MappingError,
 };
 
-const SELECT_EXPENSE: &str = "SELECT id, property_id, unit_id, category, amount_minor, currency, \
+const SELECT_EXPENSE: &str =
+    "SELECT id, property_id, unit_id, category_id, amount_minor, currency, \
                               paid_on, note, vendor_id FROM expenses_expense";
 
 #[derive(Debug, Error)]
@@ -44,7 +44,7 @@ struct ExpenseRow {
     id: i64,
     property_id: Option<i64>,
     unit_id: Option<i64>,
-    category: String,
+    category_id: Option<i64>,
     amount_minor: i64,
     currency: String,
     paid_on: String,
@@ -58,7 +58,7 @@ impl ExpenseRow {
             id: row.get(0)?,
             property_id: row.get(1)?,
             unit_id: row.get(2)?,
-            category: row.get(3)?,
+            category_id: row.get(3)?,
             amount_minor: row.get(4)?,
             currency: row.get(5)?,
             paid_on: row.get(6)?,
@@ -74,7 +74,9 @@ impl ExpenseRow {
             details: ExpenseDetails {
                 property_id: raw_id(self.property_id)?.map(PropertyId::from_raw),
                 unit_id: raw_id(self.unit_id)?.map(UnitId::from_raw),
-                category: category_from_text(&self.category)?,
+                category: ExpenseCategoryId::from_raw(id_from_sql(
+                    self.category_id.ok_or(MappingError::MissingCategory)?,
+                )?),
                 amount: money_from_sql(self.amount_minor, &self.currency, installation)?,
                 paid_on: date_from_sql(&self.paid_on)?,
                 note: self.note,
@@ -111,11 +113,11 @@ impl<'c> SqliteExpenseRepository<'c> {
         self.conn
             .prepare_cached(
                 "INSERT INTO expenses_expense \
-                 (id, property_id, unit_id, category, amount_minor, currency, paid_on, note, \
+                 (id, property_id, unit_id, category_id, amount_minor, currency, paid_on, note, \
                  vendor_id) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) \
                  ON CONFLICT (id) DO UPDATE SET property_id = excluded.property_id, \
-                 unit_id = excluded.unit_id, category = excluded.category, \
+                 unit_id = excluded.unit_id, category_id = excluded.category_id, \
                  amount_minor = excluded.amount_minor, currency = excluded.currency, \
                  paid_on = excluded.paid_on, note = excluded.note, \
                  vendor_id = excluded.vendor_id",
@@ -124,7 +126,7 @@ impl<'c> SqliteExpenseRepository<'c> {
                 id_to_sql(expense.id().raw())?,
                 raw_id(expense.property_id().map(|id| id.raw()))?,
                 raw_id(expense.unit_id().map(|id| id.raw()))?,
-                category_text(expense.category()),
+                id_to_sql(expense.category().raw())?,
                 amount.minor(),
                 amount.currency().as_str(),
                 date_to_sql(expense.paid_on())?,
@@ -145,6 +147,14 @@ impl<'c> SqliteExpenseRepository<'c> {
         Ok(self.conn.query_row(
             "SELECT EXISTS (SELECT 1 FROM expenses_expense WHERE vendor_id = ?1)",
             [id_to_sql(vendor.raw())?],
+            |row| row.get(0),
+        )?)
+    }
+
+    fn any_in(&self, category: ExpenseCategoryId) -> Result<bool, StoreError> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM expenses_expense WHERE category_id = ?1)",
+            [id_to_sql(category.raw())?],
             |row| row.get(0),
         )?)
     }
@@ -184,5 +194,9 @@ impl ExpenseRepository for SqliteExpenseRepository<'_> {
 
     fn names_vendor(&self, vendor: VendorId) -> Result<bool, ExpenseRepositoryError> {
         Ok(self.any_naming(vendor)?)
+    }
+
+    fn names_category(&self, category: ExpenseCategoryId) -> Result<bool, ExpenseRepositoryError> {
+        Ok(self.any_in(category)?)
     }
 }

@@ -3,8 +3,12 @@ use rentbook_core::documents::domain::{
     BlobAddress, Document, DocumentFile, DocumentLink, DocumentParts, EntityKind,
 };
 use rentbook_core::expenses::application::ExpenseRepository;
-use rentbook_core::expenses::domain::{Expense, ExpenseCategory, ExpenseDetails};
-use rentbook_core::shared::{Currency, DocumentId, ExpenseId, Money, PropertyId, UnitId};
+use rentbook_core::expenses::domain::{
+    seeded_category_id, Expense, ExpenseDetails, SeededCategoryKey,
+};
+use rentbook_core::shared::{
+    Currency, DocumentId, ExpenseCategoryId, ExpenseId, Money, PropertyId, UnitId,
+};
 use rentbook_store::{migrations, SqliteDocumentRepository, SqliteExpenseRepository};
 use rentbook_vault::{
     begin_setup, confirm_setup_with, unlock_with_password_with, Argon2Params, Migration,
@@ -73,7 +77,7 @@ fn document() -> Document {
     })
 }
 
-fn expense(id: u64, category: ExpenseCategory, place: Option<(u64, Option<u64>)>) -> Expense {
+fn expense(id: u64, category: ExpenseCategoryId, place: Option<(u64, Option<u64>)>) -> Expense {
     Expense::new(
         ExpenseId::from_raw(id),
         ExpenseDetails {
@@ -106,7 +110,7 @@ fn a_vault_at_migration_11_upgrades_keeps_its_documents_and_stores_expenses() {
 
     assert_eq!(
         versions(vault.connection()),
-        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     );
     let documents = SqliteDocumentRepository::new(vault.connection())
         .list_matching(&DocumentFilter::default())
@@ -115,7 +119,11 @@ fn a_vault_at_migration_11_upgrades_keeps_its_documents_and_stores_expenses() {
 
     let mut expenses = SqliteExpenseRepository::new(vault.connection(), ils());
     assert!(expenses.list().unwrap().is_empty());
-    let saved = expense(1, ExpenseCategory::Repair, Some((3, Some(30))));
+    let saved = expense(
+        1,
+        seeded_category_id(SeededCategoryKey::Repair),
+        Some((3, Some(30))),
+    );
     expenses.save(&saved).unwrap();
     assert_eq!(expenses.get(saved.id()).unwrap(), Some(saved));
 }
@@ -156,10 +164,10 @@ fn every_category_and_a_general_expense_read_back_unchanged() {
     let profile = TempDir::new().unwrap();
     let vault = new_vault(&profile, migrations());
     let mut expenses = SqliteExpenseRepository::new(vault.connection(), ils());
-    let saved: Vec<Expense> = ExpenseCategory::ALL
-        .iter()
+    let saved: Vec<Expense> = SeededCategoryKey::ALL
+        .into_iter()
         .zip(1..)
-        .map(|(&category, id)| expense(id, category, None))
+        .map(|(key, id)| expense(id, seeded_category_id(key), None))
         .collect();
     for expense in &saved {
         expenses.save(expense).unwrap();
@@ -171,15 +179,15 @@ fn every_category_and_a_general_expense_read_back_unchanged() {
 }
 
 #[test]
-fn a_stored_category_that_is_not_known_is_an_error_not_a_guess() {
+fn a_stored_expense_with_no_category_is_an_error_not_a_guess() {
     let profile = TempDir::new().unwrap();
     let vault = new_vault(&profile, migrations());
     vault
         .connection()
         .execute(
             "INSERT INTO expenses_expense \
-             (id, property_id, unit_id, category, amount_minor, currency, paid_on, note) \
-             VALUES (1, NULL, NULL, 'Plumbing', 100, 'ILS', '2026-03-10', NULL)",
+             (id, property_id, unit_id, category_id, amount_minor, currency, paid_on, note) \
+             VALUES (1, NULL, NULL, NULL, 100, 'ILS', '2026-03-10', NULL)",
             [],
         )
         .unwrap();
@@ -195,10 +203,18 @@ fn next_id_is_not_reused_after_the_highest_expense_is_removed() {
     let vault = new_vault(&profile, migrations());
     let mut expenses = SqliteExpenseRepository::new(vault.connection(), ils());
     expenses
-        .save(&expense(1, ExpenseCategory::Other, None))
+        .save(&expense(
+            1,
+            seeded_category_id(SeededCategoryKey::Other),
+            None,
+        ))
         .unwrap();
     expenses
-        .save(&expense(2, ExpenseCategory::Other, None))
+        .save(&expense(
+            2,
+            seeded_category_id(SeededCategoryKey::Other),
+            None,
+        ))
         .unwrap();
 
     expenses.remove(ExpenseId::from_raw(2)).unwrap();

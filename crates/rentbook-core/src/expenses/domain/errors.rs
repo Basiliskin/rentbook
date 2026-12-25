@@ -30,6 +30,18 @@ pub enum ExpensesError {
     VendorHidden,
     #[error("the vendor is not on record")]
     UnknownVendor,
+    #[error("the expense category is not on record")]
+    UnknownCategory,
+    #[error("an expense category needs a name")]
+    EmptyCategoryName,
+    #[error("an expense category name can be at most 255 characters")]
+    CategoryNameTooLong,
+    #[error("another expense category already has that name")]
+    DuplicateCategoryName,
+    #[error("a built-in expense category is never deleted")]
+    BuiltInCategory,
+    #[error("the expense category is named by an expense")]
+    CategoryInUse,
     #[error(transparent)]
     Money(#[from] MoneyError),
 }

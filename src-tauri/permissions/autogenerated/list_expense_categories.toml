@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-list-expense-categories"
+description = "Enables the list_expense_categories command without any pre-configured scope."
+commands.allow = ["list_expense_categories"]
+
+[[permission]]
+identifier = "deny-list-expense-categories"
+description = "Denies the list_expense_categories command without any pre-configured scope."
+commands.deny = ["list_expense_categories"]

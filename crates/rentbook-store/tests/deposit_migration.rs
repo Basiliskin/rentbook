@@ -19,6 +19,7 @@ use time::macros::date;
 const PASSWORD: &str = "invented-password-for-tests";
 const BEFORE_DEPOSITS_MIGRATION: usize = 12;
 const DEPOSITS_VERSION: i64 = 14;
+const LATEST_VERSION: i64 = 15;
 
 fn ils() -> Currency {
     Currency::new("ILS").unwrap()
@@ -115,7 +116,7 @@ fn a_vault_at_migration_13_upgrades_with_every_lease_on_an_empty_deposit_account
     let vault = unlock_with_password_with(old.lock().dir(), PASSWORD, migrations()).unwrap();
     let conn = vault.connection();
 
-    assert_eq!(last_version(conn), DEPOSITS_VERSION);
+    assert_eq!(last_version(conn), LATEST_VERSION);
     assert!(has_table(conn, "billing_deposit_entry"));
     let lease_repo = SqliteLeaseRepository::new(conn, ils());
     let deposits = SqliteDepositAccountRepository::new(conn, ils());

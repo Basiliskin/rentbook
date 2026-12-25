@@ -148,6 +148,10 @@ _Avoid_: Overhead, shared expense
 Money the landlord paid to own or run the rentals, including repairs and mortgage interest (never loan principal).
 _Avoid_: Cost, bill, work order
 
+**Expense category**:
+A named class of Expense, such as Repair or Insurance. The nine built-in ones are seeded with every vault and keep a fixed key when renamed; the landlord's own can be added later in Settings.
+_Avoid_: Type, tag, expense kind
+
 **Vendor**:
 Anyone the landlord pays to own or run the rentals: a tradesperson, a company, the bank, the city, the accountant. An Expense may name one.
 _Avoid_: Supplier, contractor, payee (as the general term)
@@ -231,3 +235,7 @@ _Avoid_: Password reset, reset mode
 **Lock / inactivity timeout**:
 Locking closes the database and wipes the master key from memory, leaving the vault Locked until the password or recovery words are entered again. The vault locks itself once the inactivity timeout (15 minutes by default) has passed with no recorded activity.
 _Avoid_: Log out, sign out, sleep
+
+**Settings**:
+The page for the vault's own choices: changing the password (which re-wraps the master key and leaves the records and recovery words as they are) and, from horizon 32, the Expense categories.
+_Avoid_: Preferences, options, account

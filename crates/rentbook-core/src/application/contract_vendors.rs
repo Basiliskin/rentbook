@@ -10,7 +10,8 @@ use crate::expenses::application::{
     vendor_expenses_for_year, ExpenseYear,
 };
 use crate::expenses::domain::{
-    Expense, ExpenseCategory, ExpenseDetails, ExpensesError, Vendor, VendorDetails,
+    seeded_category_id, Expense, ExpenseDetails, ExpensesError, SeededCategoryKey, Vendor,
+    VendorDetails,
 };
 use crate::properties::application::RepositoryUnitLookup;
 use crate::shared::{Currency, DocumentId, ExpenseId, Money, VendorId};
@@ -245,7 +246,7 @@ fn paid_to(vendor: Option<VendorId>, minor: i64) -> ExpenseDetails {
     ExpenseDetails {
         property_id: None,
         unit_id: None,
-        category: ExpenseCategory::Repair,
+        category: seeded_category_id(SeededCategoryKey::Repair),
         amount: Money::new(minor, ils(), ils()).unwrap(),
         paid_on: Date::from_calendar_date(2026, Month::March, 10).unwrap(),
         note: Some("invented boiler repair".into()),
@@ -257,9 +258,10 @@ fn record(
     tx: &mut dyn UnitOfWorkTransaction,
     details: ExpenseDetails,
 ) -> Result<ExpenseId, AppError> {
-    let (expenses, vendors, properties) = tx.expenses_and_vendors();
+    let (expenses, categories, vendors, properties) = tx.expenses();
     record_expense(
         expenses,
+        categories,
         vendors,
         &RepositoryUnitLookup(properties),
         details,
@@ -271,9 +273,10 @@ fn edit(
     id: ExpenseId,
     details: ExpenseDetails,
 ) -> Result<(), AppError> {
-    let (expenses, vendors, properties) = tx.expenses_and_vendors();
+    let (expenses, categories, vendors, properties) = tx.expenses();
     edit_expense(
         expenses,
+        categories,
         vendors,
         &RepositoryUnitLookup(properties),
         id,

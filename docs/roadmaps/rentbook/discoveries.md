@@ -233,3 +233,12 @@
 - 2026-12-19 | horizon 31 | guard g14: First unlock with 0014 is a user hand check (copy vault folder first).
 - 2026-12-20 | horizon 31 | src-tauri/tests/documents_commands.rs setup (confirm_setup) can fail with a Storage error when the cargo test run overlaps the UI gates; passes alone and on rerun — run gates sequentially
 - 2026-12-20 | horizon 31 | deposit store: one row per entry, each carrying the currency; a reversal row has NULL amount. An account with no entries stores nothing and reads back as None in both units of work
+- 2026-12-24 | horizon 32 | UnlockedVault::change_password (vault.rs:176) exists and is tested at vault/store layers; no Session method or command calls it; no app-layer password-change test exists
+- 2026-12-24 | horizon 32 | ExpenseCategory enum is used 86–91 times in 13 Rust files, mostly test fixtures; the IPC contract passes category display labels (EXPENSE_CATEGORIES in commands/expenses.rs:22)
+- 2026-12-24 | horizon 32 | 0012_expenses.sql stores category as TEXT NOT NULL codes (REPAIR … OTHER), no CHECK/FK/index; no table REFERENCES expenses_expense; bundled SQLCipher SQLite supports DROP COLUMN
+- 2026-12-24 | horizon 32 | contract.test.ts:76-81 regex-mirrors EXPENSE_CATEGORIES from commands/expenses.rs and fails if the Rust const is removed
+- 2026-12-24 | horizon 32 | SecretFields.tsx is a password-or-recovery-words chooser, not a new-password form; SetupScreen and RecoveryScreen use plain type=password inputs cleared after submit
+- 2026-12-24 | horizon 32 | Command count is pinned twice in src-tauri/tests/commands.rs (:671, :712) at 67; contract.test.ts:44 checks contract.ts against generate_handler!
+- 2026-12-24 | horizon 32 | Spec defines INV-E1..E4 only; the next free Expenses invariant ids are INV-E5 and INV-E6
+- 2026-12-24 | horizon 32 | store | expenses_expense keeps no foreign keys (vendor_migration.rs pins it, h29 decision); category_id has none either, the core check guards it [crates/rentbook-store/src/migrations/0015_expense_categories.sql] → later category phases rely on core checks, not SQL
+- 2026-12-24 | horizon 32 | src-tauri | a category id above i64::MAX is refused as Storage, not Validation (store id_to_sql, same for every id) [crates/rentbook-store/src/mapping/mod.rs:58] → later category phases test unknown ids within i64

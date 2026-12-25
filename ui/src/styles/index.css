@@ -34,3 +34,5 @@
 @import "./screens/overview.css";
 @import "./screens/documents.css";
 @import "./screens/backup.css";
+@import "./screens/settings.css";
+@import "./screens/settings-categories.css";

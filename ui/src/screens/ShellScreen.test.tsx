@@ -12,7 +12,7 @@ import { ShellScreen } from "./ShellScreen";
 
 afterEach(cleanup);
 
-const PAGES = ["Overview", "Properties", "Tenants", "Leases", "Arrears", "Expenses", "Vendors", "Documents", "Backup"];
+const PAGES = ["Overview", "Properties", "Tenants", "Leases", "Arrears", "Expenses", "Vendors", "Documents", "Backup", "Settings"];
 
 const SUMMARY: OverviewSummaryDto = {
   monthlyRent: 250000,
@@ -310,6 +310,14 @@ const LEFT_OUT: ExportVaultDto = {
   kind: "exported",
   leftOut: [{ id: 4, originalName: "boiler.pdf", addedAt: "2026-02-03" }],
 };
+
+test("the Settings nav item switches to the Settings page", async () => {
+  renderShell(() => Promise.resolve());
+  fireEvent.click(navButton("Settings"));
+
+  expectActivePage("Settings");
+  expect(await screenHeading("Password")).not.toBeNull();
+});
 
 test("the Backup nav item switches to the Backup page", () => {
   const { exportCalls } = openBackup(() => new Promise(() => {}));

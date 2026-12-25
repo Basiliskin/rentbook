@@ -64,3 +64,5 @@
 - 2026-12-19 | horizon 30 | completed — 3 phases, 0 amendments, 0 overrides: Documents page Expense and Vendor drop-downs and Link to… rows, Rust roll-up to Expense receipts
 - 2026-12-19 | horizon 31 | planned | Deposit received (DepositAccount + INV-B6, Hold and Hold reversal, migration 0014, 3 commands, lease-page panel): 5 phases, gate pass (1 blocker + 2 major fixed in place) — see horizon-31 roadmap.md
 - 2026-12-20 | horizon 31 | completed — 5 phases, 0 amendments, 0 overrides: DepositAccount with Hold and Hold reversal (INV-B6, B15–B20), migration 0014, 3 commands, lease-page Deposit panel
+- 2026-12-24 | horizon 32 | planned | Settings: password change + Expense categories as stored records (migration 0015, INV-E5/E6, 5 commands): 6 phases, gate pass (4 major healed, 1 phase split by user) — see horizon-32 roadmap.md
+- 2026-12-25 | horizon 32 | completed — 6 phases, 1 amendment, 0 overrides: Expense categories as stored records (migration 0015, INV-E5/E6), category commands, Settings page with password change and Expense categories section

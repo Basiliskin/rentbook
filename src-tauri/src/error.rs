@@ -509,6 +509,24 @@ fn expenses_refusal(error: ExpensesError) -> CommandError {
             CommandError::domain("that vendor is hidden; unhide it to choose it")
         }
         ExpensesError::UnknownVendor => CommandError::domain("that vendor is not on record"),
+        ExpensesError::UnknownCategory => {
+            CommandError::validation("choose one of the listed categories")
+        }
+        ExpensesError::EmptyCategoryName => {
+            CommandError::validation("an expense category needs a name")
+        }
+        ExpensesError::CategoryNameTooLong => CommandError::validation(
+            "an expense category name can be at most two hundred fifty-five characters",
+        ),
+        ExpensesError::DuplicateCategoryName => {
+            CommandError::domain("another expense category already has that name")
+        }
+        ExpensesError::BuiltInCategory => {
+            CommandError::domain("a built-in expense category cannot be deleted; rename it instead")
+        }
+        ExpensesError::CategoryInUse => {
+            CommandError::domain("an expense is in this category, so it cannot be deleted")
+        }
         ExpensesError::Money(_) => {
             CommandError::domain("the change breaks one of the rules for these records")
         }
@@ -664,6 +682,21 @@ mod tests {
             (ExpensesError::VendorInUse.into(), ErrorKind::Domain),
             (ExpensesError::VendorHidden.into(), ErrorKind::Domain),
             (ExpensesError::UnknownVendor.into(), ErrorKind::Domain),
+            (ExpensesError::UnknownCategory.into(), ErrorKind::Validation),
+            (
+                ExpensesError::EmptyCategoryName.into(),
+                ErrorKind::Validation,
+            ),
+            (
+                ExpensesError::CategoryNameTooLong.into(),
+                ErrorKind::Validation,
+            ),
+            (
+                ExpensesError::DuplicateCategoryName.into(),
+                ErrorKind::Domain,
+            ),
+            (ExpensesError::BuiltInCategory.into(), ErrorKind::Domain),
+            (ExpensesError::CategoryInUse.into(), ErrorKind::Domain),
         ];
         for (error, kind) in cases {
             let shown = CommandError::from(error);

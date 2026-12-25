@@ -58,9 +58,12 @@ fn add(profile: &Profile, name: &str) -> u64 {
     add_vendor_in(&profile.session, named(name)).unwrap()
 }
 
+/// Repair, the first category a new vault seeds.
+const REPAIR: u64 = 1;
+
 fn paid_to(vendor: Option<u64>, minor: i64, paid_on: &str) -> ExpenseInput {
     ExpenseInput {
-        category: "Repair".into(),
+        category_id: REPAIR,
         property_id: None,
         unit_id: None,
         amount_minor: minor,

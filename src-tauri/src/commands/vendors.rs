@@ -196,7 +196,7 @@ pub fn vendor_expenses_in(
         let installation = store.installation();
         in_run(store, |tx| {
             let id = VendorId::from_raw(vendor_id);
-            let (expenses, vendors, properties) = tx.expenses_and_vendors();
+            let (expenses, categories, vendors, properties) = tx.expenses();
             if vendors.get(id)?.is_none() {
                 return Err(AppError::VendorNotFound(id));
             }
@@ -207,7 +207,12 @@ pub fn vendor_expenses_in(
                 today,
                 installation,
             )?;
-            Ok(year_dto(shown, &properties.all()?, &vendors.list()?))
+            Ok(year_dto(
+                shown,
+                &properties.all()?,
+                &categories.list()?,
+                &vendors.list()?,
+            ))
         })
     })
 }

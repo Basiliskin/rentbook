@@ -1,7 +1,14 @@
 import { render } from "@testing-library/react";
 import { createElement } from "react";
 import { vi } from "vitest";
-import type { CommandName, ExpenseRowDto, ExpensesYearDto, PropertyDto, VendorChoiceDto } from "../ipc/contract";
+import type {
+  CommandName,
+  ExpenseCategoryRowDto,
+  ExpenseRowDto,
+  ExpensesYearDto,
+  PropertyDto,
+  VendorChoiceDto,
+} from "../ipc/contract";
 import type { Call } from "../ipc/invoke";
 import { ExpensesScreen } from "./ExpensesScreen";
 import { noRawCall, PROPERTY } from "./leaseFixture";
@@ -14,6 +21,7 @@ export const SECOND_PROPERTY: PropertyDto = {
 
 export const ROOF: ExpenseRowDto = {
   id: 7,
+  categoryId: 1,
   category: "Repair",
   propertyId: 1,
   unitId: 10,
@@ -29,6 +37,7 @@ export const ROOF: ExpenseRowDto = {
 
 export const ACCOUNTANT: ExpenseRowDto = {
   id: 8,
+  categoryId: 6,
   category: "Accountant",
   propertyId: null,
   unitId: null,
@@ -45,6 +54,7 @@ export const ACCOUNTANT: ExpenseRowDto = {
 export const BOILER: ExpenseRowDto = {
   ...ROOF,
   id: 9,
+  categoryId: 9,
   category: "Other",
   amountMinor: 30000,
   paidOn: "2026-06-15",
@@ -53,6 +63,18 @@ export const BOILER: ExpenseRowDto = {
   vendorName: "Made-up Heating",
   vendorHidden: true,
 };
+
+export const CATEGORIES: ExpenseCategoryRowDto[] = [
+  "Repair",
+  "Insurance",
+  "Property tax",
+  "Building fees",
+  "Agent fees",
+  "Accountant",
+  "Bank fees",
+  "Mortgage interest",
+  "Other",
+].map((name, index) => ({ id: index + 1, name, builtIn: true, inUse: false }));
 
 export const VISIBLE_CHOICES: VendorChoiceDto[] = [
   { id: 4, name: "Fictional Plumbing", hidden: false },
@@ -73,6 +95,7 @@ export function renderExpenses(
   const call = vi.fn((command: CommandName, args?: unknown) => {
     if (command === "list_expenses") return listExpenses(args);
     if (command === "list_properties") return Promise.resolve([PROPERTY, SECOND_PROPERTY]);
+    if (command === "list_expense_categories" && !answers[command]) return Promise.resolve(CATEGORIES);
     return answers[command]?.(args) ?? Promise.resolve([]);
   });
   render(createElement(ExpensesScreen, { call: call as unknown as Call, callRaw: noRawCall, openRequest }));

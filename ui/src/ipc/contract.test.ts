@@ -7,7 +7,9 @@ import expensesRs from "../../../src-tauri/src/commands/expenses.rs?raw";
 import {
   COMMAND_ARG_KEYS,
   ERROR_KINDS,
-  EXPENSE_CATEGORIES,
+  EXPENSE_CATEGORY_ROW_FIELDS,
+  EXPENSE_INPUT_FIELDS,
+  EXPENSE_ROW_FIELDS,
   SUPPORTED_CURRENCIES,
 } from "./contract";
 import { SUPPORTED_COUNTRIES } from "./countries";
@@ -73,10 +75,20 @@ test("countries match SUPPORTED_COUNTRIES in countries.rs", () => {
   expect(SUPPORTED_COUNTRIES.map((country) => country.code)).toEqual(codes);
 });
 
-test("expense categories match EXPENSE_CATEGORIES in commands/expenses.rs, in order", () => {
-  const list = expensesRs.match(/EXPENSE_CATEGORIES: \[&str; (\d+)\] = \[([^\]]*)\]/);
-  if (!list) throw new Error("EXPENSE_CATEGORIES not found in commands/expenses.rs");
-  const names = [...list[2].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
-  expect(names.length).toBe(Number(list[1]));
-  expect([...EXPENSE_CATEGORIES]).toEqual(names);
+function rustFields(source: string, struct: string): string[] {
+  const body = source.match(new RegExp(`pub struct ${struct} \\{([\\s\\S]*?)\\n\\}`));
+  if (!body) throw new Error(`${struct} not found`);
+  return [...body[1].matchAll(/pub (\w+):/g)].map((m) => snakeToCamel(m[1]));
+}
+
+test("the expense category and expense DTOs match their Rust structs in commands/expenses.rs", () => {
+  const mirrors: [string, Record<string, true>][] = [
+    ["ExpenseCategoryRowDto", EXPENSE_CATEGORY_ROW_FIELDS],
+    ["ExpenseRowDto", EXPENSE_ROW_FIELDS],
+    ["ExpenseInput", EXPENSE_INPUT_FIELDS],
+  ];
+  for (const [struct, fields] of mirrors) {
+    expect(Object.keys(fields), struct).toEqual(rustFields(expensesRs, struct));
+  }
+  expect(rustFields(expensesRs, "ExpenseInput")).toContain("categoryId");
 });

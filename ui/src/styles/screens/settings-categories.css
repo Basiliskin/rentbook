@@ -1,0 +1,16 @@
+.settings-categories-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.settings-categories-head h2 {
+  margin: 0;
+}
+
+.settings-categories-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}

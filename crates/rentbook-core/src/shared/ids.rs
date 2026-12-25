@@ -31,6 +31,9 @@ pub struct ExpenseId(u64);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct VendorId(u64);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ExpenseCategoryId(u64);
+
 macro_rules! raw_conversions {
     ($($id:ident),*) => {$(
         impl $id {
@@ -53,7 +56,8 @@ raw_conversions!(
     PropertyId,
     DocumentId,
     ExpenseId,
-    VendorId
+    VendorId,
+    ExpenseCategoryId
 );
 
 #[cfg(test)]
@@ -72,5 +76,6 @@ mod tests {
         assert_eq!(DocumentId::from_raw(6).raw(), 6);
         assert_eq!(ExpenseId::from_raw(7).raw(), 7);
         assert_eq!(VendorId::from_raw(8).raw(), 8);
+        assert_eq!(ExpenseCategoryId::from_raw(9).raw(), 9);
     }
 }

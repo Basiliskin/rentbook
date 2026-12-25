@@ -13,7 +13,9 @@ use crate::properties::application::{
     PropertyRepository, PropertyRepositoryError, UnitLookup, UnitLookupError,
 };
 use crate::properties::domain::Property;
-use crate::shared::{ExpenseId, LeaseId, PropertyId, TenantId, UnitId, VendorId};
+use crate::shared::{
+    ExpenseCategoryId, ExpenseId, LeaseId, PropertyId, TenantId, UnitId, VendorId,
+};
 
 use super::AppError;
 
@@ -97,6 +99,9 @@ impl ExpenseRepository for BrokenExpenses {
         Err(ExpenseRepositoryError::Storage(FAULT.into()))
     }
     fn names_vendor(&self, _: VendorId) -> Result<bool, ExpenseRepositoryError> {
+        Err(ExpenseRepositoryError::Storage(FAULT.into()))
+    }
+    fn names_category(&self, _: ExpenseCategoryId) -> Result<bool, ExpenseRepositoryError> {
         Err(ExpenseRepositoryError::Storage(FAULT.into()))
     }
 }

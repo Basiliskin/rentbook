@@ -11,7 +11,8 @@ pub use clock::{Clock, FixedClock};
 pub use date_range::{DateRange, DateRangeError};
 pub use email::is_plausible_email;
 pub use ids::{
-    DocumentId, ExpenseId, LeaseId, LedgerEntryId, PropertyId, TenantId, UnitId, VendorId,
+    DocumentId, ExpenseCategoryId, ExpenseId, LeaseId, LedgerEntryId, PropertyId, TenantId, UnitId,
+    VendorId,
 };
 pub use money::{Currency, Money, MoneyError};
 pub use rent_period::{RentPeriod, RentPeriodError};

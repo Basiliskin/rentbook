@@ -5,11 +5,18 @@ use time::{Date, Month};
 
 use crate::documents::application::{link_document, RepositoryLinkedEntities};
 use crate::documents::domain::{Document, DocumentLink, EntityKind};
-use crate::expenses::application::{edit_expense, record_expense};
-use crate::expenses::domain::{Expense, ExpenseCategory, ExpenseDetails, ExpensesError};
+use crate::expenses::application::{
+    add_category, delete_category, edit_expense, record_expense, rename_category,
+};
+use crate::expenses::domain::{
+    seeded_category_id, seeded_expense_categories, Expense, ExpenseCategory, ExpenseDetails,
+    ExpensesError, SeededCategoryKey,
+};
 use crate::properties::application::{add_property, add_unit, RepositoryUnitLookup};
 use crate::properties::domain::{PropertyAddress, UnitSpecs};
-use crate::shared::{Currency, DocumentId, ExpenseId, Money, PropertyId, UnitId};
+use crate::shared::{
+    Currency, DocumentId, ExpenseCategoryId, ExpenseId, Money, PropertyId, UnitId,
+};
 
 use super::contract::{committed_document, document_on, UnitOfWorkHarness};
 use super::{delete_expense, AppError, UnitOfWorkTransaction};
@@ -22,7 +29,7 @@ fn details(property_id: Option<PropertyId>, unit_id: Option<UnitId>, minor: i64)
     ExpenseDetails {
         property_id,
         unit_id,
-        category: ExpenseCategory::Repair,
+        category: seeded_category_id(SeededCategoryKey::Repair),
         amount: Money::new(minor, ils(), ils()).unwrap(),
         paid_on: Date::from_calendar_date(2026, Month::March, 10).unwrap(),
         note: Some("invented boiler repair".into()),
@@ -38,9 +45,10 @@ fn record(
     tx: &mut dyn UnitOfWorkTransaction,
     details: ExpenseDetails,
 ) -> Result<ExpenseId, AppError> {
-    let (expenses, vendors, properties) = tx.expenses_and_vendors();
+    let (expenses, categories, vendors, properties) = tx.expenses();
     record_expense(
         expenses,
+        categories,
         vendors,
         &RepositoryUnitLookup(properties),
         details,
@@ -52,9 +60,10 @@ fn edit(
     id: ExpenseId,
     details: ExpenseDetails,
 ) -> Result<(), AppError> {
-    let (expenses, vendors, properties) = tx.expenses_and_vendors();
+    let (expenses, categories, vendors, properties) = tx.expenses();
     edit_expense(
         expenses,
+        categories,
         vendors,
         &RepositoryUnitLookup(properties),
         id,
@@ -225,7 +234,7 @@ pub fn inv_e1_a_refused_expense_saves_nothing_and_staged_properties_are_seen<
 pub fn a_general_expense_round_trips_with_no_property<H: UnitOfWorkHarness>() {
     let mut harness = H::empty();
     let details = ExpenseDetails {
-        category: ExpenseCategory::Accountant,
+        category: seeded_category_id(SeededCategoryKey::Accountant),
         paid_on: Date::from_calendar_date(2025, Month::December, 31).unwrap(),
         ..general(123_456)
     };
@@ -271,6 +280,283 @@ pub fn an_edited_expense_is_replaced_in_place<H: UnitOfWorkHarness>() {
     let committed = committed_expenses(&mut harness);
     assert_eq!(ids(&committed), vec![id.raw()]);
     assert_eq!(committed[0].clone().into_parts().details, edited);
+}
+
+pub fn a_category_not_on_record_is_refused_on_record_and_edit_and_saves_nothing<
+    H: UnitOfWorkHarness,
+>() {
+    let mut harness = seeded_with_general_expenses::<H>(&[5_000]);
+    let before = committed_expenses(&mut harness);
+    let missing = ExpenseDetails {
+        category: ExpenseCategoryId::from_raw(999),
+        ..general(7_500)
+    };
+
+    let recorded = harness.run(
+        |tx| Ok((record(tx, missing.clone())?, Vec::<()>::new())),
+        &[],
+    );
+    assert_eq!(
+        recorded,
+        Err(AppError::Expenses(ExpensesError::UnknownCategory))
+    );
+    let edited = harness.run(
+        |tx| Ok((edit(tx, before[0].id(), missing.clone())?, Vec::<()>::new())),
+        &[],
+    );
+    assert_eq!(
+        edited,
+        Err(AppError::Expenses(ExpensesError::UnknownCategory))
+    );
+    assert_eq!(committed_expenses(&mut harness), before);
+}
+
+pub fn every_seeded_category_is_listed_in_order_and_found_by_its_key<H: UnitOfWorkHarness>() {
+    let mut harness = H::empty();
+    let (listed, mortgage) = harness
+        .run(
+            |tx| {
+                let categories = tx.expenses().1;
+                let listed = categories.list()?;
+                let mortgage = categories.find_by_key(SeededCategoryKey::MortgageInterest)?;
+                Ok(((listed, mortgage), Vec::<()>::new()))
+            },
+            &[],
+        )
+        .unwrap();
+    assert_eq!(listed, seeded_expense_categories());
+    let mortgage = mortgage.expect("Mortgage interest is seeded");
+    assert_eq!(mortgage.name(), "Mortgage interest");
+    assert_eq!(
+        mortgage.id(),
+        seeded_category_id(SeededCategoryKey::MortgageInterest)
+    );
+}
+
+fn committed_categories<H: UnitOfWorkHarness>(harness: &mut H) -> Vec<ExpenseCategory> {
+    harness
+        .run(
+            |tx| Ok((tx.expense_categories().list()?, Vec::<()>::new())),
+            &[],
+        )
+        .unwrap()
+}
+
+pub fn an_added_category_is_listed_after_the_built_in_ones_with_no_seed_key<
+    H: UnitOfWorkHarness,
+>() {
+    let mut harness = H::empty();
+    let gardening = harness
+        .run(
+            |tx| {
+                let id = add_category(tx.expense_categories(), "  Gardening ")?;
+                Ok((id, Vec::<()>::new()))
+            },
+            &[],
+        )
+        .unwrap();
+
+    let listed = committed_categories(&mut harness);
+    assert_eq!(listed.len(), 10);
+    assert_eq!(listed[..9], seeded_expense_categories()[..]);
+    assert_eq!(listed[9].id(), gardening);
+    assert_eq!(listed[9].name(), "Gardening");
+    assert_eq!(listed[9].seed_key(), None);
+}
+
+pub fn inv_e6_a_name_added_earlier_in_the_same_run_is_taken<H: UnitOfWorkHarness>() {
+    let mut harness = H::empty();
+    let second = harness.run(
+        |tx| {
+            add_category(tx.expense_categories(), "Gardening")?;
+            let id = add_category(tx.expense_categories(), "GARDENING")?;
+            Ok((id, Vec::<()>::new()))
+        },
+        &[],
+    );
+
+    assert_eq!(
+        second,
+        Err(AppError::Expenses(ExpensesError::DuplicateCategoryName))
+    );
+    assert_eq!(
+        committed_categories(&mut harness),
+        seeded_expense_categories()
+    );
+}
+
+pub fn a_renamed_built_in_category_keeps_its_id_and_seed_key<H: UnitOfWorkHarness>() {
+    let mut harness = H::empty();
+    let mortgage = seeded_category_id(SeededCategoryKey::MortgageInterest);
+    harness
+        .run(
+            |tx| {
+                rename_category(tx.expense_categories(), mortgage, "Loan interest")?;
+                Ok(((), Vec::<()>::new()))
+            },
+            &[],
+        )
+        .unwrap();
+
+    let found = harness
+        .run(
+            |tx| {
+                let found = tx
+                    .expense_categories()
+                    .find_by_key(SeededCategoryKey::MortgageInterest)?;
+                Ok((found, Vec::<()>::new()))
+            },
+            &[],
+        )
+        .unwrap()
+        .expect("still found by its key");
+    assert_eq!(found.id(), mortgage);
+    assert_eq!(found.name(), "Loan interest");
+    assert_eq!(committed_categories(&mut harness).len(), 9);
+}
+
+pub fn a_rename_shows_on_an_expense_already_in_the_category<H: UnitOfWorkHarness>() {
+    let mut harness = seeded_with_general_expenses::<H>(&[5_000]);
+    let repair = seeded_category_id(SeededCategoryKey::Repair);
+    let label = harness
+        .run(
+            |tx| {
+                rename_category(tx.expense_categories(), repair, "Repairs and upkeep")?;
+                let expense = listed(tx)?.remove(0);
+                let (_, categories, _, _) = tx.expenses();
+                let name = categories
+                    .get(expense.category())?
+                    .map(|category| category.name().to_owned());
+                Ok((name, Vec::<()>::new()))
+            },
+            &[],
+        )
+        .unwrap();
+
+    assert_eq!(label.as_deref(), Some("Repairs and upkeep"));
+}
+
+pub fn a_failing_run_adds_and_renames_no_category<H: UnitOfWorkHarness>() {
+    let mut harness = H::empty();
+    let failed = harness.run(
+        |tx| {
+            add_category(tx.expense_categories(), "Gardening")?;
+            rename_category(
+                tx.expense_categories(),
+                seeded_category_id(SeededCategoryKey::Other),
+                "Miscellaneous",
+            )?;
+            Err::<((), Vec<()>), _>(AppError::Storage("invented fault".into()))
+        },
+        &[],
+    );
+
+    assert!(failed.is_err());
+    assert_eq!(
+        committed_categories(&mut harness),
+        seeded_expense_categories()
+    );
+}
+
+fn delete_in_run(
+    tx: &mut dyn UnitOfWorkTransaction,
+    id: ExpenseCategoryId,
+) -> Result<(), AppError> {
+    let (categories, expenses) = tx.expense_categories_and_expenses();
+    delete_category(categories, expenses, id)
+}
+
+fn add_gardening<H: UnitOfWorkHarness>(harness: &mut H) -> ExpenseCategoryId {
+    harness
+        .run(
+            |tx| {
+                Ok((
+                    add_category(tx.expense_categories(), "Gardening")?,
+                    Vec::<()>::new(),
+                ))
+            },
+            &[],
+        )
+        .unwrap()
+}
+
+pub fn inv_e5_a_category_an_expense_of_an_earlier_year_names_is_not_deleted<
+    H: UnitOfWorkHarness,
+>() {
+    let mut harness = H::empty();
+    let gardening = add_gardening(&mut harness);
+    let earlier_year = ExpenseDetails {
+        category: gardening,
+        paid_on: Date::from_calendar_date(2023, Month::June, 1).unwrap(),
+        ..general(8_000)
+    };
+    harness
+        .run(|tx| Ok((record(tx, earlier_year)?, Vec::<()>::new())), &[])
+        .unwrap();
+
+    let refused = harness.run(
+        |tx| Ok((delete_in_run(tx, gardening)?, Vec::<()>::new())),
+        &[],
+    );
+
+    assert_eq!(
+        refused,
+        Err(AppError::Expenses(ExpensesError::CategoryInUse))
+    );
+    assert_eq!(committed_categories(&mut harness).len(), 10);
+}
+
+pub fn inv_e5_an_expense_recorded_earlier_in_the_same_run_keeps_its_category<
+    H: UnitOfWorkHarness,
+>() {
+    let mut harness = H::empty();
+    let gardening = add_gardening(&mut harness);
+    let refused = harness.run(
+        |tx| {
+            record(
+                tx,
+                ExpenseDetails {
+                    category: gardening,
+                    ..general(8_000)
+                },
+            )?;
+            Ok((delete_in_run(tx, gardening)?, Vec::<()>::new()))
+        },
+        &[],
+    );
+
+    assert_eq!(
+        refused,
+        Err(AppError::Expenses(ExpensesError::CategoryInUse))
+    );
+    assert_eq!(committed_categories(&mut harness).len(), 10);
+    assert!(committed_expenses(&mut harness).is_empty());
+}
+
+pub fn an_unused_added_category_is_deleted_and_a_failing_run_deletes_none<H: UnitOfWorkHarness>() {
+    let mut harness = H::empty();
+    let gardening = add_gardening(&mut harness);
+    let failed = harness.run(
+        |tx| {
+            delete_in_run(tx, gardening)?;
+            Err::<((), Vec<()>), _>(AppError::Storage("invented fault".into()))
+        },
+        &[],
+    );
+    assert!(failed.is_err());
+    assert_eq!(committed_categories(&mut harness).len(), 10);
+
+    harness
+        .run(
+            |tx| Ok((delete_in_run(tx, gardening)?, Vec::<()>::new())),
+            &[],
+        )
+        .unwrap();
+
+    assert_eq!(
+        committed_categories(&mut harness),
+        seeded_expense_categories()
+    );
 }
 
 fn link_to_expense(

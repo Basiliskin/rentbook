@@ -1,7 +1,6 @@
 import { useState, type FormEvent } from "react";
 import {
-  EXPENSE_CATEGORIES,
-  type ExpenseCategory,
+  type ExpenseCategoryRowDto,
   type ExpenseInput,
   type ExpenseRowDto,
   type PropertyDto,
@@ -14,6 +13,8 @@ interface ExpenseFormProps {
   title: string;
   initial: ExpenseRowDto | null;
   properties: PropertyDto[];
+  // null until Rust has answered; the form cannot be saved before then.
+  categories: ExpenseCategoryRowDto[] | null;
   vendorChoices: VendorChoiceDto[];
   currency: string;
   busy: boolean;
@@ -32,6 +33,7 @@ export function ExpenseForm({
   title,
   initial,
   properties,
+  categories,
   vendorChoices,
   currency,
   busy,
@@ -39,7 +41,7 @@ export function ExpenseForm({
   onSubmit,
   onCancel,
 }: ExpenseFormProps) {
-  const [category, setCategory] = useState<ExpenseCategory>(initial?.category ?? EXPENSE_CATEGORIES[0]);
+  const [categoryId, setCategoryId] = useState(initial?.categoryId ?? null);
   const [propertyId, setPropertyId] = useState(initial?.propertyId ?? null);
   const [unitId, setUnitId] = useState(initial?.unitId ?? null);
   const [amount, setAmount] = useState(initial ? minorToInput(initial.amountMinor) : "");
@@ -47,6 +49,7 @@ export function ExpenseForm({
   const [note, setNote] = useState(initial?.note ?? "");
   const [vendorId, setVendorId] = useState(initial?.vendorId ?? null);
 
+  const chosenCategoryId = categoryId ?? categories?.[0]?.id ?? null;
   const units = properties.find((property) => property.id === propertyId)?.units ?? [];
 
   const chooseProperty = (value: string) => {
@@ -56,13 +59,14 @@ export function ExpenseForm({
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    if (chosenCategoryId === null) return;
     const amountMinor = toMinorUnits(amount);
     if (amountMinor === null) {
       onInvalid("Enter the amount as a plain number such as 350 or 350.50.");
       return;
     }
     onSubmit({
-      category,
+      categoryId: chosenCategoryId,
       propertyId,
       unitId,
       amountMinor,
@@ -76,10 +80,13 @@ export function ExpenseForm({
     <form className="slide-over-form" aria-label={title} onSubmit={submit}>
       <label>
         Category
-        <select value={category} onChange={(event) => setCategory(event.target.value as ExpenseCategory)}>
-          {EXPENSE_CATEGORIES.map((name) => (
-            <option key={name} value={name}>
-              {name}
+        <select
+          value={textOf(chosenCategoryId)}
+          onChange={(event) => setCategoryId(chosenId(categories ?? [], event.target.value))}
+        >
+          {(categories ?? []).map((category) => (
+            <option key={category.id} value={category.id}>
+              {category.name}
             </option>
           ))}
         </select>
@@ -134,7 +141,7 @@ export function ExpenseForm({
         <textarea rows={3} value={note} onChange={(event) => setNote(event.target.value)} />
       </label>
       <div className="expenses-form-actions span2">
-        <button type="submit" className="btn-primary" disabled={busy}>
+        <button type="submit" className="btn-primary" disabled={busy || chosenCategoryId === null}>
           Save expense
         </button>
         <button type="button" className="btn-secondary" onClick={onCancel} disabled={busy}>

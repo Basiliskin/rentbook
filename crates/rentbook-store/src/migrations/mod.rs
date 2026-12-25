@@ -1,6 +1,6 @@
 use rentbook_vault::Migration;
 
-static MIGRATIONS: [Migration; 13] = [
+static MIGRATIONS: [Migration; 14] = [
     Migration::new(2, include_str!("0002_leasing.sql")),
     Migration::new(3, include_str!("0003_billing.sql")),
     Migration::new(4, include_str!("0004_properties.sql")),
@@ -14,6 +14,7 @@ static MIGRATIONS: [Migration; 13] = [
     Migration::new(12, include_str!("0012_expenses.sql")),
     Migration::new(13, include_str!("0013_vendors.sql")),
     Migration::new(14, include_str!("0014_billing_deposits.sql")),
+    Migration::new(15, include_str!("0015_expense_categories.sql")),
 ];
 
 /// The store's migrations, to pass to the vault's `*_with` setup and unlock functions.

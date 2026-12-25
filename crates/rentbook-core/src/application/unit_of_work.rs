@@ -10,9 +10,13 @@ use crate::billing::domain::{DepositAccount, LeaseLedger, LeaseTracking};
 use crate::documents::application::{DocumentFilter, DocumentRepository, DocumentRepositoryError};
 use crate::documents::domain::{BlobAddress, Document, DocumentLink, EntityKind};
 use crate::expenses::application::{
-    ExpenseRepository, ExpenseRepositoryError, VendorRepository, VendorRepositoryError,
+    ExpenseCategoryRepository, ExpenseCategoryRepositoryError, ExpenseRepository,
+    ExpenseRepositoryError, VendorRepository, VendorRepositoryError,
 };
-use crate::expenses::domain::{Expense, Vendor};
+use crate::expenses::domain::{
+    seeded_expense_categories, CategoryName, Expense, ExpenseCategory, ExpenseCategoryParts,
+    SeededCategoryKey, Vendor,
+};
 use crate::leasing::application::{
     LeaseRepository, LeaseRepositoryError, TenantRepository, TenantRepositoryError,
 };
@@ -20,7 +24,8 @@ use crate::leasing::domain::{Lease, Tenant};
 use crate::properties::application::{PropertyRepository, PropertyRepositoryError};
 use crate::properties::domain::Property;
 use crate::shared::{
-    DocumentId, ExpenseId, LeaseId, Money, PropertyId, TenantId, UnitId, VendorId,
+    DocumentId, ExpenseCategoryId, ExpenseId, LeaseId, Money, PropertyId, TenantId, UnitId,
+    VendorId,
 };
 
 use super::error::AppError;
@@ -83,9 +88,19 @@ pub trait UnitOfWorkTransaction:
         &dyn TenantRepository,
     );
 
-    /// The expense store for writing beside the property store for reading, so recording an
-    /// expense can check a property and unit staged earlier in the same run (INV-E1).
-    fn expenses(&mut self) -> (&mut dyn ExpenseRepository, &dyn PropertyRepository);
+    /// The expense store for writing beside the stores recording an expense checks, so a
+    /// category, vendor, property or unit staged earlier in the same run counts (INV-E1, INV-E4).
+    fn expenses(&mut self) -> ExpenseStores<'_>;
+
+    /// The category store for writing, so a name is checked against every category in the run
+    /// (INV-E6).
+    fn expense_categories(&mut self) -> &mut dyn ExpenseCategoryRepository;
+
+    /// The category store for writing beside the expense store for reading, so deleting a
+    /// category checks every expense in the same run (INV-E5).
+    fn expense_categories_and_expenses(
+        &mut self,
+    ) -> (&mut dyn ExpenseCategoryRepository, &dyn ExpenseRepository);
 
     /// The expense and vendor stores written together, so naming a vendor on an expense and
     /// deleting a vendor no expense names are checked in one run, beside the property store.
@@ -105,6 +120,14 @@ pub trait UnitOfWorkTransaction:
     /// check the lease's agreed deposit and status.
     fn deposits(&mut self) -> (&mut dyn DepositAccountRepository, &dyn LeaseRepository);
 }
+
+/// What [`UnitOfWorkTransaction::expenses`] lends out.
+pub type ExpenseStores<'a> = (
+    &'a mut dyn ExpenseRepository,
+    &'a dyn ExpenseCategoryRepository,
+    &'a dyn VendorRepository,
+    &'a dyn PropertyRepository,
+);
 
 /// What [`UnitOfWorkTransaction::document_linking`] lends out.
 pub type DocumentLinking<'a> = (
@@ -128,7 +151,23 @@ pub struct InMemoryUnitOfWork {
     documents: BTreeMap<DocumentId, Document>,
     expenses: BTreeMap<ExpenseId, Expense>,
     vendors: BTreeMap<VendorId, Vendor>,
+    expense_categories: SeededCategories,
     deposits: BTreeMap<LeaseId, DepositAccount>,
+}
+
+/// The categories, starting with the ones a new vault is seeded with.
+#[derive(Debug)]
+struct SeededCategories(BTreeMap<ExpenseCategoryId, ExpenseCategory>);
+
+impl Default for SeededCategories {
+    fn default() -> Self {
+        Self(
+            seeded_expense_categories()
+                .into_iter()
+                .map(|category| (category.id(), category))
+                .collect(),
+        )
+    }
 }
 
 impl InMemoryUnitOfWork {
@@ -153,6 +192,7 @@ impl InMemoryUnitOfWork {
             documents: Stage::over(&self.documents),
             expenses: Stage::over(&self.expenses),
             vendors: Stage::over(&self.vendors),
+            expense_categories: Stage::over(&self.expense_categories.0),
             deposits: Stage::over(&self.deposits),
         };
         let (value, events) = command(&mut transaction)?;
@@ -169,6 +209,7 @@ impl InMemoryUnitOfWork {
         let documents = transaction.documents.changes;
         let expenses = transaction.expenses.changes;
         let vendors = transaction.vendors.changes;
+        let expense_categories = transaction.expense_categories.changes;
         let deposits = transaction.deposits.changes;
         apply(&mut self.leases, leases);
         apply(&mut self.ledgers, ledgers);
@@ -178,6 +219,7 @@ impl InMemoryUnitOfWork {
         apply(&mut self.documents, documents);
         apply(&mut self.expenses, expenses);
         apply(&mut self.vendors, vendors);
+        apply(&mut self.expense_categories.0, expense_categories);
         apply(&mut self.deposits, deposits);
         Ok(value)
     }
@@ -211,6 +253,7 @@ pub struct Transaction<'a> {
     documents: Stage<'a, DocumentId, Document>,
     expenses: Stage<'a, ExpenseId, Expense>,
     vendors: Stage<'a, VendorId, Vendor>,
+    expense_categories: Stage<'a, ExpenseCategoryId, ExpenseCategory>,
     deposits: Stage<'a, LeaseId, DepositAccount>,
 }
 
@@ -269,8 +312,23 @@ impl UnitOfWorkTransaction for Transaction<'_> {
         )
     }
 
-    fn expenses(&mut self) -> (&mut dyn ExpenseRepository, &dyn PropertyRepository) {
-        (&mut self.expenses, &self.properties)
+    fn expenses(&mut self) -> ExpenseStores<'_> {
+        (
+            &mut self.expenses,
+            &self.expense_categories,
+            &self.vendors,
+            &self.properties,
+        )
+    }
+
+    fn expense_categories(&mut self) -> &mut dyn ExpenseCategoryRepository {
+        &mut self.expense_categories
+    }
+
+    fn expense_categories_and_expenses(
+        &mut self,
+    ) -> (&mut dyn ExpenseCategoryRepository, &dyn ExpenseRepository) {
+        (&mut self.expense_categories, &self.expenses)
     }
 
     fn expenses_and_vendors(
@@ -783,6 +841,75 @@ impl ExpenseRepository for Stage<'_, ExpenseId, Expense> {
             .merged()
             .values()
             .any(|expense| expense.vendor_id() == Some(vendor)))
+    }
+
+    fn names_category(&self, category: ExpenseCategoryId) -> Result<bool, ExpenseRepositoryError> {
+        Ok(self
+            .merged()
+            .values()
+            .any(|expense| expense.category() == category))
+    }
+}
+
+impl ExpenseCategoryRepository for Stage<'_, ExpenseCategoryId, ExpenseCategory> {
+    fn list(&self) -> Result<Vec<ExpenseCategory>, ExpenseCategoryRepositoryError> {
+        Ok(self.values())
+    }
+
+    fn get(
+        &self,
+        id: ExpenseCategoryId,
+    ) -> Result<Option<ExpenseCategory>, ExpenseCategoryRepositoryError> {
+        Ok(Stage::get(self, id))
+    }
+
+    fn find_by_key(
+        &self,
+        key: SeededCategoryKey,
+    ) -> Result<Option<ExpenseCategory>, ExpenseCategoryRepositoryError> {
+        Ok(self
+            .values()
+            .into_iter()
+            .find(|category| category.seed_key() == Some(key)))
+    }
+
+    fn insert(
+        &mut self,
+        name: &CategoryName,
+    ) -> Result<ExpenseCategoryId, ExpenseCategoryRepositoryError> {
+        let id = ExpenseCategoryId::from_raw(after(self.highest_key().map(|id| id.raw())));
+        self.put(
+            id,
+            ExpenseCategory::restore(ExpenseCategoryParts {
+                id,
+                name: name.as_str().to_owned(),
+                seed_key: None,
+            }),
+        );
+        Ok(id)
+    }
+
+    fn rename(
+        &mut self,
+        id: ExpenseCategoryId,
+        name: &CategoryName,
+    ) -> Result<(), ExpenseCategoryRepositoryError> {
+        if let Some(category) = Stage::get(self, id) {
+            self.put(
+                id,
+                ExpenseCategory::restore(ExpenseCategoryParts {
+                    id,
+                    name: name.as_str().to_owned(),
+                    seed_key: category.seed_key(),
+                }),
+            );
+        }
+        Ok(())
+    }
+
+    fn delete(&mut self, id: ExpenseCategoryId) -> Result<(), ExpenseCategoryRepositoryError> {
+        self.changes.insert(id, None);
+        Ok(())
     }
 }
 

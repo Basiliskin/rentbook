@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   errorMessage,
+  type ExpenseCategoryRowDto,
   type ExpenseInput,
   type ExpenseRowDto,
   type ExpensesYearDto,
@@ -39,6 +40,7 @@ export function ExpensesScreen({ call, callRaw, openRequest = 0 }: ExpensesScree
   const [busy, setBusy] = useState(false);
   const [deleting, setDeleting] = useState<number | null>(null);
   const [vendorChoices, setVendorChoices] = useState<VendorChoices | null>(null);
+  const [categories, setCategories] = useState<ExpenseCategoryRowDto[] | null>(null);
 
   const formExpenseId = panel?.kind === "record" ? null : panel?.kind === "edit" ? panel.expense.id : undefined;
 
@@ -75,6 +77,20 @@ export function ExpensesScreen({ call, callRaw, openRequest = 0 }: ExpensesScree
       current = false;
     };
   }, [call, formExpenseId]);
+
+  const formOpen = formExpenseId !== undefined;
+  useEffect(() => {
+    setCategories(null);
+    if (!formOpen) return;
+    let current = true;
+    call("list_expense_categories").then(
+      (rows) => current && setCategories(rows),
+      (failure) => current && setRefusal(errorMessage(failure)),
+    );
+    return () => {
+      current = false;
+    };
+  }, [call, formOpen]);
 
   useEffect(() => {
     if (openRequest > 0) openPanel({ kind: "record" });
@@ -123,6 +139,7 @@ export function ExpensesScreen({ call, callRaw, openRequest = 0 }: ExpensesScree
         title={title}
         initial={initial}
         properties={properties}
+        categories={categories}
         vendorChoices={vendorChoices?.expenseId === (initial?.id ?? null) ? vendorChoices.choices : []}
         currency={shown?.currency ?? ""}
         busy={busy}

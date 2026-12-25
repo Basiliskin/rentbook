@@ -245,6 +245,19 @@ impl Session {
         }
     }
 
+    /// Re-wraps the open vault's master key under `new_password`. The session stays Unlocked; the
+    /// database and the recovery words are untouched.
+    pub fn change_password(
+        &self,
+        current_password: &str,
+        new_password: &str,
+    ) -> Result<(), CommandError> {
+        self.ensure_not_in_use()?;
+        let mut state = self.state();
+        let vault = unlocked(&mut state)?;
+        Ok(vault.change_password(current_password, new_password, self.params)?)
+    }
+
     /// Lends the open vault's records and today's date to `work`, as one unit of work per call.
     /// The session stays locked against every other command until `work` returns.
     pub fn with_store<T>(

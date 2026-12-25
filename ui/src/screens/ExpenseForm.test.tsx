@@ -1,7 +1,6 @@
 import { cleanup, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
-import { EXPENSE_CATEGORIES } from "../ipc/contract";
-import { BOILER, renderExpenses, ROOF, VISIBLE_CHOICES, yearOf } from "./expenseFixture";
+import { BOILER, CATEGORIES, renderExpenses, ROOF, VISIBLE_CHOICES, yearOf } from "./expenseFixture";
 
 afterEach(cleanup);
 
@@ -17,18 +16,68 @@ async function openRecordForm(answers: Parameters<typeof renderExpenses>[1] = {}
   const call = renderExpenses(listed, answers, 1);
   const record = await form("Record expense");
   await vi.waitFor(() => expect(field(record, "Property").options.length).toBe(3));
+  await vi.waitFor(() => expect(field(record, "Category").options.length).toBeGreaterThan(0));
   return { call, record };
 }
 
-test("the category list is the seeded list, in order", async () => {
-  const { record } = await openRecordForm();
-  expect(optionLabels(field(record, "Category"))).toEqual([...EXPENSE_CATEGORIES]);
+test("the category list is the names Rust returned, in that order", async () => {
+  const { call, record } = await openRecordForm();
+  expect(call).toHaveBeenCalledWith("list_expense_categories");
+  expect(optionLabels(field(record, "Category"))).toEqual(CATEGORIES.map((category) => category.name));
+  expect(field(record, "Category").value).toBe("1");
+});
+
+test("a renamed or added category shows as Rust names it, and its id is sent", async () => {
+  const recordExpense = vi.fn(() => Promise.resolve(9));
+  const renamed = [
+    { id: 1, name: "Repairs & maintenance", builtIn: true, inUse: false },
+    { id: 12, name: "Gardening", builtIn: false, inUse: false },
+  ];
+  const { record } = await openRecordForm({
+    list_expense_categories: () => Promise.resolve(renamed),
+    record_expense: recordExpense,
+  });
+  expect(optionLabels(field(record, "Category"))).toEqual(["Repairs & maintenance", "Gardening"]);
+  type(field(record, "Category"), "12");
+  type(field(record, "Amount (ILS)"), "80");
+  type(field(record, "Date paid"), "2026-01-31");
+  fireEvent.click(within(record).getByRole("button", { name: "Save expense" }));
+  await vi.waitFor(() => expect(recordExpense).toHaveBeenCalledOnce());
+  expect(recordExpense).toHaveBeenCalledWith({ details: expect.objectContaining({ categoryId: 12 }) });
+});
+
+test("the form cannot be saved before the categories have arrived", async () => {
+  const recordExpense = vi.fn(() => Promise.resolve(9));
+  renderExpenses(listed, { list_expense_categories: () => new Promise(() => {}), record_expense: recordExpense }, 1);
+  const record = await form("Record expense");
+  expect(field(record, "Category").options.length).toBe(0);
+  expect(within(record).getByRole<HTMLButtonElement>("button", { name: "Save expense" }).disabled).toBe(true);
+});
+
+test("editing an expense starts on its own category id and sends it back", async () => {
+  const editExpense = vi.fn(() => Promise.resolve());
+  const secondBankFees = { ...ROOF, categoryId: 7, category: "Bank fees" };
+  const sameNames = [
+    { id: 2, name: "Bank fees", builtIn: true, inUse: false },
+    { id: 7, name: "Bank fees", builtIn: false, inUse: false },
+  ];
+  renderExpenses(() => Promise.resolve(yearOf(2026, [secondBankFees], 45050)), {
+    edit_expense: editExpense,
+    list_expense_categories: () => Promise.resolve(sameNames),
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Edit expense Bank fees paid 2026-03-02" }));
+  const edit = await form("Edit expense");
+  await vi.waitFor(() => expect(field(edit, "Category").options.length).toBe(2));
+  expect(field(edit, "Category").value).toBe("7");
+  fireEvent.click(within(edit).getByRole("button", { name: "Save expense" }));
+  await vi.waitFor(() => expect(editExpense).toHaveBeenCalledOnce());
+  expect(editExpense).toHaveBeenCalledWith({ expenseId: 7, details: expect.objectContaining({ categoryId: 7 }) });
 });
 
 test("records an expense for a unit with the amount in minor units and the date as typed", async () => {
   const recordExpense = vi.fn(() => Promise.resolve(9));
   const { call, record } = await openRecordForm({ record_expense: recordExpense });
-  type(field(record, "Category"), "Insurance");
+  type(field(record, "Category"), "2");
   type(field(record, "Property"), "1");
   type(field(record, "Unit"), "11");
   type(field(record, "Amount (ILS)"), "1200.5");
@@ -38,7 +87,7 @@ test("records an expense for a unit with the amount in minor units and the date 
   await vi.waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   expect(recordExpense).toHaveBeenCalledWith({
     details: {
-      category: "Insurance",
+      categoryId: 2,
       propertyId: 1,
       unitId: 11,
       amountMinor: 120050,
@@ -106,7 +155,7 @@ test("edit opens prefilled and saves to the same expense", async () => {
   const edit = await form("Edit expense");
   expect(field(edit, "Amount (ILS)").value).toBe("450.50");
   expect(field(edit, "Date paid").value).toBe("2026-03-02");
-  expect(field(edit, "Category").value).toBe("Repair");
+  await vi.waitFor(() => expect(field(edit, "Category").value).toBe("1"));
   expect(field(edit, "Note").value).toBe("roof leak");
   await vi.waitFor(() => expect(field(edit, "Unit").value).toBe("10"));
   await vi.waitFor(() => expect(field(edit, "Vendor").value).toBe("3"));
@@ -116,7 +165,7 @@ test("edit opens prefilled and saves to the same expense", async () => {
   expect(editExpense).toHaveBeenCalledWith({
     expenseId: 7,
     details: {
-      category: "Repair",
+      categoryId: 1,
       propertyId: 1,
       unitId: 10,
       amountMinor: 50000,
@@ -136,7 +185,7 @@ test("closing the panel drops the input without asking", async () => {
 });
 
 const BOILER_DETAILS = {
-  category: "Other",
+  categoryId: 9,
   propertyId: 1,
   unitId: 10,
   amountMinor: 30000,
@@ -150,6 +199,7 @@ async function openBoilerEdit(answers: Parameters<typeof renderExpenses>[1]) {
   fireEvent.click(await screen.findByRole("button", { name: "Edit expense Other paid 2026-06-15" }));
   const edit = await form("Edit expense");
   await vi.waitFor(() => expect(field(edit, "Vendor").options.length).toBe(4));
+  await vi.waitFor(() => expect(field(edit, "Category").options.length).toBe(CATEGORIES.length));
   return { call, edit };
 }
 
@@ -173,7 +223,7 @@ test("choosing a vendor for a new expense sends its id", async () => {
   await vi.waitFor(() => expect(recordExpense).toHaveBeenCalledOnce());
   expect(recordExpense).toHaveBeenCalledWith({
     details: {
-      category: "Repair",
+      categoryId: 1,
       propertyId: null,
       unitId: null,
       amountMinor: 8000,

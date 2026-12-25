@@ -462,7 +462,9 @@ mod tests {
     use crate::documents::application::RepositoryLinkedEntities;
     use crate::documents::domain::ViewableKind;
     use crate::expenses::application::{add_vendor, record_expense, set_vendor_hidden};
-    use crate::expenses::domain::{ExpenseCategory, ExpenseDetails, VendorDetails};
+    use crate::expenses::domain::{
+        seeded_category_id, ExpenseDetails, SeededCategoryKey, VendorDetails,
+    };
     use crate::leasing::application::{add_tenant, LeaseRepository};
     use crate::leasing::domain::{Lease, NewLease, TenantDetails};
     use crate::properties::application::{add_property, add_unit, RepositoryUnitLookup};
@@ -569,15 +571,16 @@ mod tests {
                 deposit: Money::new(0, ils, ils).unwrap(),
             })?;
             LeaseRepository::insert(tx, lease)?;
-            let (expenses, vendors, properties) = tx.expenses_and_vendors();
+            let (expenses, categories, vendors, properties) = tx.expenses();
             let expense = record_expense(
                 expenses,
+                categories,
                 vendors,
                 &RepositoryUnitLookup(properties),
                 ExpenseDetails {
                     property_id: Some(first),
                     unit_id: Some(unit),
-                    category: ExpenseCategory::Repair,
+                    category: seeded_category_id(SeededCategoryKey::Repair),
                     amount: Money::new(12_500, ils, ils).unwrap(),
                     paid_on: date!(2026 - 06 - 05),
                     note: None,
@@ -1113,16 +1116,17 @@ mod tests {
         on: (Option<u64>, Option<u64>),
         vendor: VendorId,
     ) -> Result<DocumentLink, AppError> {
-        let (expenses, vendors, properties) = tx.expenses_and_vendors();
+        let (expenses, categories, vendors, properties) = tx.expenses();
         let ils = Currency::new("ILS").unwrap();
         let id = record_expense(
             expenses,
+            categories,
             vendors,
             &RepositoryUnitLookup(properties),
             ExpenseDetails {
                 property_id: on.0.map(PropertyId::from_raw),
                 unit_id: on.1.map(UnitId::from_raw),
-                category: ExpenseCategory::Repair,
+                category: seeded_category_id(SeededCategoryKey::Repair),
                 amount: Money::new(12_500, ils, ils).unwrap(),
                 paid_on: date!(2026 - 06 - 05),
                 note: None,

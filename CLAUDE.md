@@ -62,7 +62,9 @@ Architecture rules:
 - **Leases never end automatically** (ADR 0002). Expiration flags are display only.
 - **Commands:** each one is in `build.rs` COMMANDS, `generate_handler!` and capabilities, and is a
   `pub async fn` using `spawn_blocking` (g1, `src-tauri/tests/commands.rs`). Mirror it in
-  `ui/src/ipc/contract.ts` (g2). No command takes or returns a filesystem path (g3).
+  `ui/src/ipc/contract.ts` (g2); `contract.test.ts` checks the Expense DTO field names against
+  `commands/expenses.rs`. Expense categories are data: the UI gets them from `list_expense_categories`
+  and sends a `categoryId`, never a hard-coded name list. No command takes or returns a filesystem path (g3).
   `src-tauri/tests/no_path_commands.rs` checks the source of every `#[tauri::command]` in
   `src/commands/*.rs`: no parameter, result or field in them (followed through the structs and
   enums of `src-tauri/src` and rentbook-core) has a path type (`Path`, `PathBuf`, `OsStr`,
@@ -94,6 +96,9 @@ Architecture rules:
     (D28). A vendor an Expense names is never deleted, only hidden (INV-E3);
   - undo a deposit Hold: a simple in-page Yes / Cancel (`BulkDeleteConfirm` labelled "Confirm undo",
     decision of 2026-12-19). It appends a Hold reversal; the Hold stays listed;
+  - delete an unused, landlord-added Expense category: a simple in-page Yes / Cancel
+    (`BulkDeleteConfirm`, decision of 2026-12-24); the nine built-in categories are renamed
+    only, never deleted (INV-E5);
   - write-off: a required reason, no typed phrase (h20);
   - closing a slide-over drops unsaved input without asking (h13).
 

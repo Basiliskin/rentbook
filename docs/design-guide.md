@@ -61,6 +61,10 @@ add it to a Rust command (and to `ui/src/ipc/contract.ts`), and don't derive it 
     Cancel. A Vendor an Expense names offers no Delete, only Hide (INV-E3).
   - **Undo a deposit Hold** (horizon 31): the same in-page Yes / Cancel, labelled "Confirm undo".
     The Hold stays listed as undone; a Hold is undone once and a Hold reversal never.
+  - **Delete an Expense category** (horizon 32): the same in-page Yes / Cancel, asking "Delete
+    the category <name>?", only for an unused, landlord-added one. The nine built-in categories
+    and any category an Expense uses offer no Delete, only Rename (INV-E5). Rust's `builtIn` and
+    `inUse` flags decide; the UI never matches names.
   - **Write-off** (h20): a required reason instead of a typed phrase.
   - A new destructive action gets its confirmation style from a decision; don't pick one alone.
   Never use `window.confirm`, `alert` or `prompt` (g12).
@@ -74,8 +78,10 @@ add it to a Rust command (and to `ui/src/ipc/contract.ts`), and don't derive it 
   still an open question, so don't invent one.
 - **Keyboard:** every action is a real `<button>` or form submit. Escape closes panels,
   and labels are tied to inputs (the `Field` pattern in `DraftLeaseForm.tsx`).
-- **Secrets:** password entry uses `SecretFields`. Passwords and recovery words never go
-  into logs, the URL or local storage.
+- **Secrets:** `SecretFields` is the password-or-recovery-words chooser for opening a vault
+  (import, restore, go back to the safety copy). Choosing or changing a password (setup, recovery, Settings) uses
+  plain `type="password"` fields like `RecoveryScreen`, cleared after every submit. Passwords and
+  recovery words never go into logs, the URL or local storage.
 
 ## 5. Words
 
