@@ -140,6 +140,18 @@ pub fn change_rent(
     Ok(vec![LeasingEvent::RentChanged(changed)])
 }
 
+/// Sets or clears the notice period; it changes nothing else about the lease.
+pub fn set_notice_period(
+    leases: &mut dyn LeaseRepository,
+    lease_id: LeaseId,
+    notice_days: Option<u16>,
+) -> Result<Vec<LeasingEvent>, AppError> {
+    let mut lease = load(leases, lease_id)?;
+    lease.set_notice_days(notice_days)?;
+    leases.save(lease)?;
+    Ok(Vec::new())
+}
+
 pub fn add_tenant(
     tenants: &mut dyn TenantRepository,
     details: TenantDetails,
@@ -218,6 +230,7 @@ mod tests {
             rent: shekels(450_000),
             due_day: 1,
             deposit: shekels(900_000),
+            notice_days: None,
         }
     }
 

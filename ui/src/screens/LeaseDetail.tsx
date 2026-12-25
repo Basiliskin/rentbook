@@ -7,7 +7,14 @@ import { formatDay, termRemaining } from "./leaseDisplay";
 import { LedgerPanel } from "./LedgerPanel";
 import { formatMinor } from "./money";
 
-export type LeasePanelKind = "end" | "changeRent" | "renew" | "recordPayment" | "setTrackingStart" | "depositReceived";
+export type LeasePanelKind =
+  | "end"
+  | "changeRent"
+  | "renew"
+  | "recordPayment"
+  | "setTrackingStart"
+  | "depositReceived"
+  | "setNoticePeriod";
 
 const RENT_CHANGEABLE: ReadonlySet<LeaseDisplayStatus> = new Set(["Draft", "Signed", "Active"]);
 
@@ -92,6 +99,7 @@ export function LeaseDetail({
           <div className="lease-detail-title">
             <h3>{unitLabel}</h3>
             <span className={`pill pill-${leaseStatusLabel(lease).toLowerCase()}`}>{leaseStatusLabel(lease)}</span>
+            {lease.endingSoon && <span className="pill pill-ending-soon">Ending soon</span>}
           </div>
           {address && <p className="lease-detail-address">{address}</p>}
         </div>
@@ -142,6 +150,17 @@ export function LeaseDetail({
                 onClick={() => onOpen("changeRent")}
               >
                 Change rent
+              </button>
+            )}
+            {RENT_CHANGEABLE.has(status) && (
+              <button
+                type="button"
+                className="btn-secondary btn-compact"
+                aria-label={`Set notice period for lease ${id}`}
+                disabled={busy}
+                onClick={() => onOpen("setNoticePeriod")}
+              >
+                Set notice period
               </button>
             )}
             {status === "Active" && (
@@ -210,6 +229,15 @@ export function LeaseDetail({
             {RENT_CHANGEABLE.has(status) && <small>{termRemaining(lease.start, lease.end, new Date())}</small>}
           </dd>
         </div>
+        {lease.noticeDays !== null && (
+          <div>
+            <dt>Notice period</dt>
+            <dd>
+              {lease.noticeDays} days
+              {lease.noticeDeadline && <small>Notice Deadline: {formatDay(lease.noticeDeadline)}</small>}
+            </dd>
+          </div>
+        )}
         <div>
           <dt>Rent</dt>
           <dd>

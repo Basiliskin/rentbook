@@ -227,6 +227,7 @@ fn lease(raw: u64, unit: u64) -> Lease {
         rent: shekels(450_000),
         due_day: 1,
         deposit: shekels(900_000),
+        notice_days: None,
     })
     .unwrap()
 }
@@ -875,6 +876,7 @@ pub fn draft_lease_sees_a_unit_and_tenant_added_earlier_in_the_same_run<H: UnitO
                         rent: shekels(450_000),
                         due_day: 1,
                         deposit: shekels(900_000),
+                        notice_days: None,
                     },
                 )?;
                 Ok((lease_id, events))
@@ -1408,6 +1410,7 @@ fn filed_tree<H: UnitOfWorkHarness>() -> FiledTree<H> {
                     rent: shekels(450_000),
                     due_day: 1,
                     deposit: shekels(0),
+                    notice_days: None,
                 })?;
                 let lease_id = lease.id();
                 LeaseRepository::insert(tx, lease)?;

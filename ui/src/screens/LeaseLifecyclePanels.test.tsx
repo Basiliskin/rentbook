@@ -56,6 +56,19 @@ test.each([
   if (isHoldover) expect(within(row).getByText("Holdover")).not.toBeNull();
 });
 
+test.each([
+  [1, "Draft", true],
+  [2, "Signed", true],
+  [3, "Active", true],
+  [5, "Ended", false],
+  [6, "Cancelled", false],
+] as const)("lease %i (%s): Set notice period %s", async (id, displayStatus, canSet) => {
+  renderLeases([[lease({ id, displayStatus })]]);
+  const row = await openLease(id);
+
+  expect(within(row).queryByRole("button", { name: `Set notice period for lease ${id}` }) !== null).toBe(canSet);
+});
+
 test("the End lease panel names the lease and warns before anything is saved", async () => {
   const { call } = renderLeases([[ACTIVE]]);
   const dialog = await openEnd();
@@ -277,6 +290,53 @@ test("saving a renewal sends the prior lease and the edited terms, then closes a
   ]);
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(await screen.findByText("Renewal pending")).not.toBeNull();
+});
+
+const noticeField = (dialog: HTMLElement) =>
+  within(dialog).getByLabelText("Notice period (days)") as HTMLInputElement;
+
+const renewalTerms = (call: ReturnType<typeof fakeCall>) =>
+  (callsOf(call, "draft_renewal")[0][1] as { terms: Record<string, unknown> }).terms;
+
+test("the Renew panel prefills the notice period from the lease and sends it", async () => {
+  const { call } = renderLeases([[{ ...RENEWABLE, noticeDays: 45 }]], { draft_renewal: () => Promise.resolve(5) });
+  const dialog = await openRenew();
+  expect(noticeField(dialog).value).toBe("45");
+  submitRenew(dialog);
+
+  await vi.waitFor(() => expect(callsOf(call, "draft_renewal")).toHaveLength(1));
+  expect(renewalTerms(call).noticeDays).toBe(45);
+});
+
+test.each([
+  ["30", 30],
+  ["", undefined],
+] as const)("an edited notice period '%s' is what the renewal sends", async (typed, sent) => {
+  const { call } = renderLeases([[{ ...RENEWABLE, noticeDays: 45 }]], { draft_renewal: () => Promise.resolve(5) });
+  const dialog = await openRenew();
+  type(noticeField(dialog), typed);
+  submitRenew(dialog);
+
+  await vi.waitFor(() => expect(callsOf(call, "draft_renewal")).toHaveLength(1));
+  expect(renewalTerms(call).noticeDays).toBe(sent);
+  expect("noticeDays" in renewalTerms(call)).toBe(sent !== undefined);
+});
+
+test("a lease without a notice period gives the renewal an empty notice field", async () => {
+  renderLeases([[RENEWABLE]]);
+  expect(noticeField(await openRenew()).value).toBe("");
+});
+
+test("a notice period that is not a whole number is refused before the renewal is sent", async () => {
+  const { call } = renderLeases([[RENEWABLE]]);
+  const dialog = await openRenew();
+  type(noticeField(dialog), "two months");
+  submitRenew(dialog);
+
+  expect(within(dialog).getByRole("alert").textContent).toBe(
+    "Enter the notice period as a whole number of days, such as 60.",
+  );
+  expect(callsOf(call, "draft_renewal")).toHaveLength(0);
 });
 
 test("without suggested dates the Renew panel leaves them empty and refuses to save", async () => {

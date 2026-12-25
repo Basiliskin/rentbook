@@ -60,6 +60,7 @@ mod tests {
             rent: Money::new(450_000, ils(), ils()).unwrap(),
             due_day: 1,
             deposit: Money::new(900_000, ils(), ils()).unwrap(),
+            notice_days: None,
         }
     }
 

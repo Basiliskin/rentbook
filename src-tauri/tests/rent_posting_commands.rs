@@ -81,6 +81,7 @@ fn lease(session: &Session, label: &str, start: &str, end: &str) -> u64 {
             rent: 450_000,
             due_day: 1,
             deposit: 900_000,
+            notice_days: None,
         },
     )
     .unwrap()

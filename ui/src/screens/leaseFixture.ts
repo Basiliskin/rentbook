@@ -40,6 +40,9 @@ export function lease(overrides: Partial<LeaseRowDto>): LeaseRowDto {
     renewalEnd: null,
     hasPendingRenewal: false,
     needsTrackingStart: false,
+    noticeDays: null,
+    noticeDeadline: null,
+    endingSoon: false,
     ...overrides,
   };
 }

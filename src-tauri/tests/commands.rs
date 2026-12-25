@@ -7,8 +7,8 @@ use std::cell::Cell;
 use std::fmt::Debug;
 
 use rentbook_app_lib::commands::leases::{
-    cancel_lease_in, draft_lease_in, list_leases_in, sign_lease_in, LeaseDisplayStatus,
-    LeaseRowDto, LeaseTerms,
+    cancel_lease_in, draft_lease_in, draft_renewal_in, end_lease_in, list_leases_in,
+    set_notice_period_in, sign_lease_in, LeaseDisplayStatus, LeaseRowDto, LeaseTerms,
 };
 use rentbook_app_lib::commands::overview::{
     get_overview_summary_in, AttentionItemDto, AttentionKind, OverviewSummaryDto,
@@ -22,7 +22,7 @@ use rentbook_app_lib::commands::tenants::{
 };
 use rentbook_app_lib::error::{CommandError, ErrorKind};
 use rentbook_app_lib::session::{Opened, Session, SessionStatus};
-use rentbook_core::application::AppError;
+use rentbook_core::application::{AppError, AttentionItem};
 use rentbook_core::billing::domain::BillingError;
 use rentbook_core::leasing::application::{add_tenant, draft_lease, sign_lease, LeaseRepository};
 use rentbook_core::leasing::domain::{Lease, LeaseStatus, LeasingError, NewLease, TenantDetails};
@@ -142,6 +142,7 @@ fn sign_leases_on_one_unit(session: &Session, terms: &[(Date, Date)]) -> Vec<Lea
                                     rent: shekels(450_000),
                                     due_day: 1,
                                     deposit: shekels(900_000),
+                                    notice_days: None,
                                 },
                             )?);
                             events.extend(sign_lease(leases, lease_id, today)?);
@@ -668,7 +669,7 @@ fn registered_declared_and_permitted_commands_are_the_same_list() {
     expected.sort_unstable();
     permitted.sort_unstable();
 
-    assert_eq!(declared.len(), 72);
+    assert_eq!(declared.len(), 73);
     assert_eq!(registered, declared);
     assert_eq!(permitted, expected);
 }
@@ -709,7 +710,7 @@ fn command_functions() -> Vec<String> {
 fn every_command_waits_for_the_vault_off_the_window_thread() {
     let functions = command_functions();
 
-    assert_eq!(functions.len(), 72);
+    assert_eq!(functions.len(), 73);
     for function in functions {
         assert!(function.starts_with("pub async fn "), "{function}");
         assert!(function.contains("spawn_blocking(move ||"), "{function}");
@@ -1225,6 +1226,7 @@ fn terms(unit_id: u64, tenant_id: u64, start: &str, end: &str) -> LeaseTerms {
         rent: 450_050,
         due_day: 1,
         deposit: 900_000,
+        notice_days: None,
     }
 }
 
@@ -1272,8 +1274,156 @@ fn a_drafted_lease_signed_today_shows_active_after_lock_and_unlock() {
             renewal_end: Some("2028-05-09".into()),
             has_pending_renewal: false,
             needs_tracking_start: false,
+            notice_days: None,
+            notice_deadline: None,
+            ending_soon: false,
         }
     );
+}
+
+const NOTICE_REFUSAL: &str =
+    "the notice period must be at least one day and keep the Notice Deadline inside the lease term";
+
+fn with_notice(terms: LeaseTerms, notice_days: u16) -> LeaseTerms {
+    LeaseTerms {
+        notice_days: Some(notice_days),
+        ..terms
+    }
+}
+
+#[test]
+fn a_drafted_notice_period_lists_its_notice_deadline_and_can_be_cleared() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    set_up(&session);
+    let (unit_id, tenant_id) = a_unit_and_a_tenant(&session);
+    let id = draft_lease_in(
+        &session,
+        with_notice(terms(unit_id, tenant_id, "2026-07-01", "2027-06-30"), 60),
+    )
+    .unwrap();
+
+    let listed = row(&session, id);
+    assert_eq!(listed.notice_days, Some(60));
+    assert_eq!(listed.notice_deadline.as_deref(), Some("2027-05-01"));
+
+    set_notice_period_in(&session, id, Some(90)).unwrap();
+    assert_eq!(
+        row(&session, id).notice_deadline.as_deref(),
+        Some("2027-04-01")
+    );
+
+    set_notice_period_in(&session, id, None).unwrap();
+    let cleared = row(&session, id);
+    assert_eq!(cleared.notice_days, None);
+    assert_eq!(cleared.notice_deadline, None);
+}
+
+#[test]
+fn an_out_of_range_notice_period_is_a_validation_refusal_without_ids() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    set_up(&session);
+    let (unit_id, tenant_id) = a_unit_and_a_tenant(&session);
+    let id = draft_lease_in(
+        &session,
+        terms(unit_id, tenant_id, "2026-07-01", "2027-06-30"),
+    )
+    .unwrap();
+
+    for refused in [
+        set_notice_period_in(&session, id, Some(0)),
+        set_notice_period_in(&session, id, Some(400)),
+        draft_lease_in(
+            &session,
+            with_notice(terms(unit_id, tenant_id, "2027-07-01", "2028-06-30"), 0),
+        )
+        .map(|_| ()),
+    ] {
+        let refusal = refused.unwrap_err();
+        assert_eq!(refusal.kind, ErrorKind::Validation);
+        assert_eq!(refusal.message, NOTICE_REFUSAL);
+        assert!(!refusal.message.chars().any(|c| c.is_ascii_digit()));
+    }
+    assert_eq!(row(&session, id).notice_days, None);
+}
+
+#[test]
+fn the_notice_period_of_an_ended_lease_cannot_be_set() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    set_up(&session);
+    let (unit_id, tenant_id) = a_unit_and_a_tenant(&session);
+    let id = draft_lease_in(
+        &session,
+        terms(unit_id, tenant_id, "2026-01-01", "2026-12-31"),
+    )
+    .unwrap();
+    sign_lease_in(&session, id).unwrap();
+    session.lock().unwrap();
+    session.unlock_with_password(PASSWORD).unwrap();
+    end_lease_in(&session, id, "2026-05-10").unwrap();
+
+    let refusal = set_notice_period_in(&session, id, Some(30)).unwrap_err();
+
+    assert_eq!(refusal.kind, ErrorKind::InvalidTransition);
+    assert_eq!(
+        refusal.message,
+        "the notice period of an ended lease cannot be set"
+    );
+}
+
+#[test]
+fn an_active_lease_is_ending_soon_until_a_signed_renewal_exists() {
+    let dir = TempDir::new().unwrap();
+    let session = session_on(dir.path(), day(2026, Month::November, 21));
+    set_up(&session);
+    let (unit_id, tenant_id) = a_unit_and_a_tenant(&session);
+    let prior = draft_lease_in(
+        &session,
+        with_notice(terms(unit_id, tenant_id, "2026-01-01", "2026-12-31"), 30),
+    )
+    .unwrap();
+    sign_lease_in(&session, prior).unwrap();
+    session.lock().unwrap();
+    session.unlock_with_password(PASSWORD).unwrap();
+
+    let listed = row(&session, prior);
+    assert_eq!(listed.display_status, LeaseDisplayStatus::Active);
+    assert_eq!(listed.notice_deadline.as_deref(), Some("2026-12-01"));
+    assert!(listed.ending_soon);
+
+    let renewal = draft_renewal_in(
+        &session,
+        prior,
+        with_notice(terms(unit_id, tenant_id, "2027-01-01", "2027-12-31"), 30),
+    )
+    .unwrap();
+    let renewal_row = row(&session, renewal);
+    assert_eq!(renewal_row.notice_days, Some(30));
+    assert!(!renewal_row.ending_soon);
+    assert!(row(&session, prior).ending_soon);
+
+    sign_lease_in(&session, renewal).unwrap();
+    assert!(!row(&session, prior).ending_soon);
+}
+
+#[test]
+fn an_active_lease_outside_its_warning_window_is_not_ending_soon() {
+    let dir = TempDir::new().unwrap();
+    let session = session_on(dir.path(), day(2026, Month::November, 16));
+    set_up(&session);
+    let (unit_id, tenant_id) = a_unit_and_a_tenant(&session);
+    let id = draft_lease_in(
+        &session,
+        with_notice(terms(unit_id, tenant_id, "2026-01-01", "2026-12-31"), 30),
+    )
+    .unwrap();
+    sign_lease_in(&session, id).unwrap();
+    session.lock().unwrap();
+    session.unlock_with_password(PASSWORD).unwrap();
+
+    assert!(!row(&session, id).ending_soon);
 }
 
 #[test]
@@ -1342,6 +1492,7 @@ fn an_active_lease_past_its_term_end_is_listed_as_holdover_and_stays_active() {
 
     assert_eq!(listed.display_status, LeaseDisplayStatus::Active);
     assert!(listed.is_holdover);
+    assert!(listed.ending_soon);
 }
 
 #[test]
@@ -1571,11 +1722,14 @@ fn lease_row_dto_serializes_iso_dates_and_minor_units() {
         renewal_end: None,
         has_pending_renewal: false,
         needs_tracking_start: true,
+        notice_days: Some(60),
+        notice_deadline: Some("2026-11-01".into()),
+        ending_soon: true,
     };
 
     assert_eq!(
         serde_json::to_string(&lease).unwrap(),
-        r#"{"id":4,"unitId":2,"tenantIds":[1,3],"start":"2026-01-01","end":"2026-12-31","currentRent":450050,"currency":"ILS","dueDay":1,"deposit":900000,"displayStatus":"Cancelled","isHoldover":false,"renewalStart":null,"renewalEnd":null,"hasPendingRenewal":false,"needsTrackingStart":true}"#
+        r#"{"id":4,"unitId":2,"tenantIds":[1,3],"start":"2026-01-01","end":"2026-12-31","currentRent":450050,"currency":"ILS","dueDay":1,"deposit":900000,"displayStatus":"Cancelled","isHoldover":false,"renewalStart":null,"renewalEnd":null,"hasPendingRenewal":false,"needsTrackingStart":true,"noticeDays":60,"noticeDeadline":"2026-11-01","endingSoon":true}"#
     );
 }
 
@@ -1638,6 +1792,8 @@ fn on_lease(kind: AttentionKind, lease_id: u64, unit_label: &str) -> AttentionIt
         unit_label: Some(unit_label.into()),
         tenant_names: vec!["Invented Tenant".into()],
         days_left: None,
+        notice_deadline: None,
+        days_to_notice_deadline: None,
     }
 }
 
@@ -1748,6 +1904,8 @@ fn overview_summary_dto_serializes_flat_attention_items_and_minor_units() {
                 unit_label: None,
                 tenant_names: Vec::new(),
                 days_left: None,
+                notice_deadline: None,
+                days_to_notice_deadline: None,
             },
             AttentionItemDto {
                 kind: AttentionKind::EndingSoon,
@@ -1756,7 +1914,13 @@ fn overview_summary_dto_serializes_flat_attention_items_and_minor_units() {
                 address_label: "Herzl 5, Haifa".into(),
                 unit_label: Some("A".into()),
                 tenant_names: vec!["Dana".into(), "Avi".into()],
-                days_left: Some(12),
+                days_left: Some(72),
+                notice_deadline: Some("2026-06-01".into()),
+                days_to_notice_deadline: Some(12),
+            },
+            AttentionItemDto {
+                days_left: Some(40),
+                ..on_lease(AttentionKind::EndingSoon, 7, "D")
             },
             on_lease(AttentionKind::Holdover, 5, "B"),
             on_lease(AttentionKind::DraftToSign, 6, "C"),
@@ -1768,11 +1932,35 @@ fn overview_summary_dto_serializes_flat_attention_items_and_minor_units() {
         concat!(
             r#"{"monthlyRent":450050,"currency":"ILS","occupiedUnits":1,"totalUnits":2,"propertyCount":1,"tenantCount":2,"attention":["#,
             r#"{"kind":"addressNeedsReview","propertyId":3,"addressLabel":"Old line 1","tenantNames":[]},"#,
-            r#"{"kind":"endingSoon","leaseId":4,"addressLabel":"Herzl 5, Haifa","unitLabel":"A","tenantNames":["Dana","Avi"],"daysLeft":12},"#,
+            r#"{"kind":"endingSoon","leaseId":4,"addressLabel":"Herzl 5, Haifa","unitLabel":"A","tenantNames":["Dana","Avi"],"daysLeft":72,"noticeDeadline":"2026-06-01","daysToNoticeDeadline":12},"#,
+            r#"{"kind":"endingSoon","leaseId":7,"addressLabel":"1 Invented St, Haifa","unitLabel":"D","tenantNames":["Invented Tenant"],"daysLeft":40},"#,
             r#"{"kind":"holdover","leaseId":5,"addressLabel":"1 Invented St, Haifa","unitLabel":"B","tenantNames":["Invented Tenant"]},"#,
             r#"{"kind":"draftToSign","leaseId":6,"addressLabel":"1 Invented St, Haifa","unitLabel":"C","tenantNames":["Invented Tenant"]}"#,
             "]}"
         )
+    );
+}
+
+#[test]
+fn an_ending_soon_item_carries_its_notice_deadline_as_an_iso_date() {
+    let item = AttentionItemDto::from(AttentionItem::EndingSoon {
+        lease_id: LeaseId::from_raw(4),
+        unit_label: "A".into(),
+        address_label: "1 Invented St, Haifa".into(),
+        tenant_names: vec!["Invented Tenant".into()],
+        days_left: 50,
+        notice_deadline: Some(day(2027, Month::May, 1)),
+        days_to_notice_deadline: Some(-10),
+    });
+
+    assert_eq!(
+        item,
+        AttentionItemDto {
+            days_left: Some(50),
+            notice_deadline: Some("2027-05-01".into()),
+            days_to_notice_deadline: Some(-10),
+            ..on_lease(AttentionKind::EndingSoon, 4, "A")
+        }
     );
 }
 

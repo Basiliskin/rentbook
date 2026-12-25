@@ -186,6 +186,7 @@ fn seed(vault: &mut UnlockedVault) -> Seeded {
         rent: shekels(450_000),
         due_day: 1,
         deposit: shekels(900_000),
+        notice_days: None,
     })
     .unwrap();
     let mut ledger = LeaseLedger::new(lease_id, ils());

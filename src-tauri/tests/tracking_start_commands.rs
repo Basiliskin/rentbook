@@ -124,6 +124,7 @@ fn terms(at: &Fixture, start: &str, end: &str) -> LeaseTerms {
         rent: 450_000,
         due_day: 15,
         deposit: 900_000,
+        notice_days: None,
     }
 }
 

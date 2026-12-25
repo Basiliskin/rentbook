@@ -24,6 +24,7 @@ const COMMANDS: &[&str] = &[
     "discard_lease",
     "end_lease",
     "change_rent",
+    "set_notice_period",
     "get_overview_summary",
     "post_due_rent",
     "set_tracking_start",

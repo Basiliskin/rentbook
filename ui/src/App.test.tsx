@@ -30,7 +30,9 @@ const SUMMARY: OverviewSummaryDto = {
       addressLabel: "Main St 1, Springfield",
       unitLabel: "Flat 1",
       tenantNames: ["Ada Lovelace"],
-      daysLeft: 9,
+      daysLeft: 40,
+      noticeDeadline: "2026-06-10",
+      daysToNoticeDeadline: 9,
     },
   ],
 };
@@ -218,7 +220,7 @@ test("unlocking opens the shell on the Overview with the summary's figures", asy
   await unlockWithPassword();
   expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Overview");
   expect(screen.getByText("987.65 EUR")).not.toBeNull();
-  expect(screen.getByText("Ends in 9 days")).not.toBeNull();
+  expect(screen.getByText("Notice Deadline in 9 days")).not.toBeNull();
 });
 
 test("locking and unlocking again opens a fresh shell on Overview", async () => {

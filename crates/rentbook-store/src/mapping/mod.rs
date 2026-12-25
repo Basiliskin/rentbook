@@ -29,6 +29,8 @@ pub(crate) enum MappingError {
     InvalidDate(String),
     #[error("stored due day {0} is out of range")]
     InvalidDueDay(i64),
+    #[error("stored notice period {0} is out of range")]
+    InvalidNoticeDays(i64),
     #[error("unknown lease status {0:?}")]
     UnknownStatus(String),
     #[error("unknown end reason {0:?}")]
@@ -83,6 +85,12 @@ pub(crate) fn count_from_sql<T: TryFrom<i64>>(
 
 pub(crate) fn due_day_from_sql(stored: i64) -> Result<u8, MappingError> {
     u8::try_from(stored).map_err(|_| MappingError::InvalidDueDay(stored))
+}
+
+pub(crate) fn notice_days_from_sql(stored: Option<i64>) -> Result<Option<u16>, MappingError> {
+    stored
+        .map(|days| u16::try_from(days).map_err(|_| MappingError::InvalidNoticeDays(days)))
+        .transpose()
 }
 
 pub(crate) fn date_to_sql(date: Date) -> Result<String, MappingError> {

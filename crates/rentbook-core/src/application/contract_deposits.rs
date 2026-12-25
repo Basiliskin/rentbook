@@ -45,6 +45,7 @@ fn signed_lease() -> Lease {
         rent: shekels(450_000),
         due_day: 1,
         deposit: shekels(AGREED),
+        notice_days: None,
     })
     .unwrap();
     lease.sign().unwrap();

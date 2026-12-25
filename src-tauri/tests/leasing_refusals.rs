@@ -91,6 +91,7 @@ fn inv_l7_drafting_a_lease_with_no_tenants_is_refused_as_no_tenants() {
         rent: 450_000,
         due_day: 1,
         deposit: 900_000,
+        notice_days: None,
     };
 
     assert_eq!(
@@ -140,6 +141,7 @@ fn lease_terms(session: &Session, start: &str, end: &str) -> LeaseTerms {
         rent: 450_000,
         due_day: 1,
         deposit: 900_000,
+        notice_days: None,
     }
 }
 

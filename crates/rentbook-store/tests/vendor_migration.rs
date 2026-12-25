@@ -16,7 +16,7 @@ use time::macros::date;
 const PASSWORD: &str = "invented-password-for-tests";
 const BEFORE_VENDORS_MIGRATION: usize = 11;
 const VENDORS_VERSION: i64 = 13;
-const LATEST_VERSION: i64 = 15;
+const LATEST_VERSION: i64 = 16;
 
 fn ils() -> Currency {
     Currency::new("ILS").unwrap()

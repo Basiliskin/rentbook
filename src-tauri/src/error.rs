@@ -308,6 +308,9 @@ fn leasing_refusal(error: LeasingError) -> CommandError {
         LeasingError::NegativeDeposit(_) => {
             CommandError::validation("a deposit cannot be negative")
         }
+        LeasingError::NoticePeriodOutOfRange(_) => CommandError::validation(
+            "the notice period must be at least one day and keep the Notice Deadline inside the lease term",
+        ),
         LeasingError::LeaseOverlap { .. } => CommandError::new(
             ErrorKind::LeaseOverlap,
             "another signed or active lease already covers some of these dates on this unit",
@@ -539,6 +542,7 @@ fn transition_refusal(operation: &str) -> &'static str {
         "cancel" => "only a signed lease that has not started yet can be cancelled",
         "end" => "only an active lease can be ended",
         "change the rent of" => "the rent of an ended lease cannot be changed",
+        "set the notice period of" => "the notice period of an ended lease cannot be set",
         "renew" => "only an active lease can be renewed",
         "discard" => "only a draft lease can be discarded",
         _ => "the lease is not in a state that allows this",
@@ -658,6 +662,29 @@ mod tests {
                 shown.message
             );
         }
+    }
+
+    #[test]
+    fn notice_period_refusals_are_fixed_and_name_no_number() {
+        use rentbook_core::leasing::domain::LeaseStatus;
+
+        let out_of_range =
+            CommandError::from(AppError::from(LeasingError::NoticePeriodOutOfRange(731)));
+        assert_eq!(out_of_range.kind, ErrorKind::Validation);
+        assert_eq!(
+            out_of_range.message,
+            "the notice period must be at least one day and keep the Notice Deadline inside the lease term"
+        );
+
+        let ended = CommandError::from(AppError::from(LeasingError::InvalidTransition {
+            status: LeaseStatus::Ended,
+            operation: "set the notice period of",
+        }));
+        assert_eq!(ended.kind, ErrorKind::InvalidTransition);
+        assert_eq!(
+            ended.message,
+            "the notice period of an ended lease cannot be set"
+        );
     }
 
     #[test]

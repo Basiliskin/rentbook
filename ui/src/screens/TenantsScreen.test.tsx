@@ -232,6 +232,9 @@ function lease(id: number, tenantIds: number[], displayStatus: LeaseDisplayStatu
     renewalEnd: null,
     hasPendingRenewal: false,
     needsTrackingStart: false,
+    noticeDays: null,
+    noticeDeadline: null,
+    endingSoon: false,
   };
 }
 

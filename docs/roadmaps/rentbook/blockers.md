@@ -36,8 +36,8 @@
 - 2026-12-09 | horizon 11 | Manual tauri:dev run on an old-shape vault not yet done: needs-review display/clear, unit-spec/tenant/email/address refusals, and the horizon-10 Leases flow — resolved 2026-12-10 — see horizon-11 roadmap.md
 - 2026-12-09 | horizon 12 | Did horizon 12 land as planned? Specifically: do ShellScreen, Sidebar and PageHeader exist, with page state held locally and an onNavigate(page) prop? Were OverviewScreen, tokens.css… — see horizon-12 roadmap.md
 - 2026-12-09 | horizon 12 | Did h12 move formatMinor, unitName and tenantNames out of LeasesScreen into a shared module such as ui/src/screens/money.ts? The Properties cards (rent per unit, tenant names) and — see horizon-12 roadmap.md
-- 2026-12-09 | horizon 12 | When an Overview attention item's 'Open' button goes to Properties or Leases, should it only switch pages, as h12 does, or should it also scroll to or open the matching record (for — see horizon-12 roadmap.md — resolved by decision 2026-12-25
-- 2026-12-09 | horizon 12 | After a successful save in the panel, what reloads? Does only the owning page re-fetch its list_* data, or must the Overview summary be refreshed too? Today each screen loads its own — see horizon-12 roadmap.md — resolved by decision 2026-12-25
+- 2026-12-09 | horizon 12 | Should Overview's Open only switch pages, or also open the matching record? — see horizon-12 roadmap.md — resolved by decision 2026-12-25
+- 2026-12-09 | horizon 12 | After a save in a panel, what reloads: only the owning page, or the Overview summary too? — see horizon-12 roadmap.md — resolved by decision 2026-12-25
 - 2026-12-09 | horizon 12 | Does the h10 DraftForm, with its unit select and several tenant checkboxes, fit and stay usable inside a narrow right-hand panel, or does it need a layout change? The h12 analysis fla… — see next-horizon-brief.md
 - 2026-12-09 | horizon 12 | Which existing ErrorKinds can come back from the forms the panel hosts (add_property, edit_property, add_unit, edit_unit, add_tenant, edit_tenant, draft_lease), and does each screen — see horizon-12 roadmap.md
 - 2026-12-09 | horizon 12 | Is the open h10 activation blocker (the whole batch fails on one_active_lease_per_unit) still open by horizon 13? If it is, the unit pill and the Leases chips will show Signed leases… — see horizon-12 roadmap.md
@@ -53,8 +53,8 @@
 - 2026-12-09 | horizon 15 | Does transition_refusal in src-tauri/src/error.rs have a 'discard' arm? Would a discard command's InvalidTransition fall into the generic message? — resolved h16: 'discard' arm added
 - 2026-12-09 | horizon 15 | Do the h15 Renew flow and the h11-h14 flows (needs-review, Overview figures and Open buttons, End lease, Change rent, unlock skip… — resolved 2026-12-12: dropped by the user, who checks these flows themselves
 - 2026-12-09 | horizon 15 | When a Signed renewal is refused at Sign by LeaseOverlapPolicy, or stays Signed past its start until the next unlock, is the landlord confused in practice, or is it acceptable? This — see horizon-15 roadmap.md
-- 2026-12-09 | horizon 15 | Should an Overview 'Open' deep-link only switch pages and open the matching lease/panel, or also scroll to and highlight the record? And which attention item kinds need a target id? — see horizon-15 roadmap.md — resolved by decision 2026-12-25
-- 2026-12-09 | horizon 15 | Which lease fields would edit-lease change (Draft terms only? tenants? due day on Active?), and how would that interact with RentSchedule's no-retroactive-change rule and the new renewal rules?
+- 2026-12-09 | horizon 15 | Should an Overview Open deep-link also scroll to and highlight the record, and which item kinds need a target id? — see horizon-15 roadmap.md — resolved by decision 2026-12-25
+- 2026-12-09 | horizon 15 | Which lease fields would edit-lease change, and how with RentSchedule's no-retroactive rule? — see horizon-15 roadmap.md — notice period settled by decision 2026-12-25; the rest open
 - 2026-12-11 | horizon 21 | Did a PDF render from an in-memory blob: URL in an iframe in WKWebView at the hand check, or did the Rust attach-only fallback ship? — see next-horizon-brief.md — to be closed by — see horizon-21 roadmap.md
 - 2026-12-11 | horizon 21 | How does the snapshot format carry blob bytes while old blob-free exports still open? — resolved by decision 2026-12-12: stored files follow the sealed body in format version 2
 - 2026-12-11 | horizon 21 | Can blob ciphertext be copied into an export as-is (same master key after import)? Untested — see next-horizon-brief.md
@@ -68,7 +68,7 @@
 - 2026-12-11 | horizon 22 | Can migration 0010 merge duplicates in pure SQL inside one transaction (link union, oldest added_at then lowest id, oldest… — resolved by decision 2026-12-12: yes, correlated subqueries, no window functions
 - 2026-12-11 | horizon 22 | Once blob_address is UNIQUE, can INV-D4's address_in_use check go away completely, or does some path still remove a blob another row needs (lease discard, a failed batch)? — see next-horizon-brief.md
 - 2026-12-11 | horizon 22 | Blobs::put skips the write when the file already exists. If a blob is damaged, an already-stored refusal hides that. Should the refusal check the blob, or report BlobTampered? — see next-horizon-brief.md
-- 2026-12-13 | horizon 26 | Has the user run the owed hand checks in the running app for h23 (migration 0010 on a real vault, link existing), h24/h25 (export, import, restore, go back, delete; docs/backup-hand-check.md sections 1-8) and…
+- 2026-12-13 | horizon 26 | Has the user run the owed hand checks for h23–h25 (migration 0010, export/import/restore; docs/backup-hand-check.md)? — see horizon-26 roadmap.md — resolved 2026-12-25: hand checks done by the user
 - 2026-12-13 | horizon 26 | Should rename overwrite documents_document.original_name, or add a separate display name and keep the uploaded file's name? Which name do search, export and the one-Document-per-file — see horizon-26 roadmap.md
 - 2026-12-13 | horizon 26 | Should search also match the note once notes exist? The VERDICT says 'search (name or note)', but h26 limited search to the name only. If it should, does browse_documents need a — see horizon-26 roadmap.md
 - 2026-12-13 | horizon 26 | What are the rules for a note and a rename: maximum length, an empty name refused, trimming, duplicate names allowed? Which DocumentsError and ErrorKind does each refusal map to? — see horizon-26 roadmap.md
@@ -83,3 +83,7 @@
 - 2026-12-18 | horizon 28 | Should the Vendors page's year list always include today's year (as list_expenses does), or only the years in which that vendor has expenses? — see horizon-28 roadmap.md — resolved by decision 2026-12-18
 - 2026-12-18 | horizon 28 | How should an Expense row label a vendor that has since been hidden: plain name, or name plus a 'hidden' marker? The name must come from Rust either way. — see horizon-28 roadmap.md — see horizon-28 roadmap.md
 - 2026-12-18 | horizon 28 | Does edit_expense need the stored vendorId to apply INV-E4? Keeping a hidden vendor already on the expense is allowed, but switching to a hidden vendor is refused. — see horizon-28 — see horizon-28 roadmap.md
+- 2026-12-25 | horizon 34 | After h34's notice field, which DraftLeaseForm state still depends on localToday/termEnd? — see next-horizon-brief.md
+- 2026-12-25 | horizon 34 | Is month-end/Feb 29 'roll to the 1st then −1 day' acceptable vs JS termEnd (2026-01-31+1m → 03-02)? Any saved drafts depend on it? — see next-horizon-brief.md
+- 2026-12-25 | horizon 34 | Holdover term remaining: 'term over' or nothing? Do Ended/Cancelled carry termRemaining? — see next-horizon-brief.md
+- 2026-12-25 | horizon 34 | Do UI tests break when draft-form defaults arrive async from a command? — see next-horizon-brief.md

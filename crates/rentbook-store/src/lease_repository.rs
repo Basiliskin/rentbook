@@ -6,12 +6,12 @@ use thiserror::Error;
 
 use crate::mapping::{
     date_from_sql, date_to_sql, due_day_from_sql, end_reason_from_text, end_reason_text,
-    id_from_sql, id_to_sql, money_from_sql, money_to_sql, position_to_sql, status_from_text,
-    status_text, MappingError,
+    id_from_sql, id_to_sql, money_from_sql, money_to_sql, notice_days_from_sql, position_to_sql,
+    status_from_text, status_text, MappingError,
 };
 
 const SELECT_LEASE: &str = "SELECT id, unit_id, term_start, term_end, due_day, deposit_minor, \
-     deposit_currency, status, end_reason, actual_end, renewed_from_id FROM leasing_lease";
+     deposit_currency, status, end_reason, actual_end, renewed_from_id, notice_days FROM leasing_lease";
 
 #[derive(Debug, Error)]
 enum StoreError {
@@ -53,6 +53,7 @@ struct LeaseRow {
     end_reason: Option<String>,
     actual_end: Option<String>,
     renewed_from_id: Option<i64>,
+    notice_days: Option<i64>,
 }
 
 impl LeaseRow {
@@ -69,6 +70,7 @@ impl LeaseRow {
             end_reason: row.get(8)?,
             actual_end: row.get(9)?,
             renewed_from_id: row.get(10)?,
+            notice_days: row.get(11)?,
         })
     }
 }
@@ -117,6 +119,7 @@ impl<'c> SqliteLeaseRepository<'c> {
                 .map(id_from_sql)
                 .transpose()?
                 .map(LeaseId::from_raw),
+            notice_days: notice_days_from_sql(row.notice_days)?,
         };
         Ok(Lease::restore(parts)?)
     }
@@ -175,14 +178,14 @@ impl<'c> SqliteLeaseRepository<'c> {
         let actual_end = lease.actual_end().map(date_to_sql).transpose()?;
         self.conn.execute(
             "INSERT INTO leasing_lease (id, unit_id, term_start, term_end, due_day, \
-             deposit_minor, deposit_currency, status, end_reason, actual_end, renewed_from_id) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11) \
+             deposit_minor, deposit_currency, status, end_reason, actual_end, renewed_from_id, \
+             notice_days) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) \
              ON CONFLICT (id) DO UPDATE SET unit_id = excluded.unit_id, \
              term_start = excluded.term_start, term_end = excluded.term_end, \
              due_day = excluded.due_day, deposit_minor = excluded.deposit_minor, \
              deposit_currency = excluded.deposit_currency, status = excluded.status, \
              end_reason = excluded.end_reason, actual_end = excluded.actual_end, \
-             renewed_from_id = excluded.renewed_from_id",
+             renewed_from_id = excluded.renewed_from_id, notice_days = excluded.notice_days",
             params![
                 id,
                 id_to_sql(lease.unit_id().raw())?,
@@ -195,6 +198,7 @@ impl<'c> SqliteLeaseRepository<'c> {
                 lease.end_reason().map(end_reason_text),
                 actual_end,
                 renewed_from_id,
+                lease.notice_days(),
             ],
         )?;
         self.delete_children(id)?;

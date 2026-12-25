@@ -1,0 +1,451 @@
+{
+ "roadmapFile": "docs/roadmaps/rentbook/horizons/horizon-34-notice-period-and-expiration-flags-roadmap.json",
+ "roadmapTask": "Rentbook horizon 34 — Notice period and lease expiration flags (Spec v0.3 Slice 1 Expirations)",
+ "createdAt": "2026-12-25T07:06:05Z",
+ "updatedAt": "2026-12-25T09:26:37Z",
+ "roadmapRevision": 0,
+ "phases": [
+  {
+   "phaseId": "add-notice-period-to-lease",
+   "status": "done",
+   "attempts": 1,
+   "startedAt": "2026-12-25T07:06:05Z",
+   "baseRef": "36e218c075cae2093604b8635203569374791d58",
+   "baseDirty": true,
+   "notes": " | compensation: revert the commit; no schema or contract change yet.",
+   "unplannedFiles": [],
+   "completedAt": "2026-12-25T07:14:18Z",
+   "gateRun": [
+    {
+     "name": "check-pins",
+     "exit": 0,
+     "pass": true
+    },
+    {
+     "name": "fmt",
+     "exit": 0,
+     "pass": true
+    },
+    {
+     "name": "clippy",
+     "exit": 0,
+     "pass": true
+    },
+    {
+     "name": "cargo-test",
+     "exit": 0,
+     "pass": true
+    },
+    {
+     "name": "ui-typecheck",
+     "exit": 0,
+     "pass": true
+    },
+    {
+     "name": "ui-test",
+     "exit": 0,
+     "pass": true
+    },
+    {
+     "name": "ui-build",
+     "exit": 0,
+     "pass": true
+    }
+   ],
+   "gradeResult": {
+    "phaseId": "add-notice-period-to-lease",
+    "dimensionScores": [
+     {
+      "dimensionId": "notice-deadline-arithmetic-and-range",
+      "score": 9,
+      "pass": true,
+      "evidence": "spec example, 0 and TERM_DAYS+1 refused, boundary accepted, renewal refusal; upper boundary not its own test"
+     },
+     {
+      "dimensionId": "set-notice-days-changes-only-notice",
+      "score": 10,
+      "pass": true,
+      "evidence": "11-field compare over Draft/Signed/Active/holdover; refused value keeps old; ended and cancelled both asserted"
+     },
+     {
+      "dimensionId": "restore-does-not-recheck-notice",
+      "score": 10,
+      "pass": true,
+      "evidence": "restores both Some(0) and an over-long value"
+     },
+     {
+      "dimensionId": "domain-layer-purity-and-redacted-error",
+      "score": 10,
+      "pass": true,
+      "evidence": "only time imports; exact message and kind pinned by error.rs test"
+     }
+    ],
+    "overallPass": true
+   },
+   "candidReview": {
+    "verdict": "go",
+    "biggestWorry": "Round-trip helpers (lease.rs tests parts_of, core lease_restore_properties.rs:53, store tests/lease_repository.rs:507) write notice_days: None instead of lease.notice_days(); phase 2 must change them or the store round-trip cannot catch a dropped value.",
+    "sizeChecks": []
+   }
+  },
+  {
+   "phaseId": "store-lease-notice-days",
+   "status": "done",
+   "attempts": 1,
+   "startedAt": "2026-12-25T08:45:34Z",
+   "baseRef": "36e218c075cae2093604b8635203569374791d58",
+   "baseDirty": true,
+   "notes": "Already dirty at start (phase add-notice-period-to-lease, uncommitted): crates/rentbook-core/src/application/contract.rs,crates/rentbook-core/src/application/contract_deposits.rs,crates/rentbook-core/src/billing/application/lease_account.rs,crates/rentbook-core/src/billing/application/rent_poster.rs,crates/rentbook-core/src/documents/application/use_cases.rs,crates/rentbook-core/src/leasing/application/lease_activator.rs,crates/rentbook-core/src/leasing/application/lease_terms_query.rs,crates/rentbook-core/src/leasing/application/use_cases.rs,crates/rentbook-core/src/leasing/domain/errors.rs,crates/rentbook-core/src/leasing/domain/lease.rs,crates/rentbook-core/src/leasing/domain/overlap_policy.rs,crates/rentbook-core/tests/arrears.rs,crates/rentbook-core/tests/lease_restore_properties.rs,crates/rentbook-core/tests/lease_tenants.rs,crates/rentbook-core/tests/leasing_use_cases.rs,crates/rentbook-core/tests/overview.rs,crates/rentbook-core/tests/rent_poster_properties.rs,crates/rentbook-store/src/lease_repository.rs,crates/rentbook-store/tests/deposit_migration.rs,crates/rentbook-store/tests/export_import_round_trip.rs,crates/rentbook-store/tests/export_v1_fixture.rs,crates/rentbook-store/tests/lease_repository.rs,crates/rentbook-store/tests/unit_of_work_contract.rs,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/state.md,src-tauri/src/commands/leases.rs,src-tauri/src/error.rs,src-tauri/tests/commands.rs,crates/rentbook-core/tests/notice_period.rs,docs/roadmaps/rentbook/horizons/horizon-34-notice-period-and-expiration-flags-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-34-notice-period-and-expiration-flags-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-34-notice-period-and-expiration-flags-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-34-notice-period-and-expiration-flags-roadmap.status.last_good.json,docs/roadmaps/rentbook/next-horizon-brief.md || Changed: src/migrations/0016_lease_notice_days.sql (new), src/migrations/mod.rs, src/mapping/mod.rs, src/lease_repository.rs, tests/notice_days_migration.rs (new), tests/lease_repository.rs, tests/ledger_repository.rs, tests/expense_migration.rs, tests/deposit_migration.rs, tests/vendor_migration.rs, tests/category_migration.rs (all under crates/rentbook-store). Migration 0016 adds nullable leasing_lease.notice_days; the repository reads (index 11), inserts and updates it, mapped by notice_days_from_sql (u16::try_from, MappingError::InvalidNoticeDays). Unplanned: category_migration.rs pinned the latest version at 15; deposit_migration.rs old-vault fixture now inserts leases by raw SQL because the current repository writes notice_days. || Compensation known: revert the commit; a vault already at schema 16 keeps the harmless nullable column; the landlord copies the vault folder before first unlock with 0016.",
+   "unplannedFiles": [
+    "crates/rentbook-store/tests/category_migration.rs"
+   ],
+   "completedAt": "2026-12-25T08:54:35Z",
+   "gateRun": [
+    {
+     "name": "check-pins",
+     "command": "scripts/check-pins.sh",
+     "exit": 0,
+     "pass": true
+    },
+    {
+     "name": "fmt",
+     "command": "cargo fmt --all --check",
+     "exit": 0,
+     "pass": true
+    },
+    {
+     "name": "clippy",
+     "command": "cargo clippy --workspace --all-targets --locked -- -D warnings",
+     "exit": 0,
+     "pass": true
+    },
+    {
+     "name": "cargo-test",
+     "command": "cargo test --workspace --locked",
+     "exit": 0,
+     "pass": true
+    },
+    {
+     "name": "ui-typecheck",
+     "command": "npm --prefix ui run typecheck",
+     "exit": 0,
+     "pass": true
+    },
+    {
+     "name": "ui-test",
+     "command": "npm --prefix ui test",
+     "exit": 0,
+     "pass": true
+    },
+    {
+     "name": "ui-build",
+     "command": "npm --prefix ui run build",
+     "exit": 0,
+     "pass": true
+    }
+   ],
+   "gradeResult": {
+    "phaseId": "store-lease-notice-days",
+    "overallPass": true,
+    "scores": [
+     {
+      "dimensionId": "migration-0016-additive-and-pinned",
+      "score": 9,
+      "minScore": 8,
+      "evidence": "0016 adds a nullable column only; MIGRATIONS [Migration; 15] ending with 16; all five planned pins moved; a sixth unplanned pin (category_migration.rs) also changed; store suite passes."
+     },
+     {
+      "dimensionId": "upgrade-from-schema-15-vault",
+      "score": 10,
+      "minScore": 8,
+      "evidence": "Schema-15 vault via migrations()[..14]; raw-SQL Ended, renewal and Active leases; after upgrade notice_days NULL and leases load with no notice period or deadline; covers Ended+Active+renewal (the stated 10 bar)."
+     },
+     {
+      "dimensionId": "repository-round-trip-and-mapping",
+      "score": 10,
+      "minScore": 8,
+      "evidence": "Column 11 read, inserted and in ON CONFLICT SET; notice_days_from_sql uses u16::try_from with MappingError; round-trip, update 60→30→None and bad-value (-1, 70000) tests pass (the stated 10 bar)."
+     },
+     {
+      "dimensionId": "sql-stays-in-store-layer",
+      "score": 10,
+      "minScore": 7,
+      "evidence": "Every file this phase changed is under crates/rentbook-store; mapping does no term range check."
+     }
+    ]
+   },
+   "candidReview": {
+    "verdict": "Go",
+    "sizeChecks": [],
+    "biggestWorry": {
+     "concern": "insert_at_schema_13 in deposit_migration.rs hardcodes SIGNED/DRAFT and NULL ending fields; fine for its two fixture leases but would mis-store Active/Ended ones added later. Each future leasing_lease column forces raw-SQL fixtures in older-vault tests.",
+     "evidence": "crates/rentbook-store/tests/deposit_migration.rs insert_at_schema_13"
+    },
+    "simplerPath": null
+   }
+  },
+  {
+   "phaseId": "ending-soon-flag-on-overview",
+   "status": "done",
+   "attempts": 1,
+   "startedAt": "2026-12-25T08:56:29Z",
+   "baseRef": "36e218c075cae2093604b8635203569374791d58",
+   "baseDirty": true,
+   "notes": "Already dirty at start (phases 1-2, uncommitted): crates/rentbook-core/src/application/contract.rs,crates/rentbook-core/src/application/contract_deposits.rs,crates/rentbook-core/src/billing/application/lease_account.rs,crates/rentbook-core/src/billing/application/rent_poster.rs,crates/rentbook-core/src/documents/application/use_cases.rs,crates/rentbook-core/src/leasing/application/lease_activator.rs,crates/rentbook-core/src/leasing/application/lease_terms_query.rs,crates/rentbook-core/src/leasing/application/use_cases.rs,crates/rentbook-core/src/leasing/domain/errors.rs,crates/rentbook-core/src/leasing/domain/lease.rs,crates/rentbook-core/src/leasing/domain/overlap_policy.rs,crates/rentbook-core/tests/arrears.rs,crates/rentbook-core/tests/lease_restore_properties.rs,crates/rentbook-core/tests/lease_tenants.rs,crates/rentbook-core/tests/leasing_use_cases.rs,crates/rentbook-core/tests/overview.rs,crates/rentbook-core/tests/rent_poster_properties.rs,crates/rentbook-store/src/lease_repository.rs,crates/rentbook-store/src/mapping/mod.rs,crates/rentbook-store/src/migrations/mod.rs,crates/rentbook-store/tests/category_migration.rs,crates/rentbook-store/tests/deposit_migration.rs,crates/rentbook-store/tests/expense_migration.rs,crates/rentbook-store/tests/export_import_round_trip.rs,crates/rentbook-store/tests/export_v1_fixture.rs,crates/rentbook-store/tests/lease_repository.rs,crates/rentbook-store/tests/ledger_repository.rs,crates/rentbook-store/tests/unit_of_work_contract.rs,crates/rentbook-store/tests/vendor_migration.rs,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/state.md,src-tauri/src/commands/leases.rs,src-tauri/src/error.rs,src-tauri/tests/commands.rs,crates/rentbook-core/tests/notice_period.rs,crates/rentbook-store/src/migrations/0016_lease_notice_days.sql,crates/rentbook-store/tests/notice_days_migration.rs,docs/roadmaps/rentbook/horizons/horizon-34-notice-period-and-expiration-flags-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-34-notice-period-and-expiration-flags-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-34-notice-period-and-expiration-flags-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-34-notice-period-and-expiration-flags-roadmap.status.last_good.json,docs/roadmaps/rentbook/next-horizon-brief.md || Changed: crates/rentbook-core/src/leasing/domain/ending_soon.rs (new), leasing/domain/mod.rs, application/overview.rs, crates/rentbook-core/tests/overview.rs, src-tauri/src/commands/overview.rs, src-tauri/tests/commands.rs, ui/src/ipc/contract.ts, ui/src/screens/OverviewScreen.tsx, OverviewScreen.test.tsx, ui/src/App.test.tsx, GLOSSARY.md. leasing::domain::ending_soon (consts 14/60, has_signed_renewal Signed-only) now drives Overview's EndingSoon item (holdovers excluded there); the DTO adds noticeDeadline/daysToNoticeDeadline (omitted when absent); OverviewScreen picks Notice Deadline / Ends titles from Rust day counts. decisions.md not edited: the three decision lines this phase names were already appended at planning. No unplanned files. Compensation known: revert the commit. || Graded first pass, all dimensions 10; grading payload: notes + 11 files, ~380 diff lines.",
+   "unplannedFiles": [],
+   "completedAt": "2026-12-25T09:05:46Z",
+   "gateRun": [
+    {
+     "name": "check-pins",
+     "command": "scripts/check-pins.sh",
+     "exit": 0,
+     "pass": true
+    },
+    {
+     "name": "fmt",
+     "command": "cargo fmt --all --check",
+     "exit": 0,
+     "pass": true
+    },
+    {
+     "name": "clippy",
+     "command": "cargo clippy --workspace --all-targets --locked -- -D warnings",
+     "exit": 0,
+     "pass": true
+    },
+    {
+     "name": "cargo-test",
+     "command": "cargo test --workspace --locked",
+     "exit": 0,
+     "pass": true
+    },
+    {
+     "name": "ui-typecheck",
+     "command": "npm --prefix ui run typecheck",
+     "exit": 0,
+     "pass": true
+    },
+    {
+     "name": "ui-test",
+     "command": "npm --prefix ui test",
+     "exit": 0,
+     "pass": true
+    },
+    {
+     "name": "ui-build",
+     "command": "npm --prefix ui run build",
+     "exit": 0,
+     "pass": true
+    }
+   ],
+   "gradeResult": {
+    "phaseId": "ending-soon-flag-on-overview",
+    "dimensionScores": [
+     {
+      "dimensionId": "spec-criterion-boundaries",
+      "score": 10,
+      "pass": true,
+      "evidence": "All four spec dates asserted on both ending_soon() and the Overview summary (tests/overview.rs:480-526); consts 14/60; today >= window_start; old ENDING_SOON_DAYS removed."
+     },
+     {
+      "dimensionId": "renewal-and-holdover-semantics",
+      "score": 10,
+      "pass": true,
+      "evidence": "Each case its own inv_l12_ test; has_signed_renewal matches Signed only; passed deadline stays flagged with negative days; inv_l13 pass."
+     },
+     {
+      "dimensionId": "display-only-and-layer",
+      "score": 10,
+      "pass": true,
+      "evidence": "ending_soon.rs imports only time and super; shared refs only; inv_l12_flag_changes_no_lease compares full Lease values (PartialEq) before/after."
+     },
+     {
+      "dimensionId": "overview-dto-and-titles",
+      "score": 10,
+      "pass": true,
+      "evidence": "Pinned JSON shows both keys for one item and omits them for another; contract.ts optional fields; all six title variants tested; no Date maths in OverviewScreen."
+     }
+    ],
+    "overallPass": true
+   },
+   "candidReview": {
+    "verdict": "go",
+    "biggestWorry": "AttentionItemDto stays one flat struct of Options shared by every kind, so each new endingSoon-only field must be set to None in every other arm; the compiler forces it and serde omits them.",
+    "sizeChecks": [],
+    "simplerPath": ""
+   }
+  },
+  {
+   "phaseId": "add-notice-period-commands",
+   "status": "done",
+   "attempts": 1,
+   "startedAt": "2026-12-25T09:07:17Z",
+   "baseRef": "36e218c075cae2093604b8635203569374791d58",
+   "baseDirty": true,
+   "notes": "Already dirty at start (phases 1-3, uncommitted): GLOSSARY.md,crates/rentbook-core/src/application/contract.rs,crates/rentbook-core/src/application/contract_deposits.rs,crates/rentbook-core/src/application/overview.rs,crates/rentbook-core/src/billing/application/lease_account.rs,crates/rentbook-core/src/billing/application/rent_poster.rs,crates/rentbook-core/src/documents/application/use_cases.rs,crates/rentbook-core/src/leasing/application/lease_activator.rs,crates/rentbook-core/src/leasing/application/lease_terms_query.rs,crates/rentbook-core/src/leasing/application/use_cases.rs,crates/rentbook-core/src/leasing/domain/errors.rs,crates/rentbook-core/src/leasing/domain/lease.rs,crates/rentbook-core/src/leasing/domain/mod.rs,crates/rentbook-core/src/leasing/domain/overlap_policy.rs,crates/rentbook-core/tests/arrears.rs,crates/rentbook-core/tests/lease_restore_properties.rs,crates/rentbook-core/tests/lease_tenants.rs,crates/rentbook-core/tests/leasing_use_cases.rs,crates/rentbook-core/tests/overview.rs,crates/rentbook-core/tests/rent_poster_properties.rs,crates/rentbook-store/src/lease_repository.rs,crates/rentbook-store/src/mapping/mod.rs,crates/rentbook-store/src/migrations/mod.rs,crates/rentbook-store/tests/category_migration.rs,crates/rentbook-store/tests/deposit_migration.rs,crates/rentbook-store/tests/expense_migration.rs,crates/rentbook-store/tests/export_import_round_trip.rs,crates/rentbook-store/tests/export_v1_fixture.rs,crates/rentbook-store/tests/lease_repository.rs,crates/rentbook-store/tests/ledger_repository.rs,crates/rentbook-store/tests/unit_of_work_contract.rs,crates/rentbook-store/tests/vendor_migration.rs,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/state.md,src-tauri/src/commands/leases.rs,src-tauri/src/commands/overview.rs,src-tauri/src/error.rs,src-tauri/tests/commands.rs,ui/src/App.test.tsx,ui/src/ipc/contract.ts,ui/src/screens/OverviewScreen.test.tsx,ui/src/screens/OverviewScreen.tsx,crates/rentbook-core/src/leasing/domain/ending_soon.rs,crates/rentbook-core/tests/notice_period.rs,crates/rentbook-store/src/migrations/0016_lease_notice_days.sql,crates/rentbook-store/tests/notice_days_migration.rs,docs/roadmaps/rentbook/horizons/horizon-34-notice-period-and-expiration-flags-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-34-notice-period-and-expiration-flags-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-34-notice-period-and-expiration-flags-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-34-notice-period-and-expiration-flags-roadmap.status.last_good.json,docs/roadmaps/rentbook/next-horizon-brief.md || Changed (5 already dirty from earlier phases, edited again: leasing/application/use_cases.rs, tests/leasing_use_cases.rs, src-tauri/src/commands/leases.rs, src-tauri/tests/commands.rs, ui/src/ipc/contract.ts; new to this phase: leasing/application/mod.rs, src-tauri/build.rs, src/lib.rs, capabilities/default.json, permissions/autogenerated/set_notice_period.toml (new, untracked), 9 src-tauri/tests files with notice_days: None only, src-tauri/tests/no_path_commands.rs, ui/src/screens/leaseFixture.ts, leaseDisplay.test.ts, TenantsScreen.test.tsx, PropertiesScreen.test.tsx). Core use case set_notice_period (load, set_notice_days, save, no events); LeaseTerms gains #[serde(default)] notice_days passed into NewLease; new command set_notice_period (73rd); LeaseRowDto adds noticeDays, noticeDeadline (iso_date of lease.notice_deadline()) and endingSoon (leasing::domain::ending_soon over all loaded leases). Unplanned: no_path_commands.rs pins the count too (72→73); TenantsScreen/PropertiesScreen tests build full LeaseRowDto. The mechanical test-literal edits are in their own files so they can go in a separate commit; nothing committed. No amendments. || Gate pass 1: clippy type_complexity in the new core test, fixed with a type alias. Graded on pass 2: 9/10/9/9, all pass. Grading payload: notes + ~330 diff lines. Compensation known: revert the commit (count back to 72).",
+   "unplannedFiles": [
+    "src-tauri/tests/no_path_commands.rs",
+    "ui/src/screens/TenantsScreen.test.tsx",
+    "ui/src/screens/PropertiesScreen.test.tsx"
+   ],
+   "gateRun": [
+    {
+     "name": "check-pins",
+     "command": "scripts/check-pins.sh",
+     "exit": 0,
+     "pass": true
+    },
+    {
+     "name": "fmt",
+     "command": "cargo fmt --all --check",
+     "exit": 0,
+     "pass": true
+    },
+    {
+     "name": "clippy",
+     "command": "cargo clippy --workspace --all-targets --locked -- -D warnings",
+     "exit": 0,
+     "pass": true
+    },
+    {
+     "name": "cargo-test",
+     "command": "cargo test --workspace --locked",
+     "exit": 0,
+     "pass": true
+    },
+    {
+     "name": "ui-typecheck",
+     "command": "npm --prefix ui run typecheck",
+     "exit": 0,
+     "pass": true
+    },
+    {
+     "name": "ui-test",
+     "command": "npm --prefix ui test",
+     "exit": 0,
+     "pass": true
+    },
+    {
+     "name": "ui-build",
+     "command": "npm --prefix ui run build",
+     "exit": 0,
+     "pass": true
+    }
+   ],
+   "failures": [
+    {
+     "at": "2026-12-25T09:16:07Z",
+     "attempt": 1,
+     "by": "execute",
+     "kind": "gate",
+     "gate": "cargo clippy --workspace --all-targets --locked -- -D warnings",
+     "detail": "error: very complex type used (clippy::type_complexity) --> crates/rentbook-core/tests/leasing_use_cases.rs:97:16",
+     "resolvedBy": "gate-fix",
+     "resolution": "type LeaseStep<'a> alias for the closure parameter type; no allow added"
+    }
+   ],
+   "completedAt": "2026-12-25T09:18:55Z",
+   "gradeResult": {
+    "phaseId": "add-notice-period-commands",
+    "dimensionScores": [
+     {
+      "dimensionId": "command-wiring-complete",
+      "score": 9,
+      "pass": true,
+      "evidence": "Wired in build.rs, lib.rs, capabilities, mod.rs, contract.ts both maps; count 73 in commands.rs x2 and no_path_commands.rs; generic contract arg-key test covers it; permission TOML exists but untracked."
+     },
+     {
+      "dimensionId": "lease-row-flag-matches-domain-rule",
+      "score": 10,
+      "pass": true,
+      "evidence": "ending_soon(lease,&leases,today) over full set; tests cover 10 days before deadline, Draft renewal still true, Signed renewal false, holdover true, plus outside-window false."
+     },
+     {
+      "dimensionId": "notice-input-and-refusals",
+      "score": 9,
+      "pass": true,
+      "evidence": "serde(default) noticeDays into NewLease; renewal 30 listed; None clears; 0/400/draft 0 give exact Validation message without digits; Ended gives InvalidTransition; core test covers 4 states. No u16-overflow IPC test."
+     },
+     {
+      "dimensionId": "interface-layer-carries-not-computes",
+      "score": 9,
+      "pass": true,
+      "evidence": "No Duration or date subtraction in leases.rs; deadline is iso_date(lease.notice_deadline()); fields mirrored; 4 fixtures default null/null/false; typecheck passes."
+     }
+    ],
+    "overallPass": true
+   },
+   "candidReview": {
+    "verdict": "go",
+    "biggestWorry": "set_notice_period.toml is untracked; if the commit omits it, 72 tracked permission files serve 73 commands. list_leases_in is O(n²) over leases, fine at a private landlord's scale.",
+    "sizeChecks": [],
+    "simplerPath": ""
+   }
+  },
+  {
+   "phaseId": "show-and-set-notice-period-on-lease-screens",
+   "status": "awaiting-verification",
+   "attempts": 1,
+   "startedAt": "2026-12-25T09:22:57Z",
+   "baseRef": "36e218c075cae2093604b8635203569374791d58",
+   "baseDirty": true,
+   "notes": "Already dirty at start (phases 1-4, uncommitted): GLOSSARY.md,crates/rentbook-core/src/application/contract.rs,crates/rentbook-core/src/application/contract_deposits.rs,crates/rentbook-core/src/application/overview.rs,crates/rentbook-core/src/billing/application/lease_account.rs,crates/rentbook-core/src/billing/application/rent_poster.rs,crates/rentbook-core/src/documents/application/use_cases.rs,crates/rentbook-core/src/leasing/application/lease_activator.rs,crates/rentbook-core/src/leasing/application/lease_terms_query.rs,crates/rentbook-core/src/leasing/application/mod.rs,crates/rentbook-core/src/leasing/application/use_cases.rs,crates/rentbook-core/src/leasing/domain/ending_soon.rs,crates/rentbook-core/src/leasing/domain/errors.rs,crates/rentbook-core/src/leasing/domain/lease.rs,crates/rentbook-core/src/leasing/domain/mod.rs,crates/rentbook-core/src/leasing/domain/overlap_policy.rs,crates/rentbook-core/tests/arrears.rs,crates/rentbook-core/tests/lease_restore_properties.rs,crates/rentbook-core/tests/lease_tenants.rs,crates/rentbook-core/tests/leasing_use_cases.rs,crates/rentbook-core/tests/notice_period.rs,crates/rentbook-core/tests/overview.rs,crates/rentbook-core/tests/rent_poster_properties.rs,crates/rentbook-store/src/lease_repository.rs,crates/rentbook-store/src/mapping/mod.rs,crates/rentbook-store/src/migrations/0016_lease_notice_days.sql,crates/rentbook-store/src/migrations/mod.rs,crates/rentbook-store/tests/category_migration.rs,crates/rentbook-store/tests/deposit_migration.rs,crates/rentbook-store/tests/expense_migration.rs,crates/rentbook-store/tests/export_import_round_trip.rs,crates/rentbook-store/tests/export_v1_fixture.rs,crates/rentbook-store/tests/lease_repository.rs,crates/rentbook-store/tests/ledger_repository.rs,crates/rentbook-store/tests/notice_days_migration.rs,crates/rentbook-store/tests/unit_of_work_contract.rs,crates/rentbook-store/tests/vendor_migration.rs,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/horizons/horizon-34-notice-period-and-expiration-flags-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-34-notice-period-and-expiration-flags-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-34-notice-period-and-expiration-flags-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-34-notice-period-and-expiration-flags-roadmap.status.last_good.json,docs/roadmaps/rentbook/next-horizon-brief.md,docs/roadmaps/rentbook/state.md,src-tauri/build.rs,src-tauri/capabilities/default.json,src-tauri/permissions/autogenerated/set_notice_period.toml,src-tauri/src/commands/leases.rs,src-tauri/src/commands/overview.rs,src-tauri/src/error.rs,src-tauri/src/lib.rs,src-tauri/tests/arrears_commands.rs,src-tauri/tests/commands.rs,src-tauri/tests/deposit_commands.rs,src-tauri/tests/documents_commands.rs,src-tauri/tests/lease_lifecycle_commands.rs,src-tauri/tests/leasing_refusals.rs,src-tauri/tests/no_path_commands.rs,src-tauri/tests/payment_commands.rs,src-tauri/tests/rent_posting_commands.rs,src-tauri/tests/tracking_start_commands.rs,src-tauri/tests/write_off_commands.rs,ui/src/App.test.tsx,ui/src/ipc/contract.ts,ui/src/screens/OverviewScreen.test.tsx,ui/src/screens/OverviewScreen.tsx,ui/src/screens/PropertiesScreen.test.tsx,ui/src/screens/TenantsScreen.test.tsx,ui/src/screens/leaseDisplay.test.ts,ui/src/screens/leaseFixture.ts || Changed: ui/src/screens/{DraftLeaseForm,RenewForm,LeaseDetail,LeasesScreen}.tsx, LeasesScreen.test.tsx, LeaseLifecyclePanels.test.tsx, new SetNoticePeriodForm.tsx + SetNoticePeriodForm.test.tsx, ui/src/styles/screens/leases.css (via amendment 1). SetNoticePeriodForm exports parseNoticeDays (empty->null, whole digits->number, else undefined -> local hint) used by draft, renew and Set notice period; draft/renew omit noticeDays when empty; renew prefills lease.noticeDays; Set notice period button for RENT_CHANGEABLE, page-owned SlideOver calling set_notice_period {leaseId, noticeDays|null}, Validation/InvalidTransition mapped, else Rust message; detail shows 'N days' + 'Notice Deadline: <formatDay>' when noticeDays set, and pill-ending-soon from row.endingSoon in detail header and list item. Amendment 1: RenewForm leaves Validation unmapped (rent/deposit share it); CSS in existing styles/screens/leases.css. Pre-existing new Date() in LeaseDetail termRemaining is untouched.",
+   "amendments": [
+    {
+     "at": "2026-12-25T09:26:37Z",
+     "by": "execute",
+     "reason": "The contract mapped Validation to notice-period text in RenewForm and named a new ui/src/styles/leases.css. Rust also sends rent<=0 and negative deposit as Validation (error.rs:307-310), and the Leases page already has ui/src/styles/screens/leases.css imported from index.css.",
+     "grounding": "src-tauri/src/error.rs:299-313 leasing_refusal; ui/src/styles/index.css imports styles/screens/leases.css; design-guide §3 puts page CSS in styles/screens/<page>.css",
+     "before": {
+      "filesAffected": [
+       "ui/src/screens/DraftLeaseForm.tsx",
+       "ui/src/screens/RenewForm.tsx",
+       "ui/src/screens/SetNoticePeriodForm.tsx",
+       "ui/src/screens/SetNoticePeriodForm.test.tsx",
+       "ui/src/screens/LeaseDetail.tsx",
+       "ui/src/screens/LeasesScreen.tsx",
+       "ui/src/screens/LeasesScreen.test.tsx",
+       "ui/src/screens/LeaseLifecyclePanels.test.tsx"
+      ],
+      "changes": [
+       "Read docs/design-guide.md first.",
+       "In DraftLeaseForm.tsx, add an optional 'Notice period (days)' whole-number field and send it as terms.noticeDays (left empty, it is not sent). Do not compute a deadline.",
+       "In RenewForm.tsx, add the same field, prefilled from the predecessor lease's noticeDays and editable, and send it in LeaseTerms. Add the Validation refusal text to REFUSALS.",
+       "Create SetNoticePeriodForm.tsx, modelled on ChangeRentForm.tsx: one number field (empty clears the notice period) and Save, which calls set_notice_period. It shows the redacted command error inline. No confirmation, because the action changes nothing else.",
+       "In LeaseDetail.tsx, add 'setNoticePeriod' to LeasePanelKind and a 'Set notice period' button shown for the RENT_CHANGEABLE statuses (Draft, Signed, Active). Show 'Notice period: N days' and 'Notice Deadline: <formatted day>' when present, and an 'Ending soon' marker when row.endingSoon is true.",
+       "In LeasesScreen.tsx, add one SlideOver for the setNoticePeriod panel (page-owned, h13/h14; closing it drops unsaved input), refresh the rows after Save, and show the Ending soon marker on list rows with endingSoon.",
+       "Tests: add SetNoticePeriodForm.test.tsx (sends leaseId and noticeDays, sends null when cleared, shows the error). In LeasesScreen.test.tsx and LeaseLifecyclePanels.test.tsx, check that noticeDays is sent by the draft and renew forms, that the button appears only for Draft/Signed/Active, and that the Notice Deadline and Ending soon marker render from the DTO.",
+       "Reuse existing status and badge classes. If a new class is truly needed, add it to a new ui/src/styles/leases.css imported from ui/src/styles/index.css, never by growing base.css.",
+       "Pass `row.noticeDays / noticeDeadline / endingSoon rendered; noticeDays typed and sent` through `ui/src/screens/LeaseDetail.tsx`, `ui/src/screens/LeasesScreen.tsx`, `ui/src/screens/DraftLeaseForm.tsx`, `ui/src/screens/RenewForm.tsx`, `ui/src/screens/SetNoticePeriodForm.tsx`, which drop it today."
+      ]
+     },
+     "after": {
+      "filesAffected": [
+       "ui/src/screens/DraftLeaseForm.tsx",
+       "ui/src/screens/RenewForm.tsx",
+       "ui/src/screens/SetNoticePeriodForm.tsx",
+       "ui/src/screens/SetNoticePeriodForm.test.tsx",
+       "ui/src/screens/LeaseDetail.tsx",
+       "ui/src/screens/LeasesScreen.tsx",
+       "ui/src/screens/LeasesScreen.test.tsx",
+       "ui/src/screens/LeaseLifecyclePanels.test.tsx",
+       "ui/src/styles/screens/leases.css"
+      ],
+      "changes": [
+       "Read docs/design-guide.md first.",
+       "In DraftLeaseForm.tsx, add an optional 'Notice period (days)' whole-number field and send it as terms.noticeDays (left empty, it is not sent). Do not compute a deadline.",
+       "In RenewForm.tsx, add the same field, prefilled from the predecessor lease's noticeDays and editable, and send it in LeaseTerms. Leave Validation unmapped so Rust's own message shows (rent and deposit refusals are Validation too).",
+       "Create SetNoticePeriodForm.tsx, modelled on ChangeRentForm.tsx: one number field (empty clears the notice period) and Save, which calls set_notice_period. It shows the redacted command error inline. No confirmation, because the action changes nothing else.",
+       "In LeaseDetail.tsx, add 'setNoticePeriod' to LeasePanelKind and a 'Set notice period' button shown for the RENT_CHANGEABLE statuses (Draft, Signed, Active). Show 'Notice period: N days' and 'Notice Deadline: <formatted day>' when present, and an 'Ending soon' marker when row.endingSoon is true.",
+       "In LeasesScreen.tsx, add one SlideOver for the setNoticePeriod panel (page-owned, h13/h14; closing it drops unsaved input), refresh the rows after Save, and show the Ending soon marker on list rows with endingSoon.",
+       "Tests: add SetNoticePeriodForm.test.tsx (sends leaseId and noticeDays, sends null when cleared, shows the error). In LeasesScreen.test.tsx and LeaseLifecyclePanels.test.tsx, check that noticeDays is sent by the draft and renew forms, that the button appears only for Draft/Signed/Active, and that the Notice Deadline and Ending soon marker render from the DTO.",
+       "Reuse the pill classes. The one new class, pill-ending-soon, goes in the existing ui/src/styles/screens/leases.css (already imported from index.css); base.css is unchanged.",
+       "Pass `row.noticeDays / noticeDeadline / endingSoon rendered; noticeDays typed and sent` through `ui/src/screens/LeaseDetail.tsx`, `ui/src/screens/LeasesScreen.tsx`, `ui/src/screens/DraftLeaseForm.tsx`, `ui/src/screens/RenewForm.tsx`, `ui/src/screens/SetNoticePeriodForm.tsx`, which drop it today."
+      ]
+     }
+    }
+   ],
+   "unplannedFiles": []
+  }
+ ]
+}

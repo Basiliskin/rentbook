@@ -427,3 +427,8 @@
   flex-direction: column;
   gap: 1rem;
 }
+
+.pill.pill-ending-soon {
+  background: var(--warn-soft);
+  color: var(--warn);
+}

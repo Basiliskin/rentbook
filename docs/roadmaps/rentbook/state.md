@@ -68,3 +68,5 @@
 - 2026-12-25 | horizon 32 | completed — 6 phases, 1 amendment, 0 overrides: Expense categories as stored records (migration 0015, INV-E5/E6), category commands, Settings page with password change and Expense categories section
 - 2026-12-25 | horizon 33 | planned | Overview Open goes to the record (lease selected on Leases; Edit address slide-over on Properties), UI only: 1 phase, gate pass (0 blockers, 0 majors)
 - 2026-12-25 | horizon 33 | completed | 1 phase — Overview Open goes to the record (lease selected / Edit address slide-over)
+- 2026-12-25 | horizon 34 | planned | Notice period + Ending soon flag (domain, migration 0016, Overview rule, set_notice_period command, Leases screens): 5 phases, gate pass (0 blockers, 1 major fixed); date-maths move deferred
+- 2026-12-25 | horizon 34 | completed | 5 phases: notice period on leases (INV-L19/L20), Ending soon flag from Notice Deadline, set_notice_period command, Leases screens; 1 amendment

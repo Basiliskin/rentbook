@@ -44,6 +44,9 @@ function lease(
     renewalEnd: null,
     hasPendingRenewal: false,
     needsTrackingStart: false,
+    noticeDays: null,
+    noticeDeadline: null,
+    endingSoon: false,
     ...overrides,
   };
 }

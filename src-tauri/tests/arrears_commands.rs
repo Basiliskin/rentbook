@@ -110,6 +110,7 @@ fn terms(session: &Session, label: &str) -> LeaseTerms {
         rent: 450_000,
         due_day: 1,
         deposit: 900_000,
+        notice_days: None,
     }
 }
 

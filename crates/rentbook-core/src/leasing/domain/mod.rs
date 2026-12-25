@@ -1,3 +1,4 @@
+mod ending_soon;
 mod errors;
 mod events;
 mod lease;
@@ -7,6 +8,9 @@ mod renewal_term;
 mod rent_schedule;
 mod tenant;
 
+pub use ending_soon::{
+    ending_soon, has_signed_renewal, EndingSoon, END_WARNING_DAYS, NOTICE_WARNING_DAYS,
+};
 pub use errors::{InconsistentParts, LeasingError};
 pub use events::{
     LeaseActivated, LeaseEnded, LeaseRenewed, LeaseSigned, LeasingEvent, RentChanged,

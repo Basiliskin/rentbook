@@ -91,6 +91,7 @@ fn sign_lease_in(uow: &mut InMemoryUnitOfWork, id: u64, unit: u64, start: Date, 
                     rent: shekels(450_000),
                     due_day: 1,
                     deposit: shekels(900_000),
+                    notice_days: None,
                 },
             )?;
             Ok(((), sign_lease(leases, LeaseId::from_raw(id), start)?))

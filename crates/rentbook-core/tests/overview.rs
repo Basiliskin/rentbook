@@ -2,7 +2,9 @@ use rentbook_core::application::contract::InMemoryTenants;
 use rentbook_core::application::{overview_summary, AppError, AttentionItem, OverviewSummary};
 use rentbook_core::billing::domain::BillingError;
 use rentbook_core::leasing::application::{LeaseRepository, LeaseRepositoryError};
-use rentbook_core::leasing::domain::{EndReason, Lease, LeaseParts, LeaseStatus};
+use rentbook_core::leasing::domain::{
+    ending_soon, EndReason, EndingSoon, Lease, LeaseParts, LeaseStatus,
+};
 use rentbook_core::properties::application::{PropertyRepository, PropertyRepositoryError};
 use rentbook_core::properties::domain::{
     Property, PropertyAddressParts, PropertyParts, UnitParts, UnitSpecs,
@@ -207,6 +209,8 @@ struct LeaseSpec {
     rents: Vec<(String, i64)>,
     status: LeaseStatus,
     end_reason: Option<EndReason>,
+    notice_days: Option<u16>,
+    renewed_from: Option<u64>,
 }
 
 impl LeaseSpec {
@@ -223,7 +227,19 @@ impl LeaseSpec {
             )],
             status: LeaseStatus::Active,
             end_reason: None,
+            notice_days: None,
+            renewed_from: None,
         }
+    }
+
+    fn notice_days(mut self, days: u16) -> Self {
+        self.notice_days = Some(days);
+        self
+    }
+
+    fn renewing(mut self, prior: u64) -> Self {
+        self.renewed_from = Some(prior);
+        self
     }
 
     fn status(mut self, status: LeaseStatus) -> Self {
@@ -267,7 +283,8 @@ impl LeaseSpec {
             status: self.status,
             end_reason: self.end_reason,
             actual_end,
-            renewed_from_id: None,
+            renewed_from_id: self.renewed_from.map(LeaseId::from_raw),
+            notice_days: self.notice_days,
         })
         .unwrap()
     }
@@ -426,28 +443,135 @@ fn inv_l11_rent_overflow_fails_the_summary_as_a_money_error() {
     );
 }
 
-#[test]
-fn inv_l12_ending_soon_covers_today_through_day_60_and_not_day_61() {
-    let vault = Vault::standard()
-        .with(ending_on(1, 11, date!(2026 - 07 - 09)))
-        .with(ending_on(2, 12, date!(2026 - 07 - 10)))
-        .with(ending_on(3, 21, TODAY));
+/// The spec's example lease: term ends 2027-06-30; with 60 days' notice its Notice Deadline
+/// is 2027-05-01.
+fn spec_lease(notice_days: Option<u16>) -> Lease {
+    let spec = LeaseSpec::active(1, 11, date!(2026 - 07 - 01), date!(2027 - 06 - 30), 400_000);
+    match notice_days {
+        Some(days) => spec.notice_days(days),
+        None => spec,
+    }
+    .build()
+}
 
-    let summary = vault.summary().unwrap();
-
-    let ending: Vec<(u64, i64)> = summary
+fn ending_soon_days(summary: &OverviewSummary) -> Vec<(u64, i64, Option<Date>, Option<i64>)> {
+    summary
         .attention
         .iter()
         .filter_map(|item| match item {
             AttentionItem::EndingSoon {
                 lease_id,
                 days_left,
+                notice_deadline,
+                days_to_notice_deadline,
                 ..
-            } => Some((lease_id.raw(), *days_left)),
+            } => Some((
+                lease_id.raw(),
+                *days_left,
+                *notice_deadline,
+                *days_to_notice_deadline,
+            )),
             _ => None,
         })
-        .collect();
-    assert_eq!(ending, vec![(3, 0), (1, 60)]);
+        .collect()
+}
+
+#[test]
+fn inv_l12_with_a_notice_period_the_flag_starts_14_days_before_the_notice_deadline() {
+    let lease = spec_lease(Some(60));
+    let vault = Vault::standard().with(lease.clone());
+    let deadline = Some(date!(2027 - 05 - 01));
+
+    assert_eq!(ending_soon(&lease, &[], date!(2027 - 04 - 16)), None);
+    assert_eq!(
+        ending_soon(&lease, &[], date!(2027 - 04 - 17)),
+        Some(EndingSoon {
+            days_to_term_end: 74,
+            notice_deadline: deadline,
+            days_to_notice_deadline: Some(14),
+        })
+    );
+    assert_eq!(
+        ending_soon_days(&vault.summary_on(date!(2027 - 04 - 16)).unwrap()),
+        Vec::new()
+    );
+    assert_eq!(
+        ending_soon_days(&vault.summary_on(date!(2027 - 04 - 17)).unwrap()),
+        vec![(1, 74, deadline, Some(14))]
+    );
+}
+
+#[test]
+fn inv_l12_without_a_notice_period_the_flag_starts_60_days_before_term_end() {
+    let lease = spec_lease(None);
+    let vault = Vault::standard().with(lease.clone());
+
+    assert_eq!(ending_soon(&lease, &[], date!(2027 - 04 - 30)), None);
+    assert_eq!(
+        ending_soon(&lease, &[], date!(2027 - 05 - 01)),
+        Some(EndingSoon {
+            days_to_term_end: 60,
+            notice_deadline: None,
+            days_to_notice_deadline: None,
+        })
+    );
+    assert_eq!(
+        ending_soon_days(&vault.summary_on(date!(2027 - 04 - 30)).unwrap()),
+        Vec::new()
+    );
+    assert_eq!(
+        ending_soon_days(&vault.summary_on(date!(2027 - 05 - 01)).unwrap()),
+        vec![(1, 60, None, None)]
+    );
+}
+
+#[test]
+fn inv_l12_passed_notice_deadline_stays_flagged() {
+    let vault = Vault::standard().with(spec_lease(Some(60)));
+
+    assert_eq!(
+        ending_soon_days(&vault.summary_on(date!(2027 - 05 - 04)).unwrap()),
+        vec![(1, 57, Some(date!(2027 - 05 - 01)), Some(-3))]
+    );
+    assert_eq!(
+        ending_soon_days(&vault.summary_on(date!(2027 - 06 - 30)).unwrap()),
+        vec![(1, 0, Some(date!(2027 - 05 - 01)), Some(-60))]
+    );
+}
+
+#[test]
+fn inv_l12_signed_renewal_clears_the_flag() {
+    let renewal = LeaseSpec::active(2, 11, date!(2027 - 07 - 01), date!(2028 - 06 - 30), 400_000)
+        .status(LeaseStatus::Signed)
+        .renewing(1)
+        .build();
+    let lease = spec_lease(None);
+    let vault = Vault::standard().with(lease.clone()).with(renewal.clone());
+
+    assert_eq!(
+        ending_soon(&lease, &[lease.clone(), renewal], date!(2027 - 05 - 01)),
+        None
+    );
+    assert_eq!(
+        vault.summary_on(date!(2027 - 05 - 01)).unwrap().attention,
+        Vec::new()
+    );
+}
+
+#[test]
+fn inv_l12_draft_renewal_does_not_clear_the_flag() {
+    let renewal = LeaseSpec::active(2, 11, date!(2027 - 07 - 01), date!(2028 - 06 - 30), 400_000)
+        .status(LeaseStatus::Draft)
+        .renewing(1)
+        .build();
+    let lease = spec_lease(None);
+    let vault = Vault::standard().with(lease.clone()).with(renewal.clone());
+
+    assert!(ending_soon(&lease, &[lease.clone(), renewal], date!(2027 - 05 - 01)).is_some());
+    assert_eq!(
+        kinds(&vault.summary_on(date!(2027 - 05 - 01)).unwrap()),
+        vec![("ending-soon", 1), ("draft", 2)]
+    );
 }
 
 #[test]
@@ -469,14 +593,44 @@ fn inv_l12_holdover_is_listed_once_and_never_as_ending_soon() {
 }
 
 #[test]
-fn inv_l12_signed_lease_ending_within_60_days_is_not_ending_soon() {
+fn inv_l12_signed_lease_is_not_ending_soon() {
     let signed = LeaseSpec::active(1, 11, date!(2026 - 05 - 20), date!(2026 - 06 - 30), 400_000)
         .status(LeaseStatus::Signed)
+        .notice_days(30)
         .build();
 
-    let summary = Vault::standard().with(signed).summary().unwrap();
+    assert_eq!(ending_soon(&signed, &[], TODAY), None);
+    assert_eq!(
+        Vault::standard().with(signed).summary().unwrap().attention,
+        Vec::new()
+    );
+}
 
-    assert_eq!(summary.attention, Vec::new());
+#[test]
+fn inv_l12_flag_changes_no_lease() {
+    let renewal = LeaseSpec::active(3, 12, date!(2027 - 07 - 01), date!(2028 - 06 - 30), 400_000)
+        .status(LeaseStatus::Draft)
+        .renewing(2)
+        .build();
+    let vault = Vault::standard()
+        .with(spec_lease(Some(60)))
+        .with(ending_on(2, 12, date!(2027 - 06 - 30)))
+        .with(renewal)
+        .with(ending_on(4, 21, date!(2027 - 04 - 30)));
+    let before = vault.leases.all().unwrap();
+
+    let summary = vault.summary_on(date!(2027 - 05 - 10)).unwrap();
+
+    assert_eq!(
+        kinds(&summary),
+        vec![
+            ("holdover", 4),
+            ("ending-soon", 1),
+            ("ending-soon", 2),
+            ("draft", 3)
+        ]
+    );
+    assert_eq!(vault.leases.all().unwrap(), before);
 }
 
 #[test]

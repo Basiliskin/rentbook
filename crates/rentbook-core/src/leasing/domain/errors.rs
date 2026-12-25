@@ -30,6 +30,8 @@ pub enum LeasingError {
     InvalidDueDay(u8),
     #[error("deposit must not be negative, got {0:?}")]
     NegativeDeposit(Money),
+    #[error("notice period of {0} days must be at least 1 day and keep the Notice Deadline inside the term")]
+    NoticePeriodOutOfRange(u16),
     #[error("cannot {operation} a lease that is {status}")]
     InvalidTransition {
         status: LeaseStatus,

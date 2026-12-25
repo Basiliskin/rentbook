@@ -20,6 +20,7 @@ import { PostRentButton } from "./PostRentButton";
 import { RecordDepositForm } from "./RecordDepositForm";
 import { RecordPaymentForm, recordPaymentRefusal } from "./RecordPaymentForm";
 import { RenewForm, renewLeaseRefusal } from "./RenewForm";
+import { SetNoticePeriodForm, setNoticePeriodRefusal } from "./SetNoticePeriodForm";
 import { SlideOver } from "./SlideOver";
 import { TrackingStartForm, trackingStartRefusal } from "./TrackingStartForm";
 import { TypedConfirmation, type ConfirmationWording } from "./TypedConfirmation";
@@ -64,7 +65,8 @@ type Panel =
   | { kind: "renew"; lease: LeaseRowDto }
   | { kind: "recordPayment"; lease: LeaseRowDto }
   | { kind: "setTrackingStart"; lease: LeaseRowDto }
-  | { kind: "depositReceived"; lease: LeaseRowDto };
+  | { kind: "depositReceived"; lease: LeaseRowDto }
+  | { kind: "setNoticePeriod"; lease: LeaseRowDto };
 
 const cancelWording = (leaseId: number): ConfirmationWording => ({
   phrase: `cancel lease ${leaseId}`,
@@ -378,6 +380,21 @@ export function LeasesScreen({ call, callRaw, openRequest = 0, openLeaseId }: Le
           />
         </SlideOver>
       )}
+      {panel?.kind === "setNoticePeriod" && records && (
+        <SlideOver title="Set notice period" refusal={panelRefusal} onClose={closePanel}>
+          <SetNoticePeriodForm
+            unit={unitName(records.properties, panel.lease.unitId)}
+            tenants={tenantNames(records.tenants, panel.lease.tenantIds)}
+            noticeDays={panel.lease.noticeDays}
+            busy={busy}
+            onInvalid={setPanelRefusal}
+            onCancel={closePanel}
+            onSubmit={(noticeDays) =>
+              submitPanel(() => call("set_notice_period", { leaseId: panel.lease.id, noticeDays }), setNoticePeriodRefusal)
+            }
+          />
+        </SlideOver>
+      )}
     </section>
   );
 }
@@ -404,6 +421,7 @@ function LeaseListItem({ lease, records, selected, onSelect }: LeaseListItemProp
         <span className="lease-list-unit">
           {place.unitLabel}
           {lease.needsTrackingStart && <span className="lease-list-attention" title="Needs tracking start" />}
+          {lease.endingSoon && <span className="pill pill-ending-soon">Ending soon</span>}
         </span>
         <span className="lease-list-rent">{formatMinor(lease.currentRent, lease.currency)}</span>
       </span>

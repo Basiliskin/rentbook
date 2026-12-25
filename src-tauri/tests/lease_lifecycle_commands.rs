@@ -73,6 +73,7 @@ fn signed_lease(session: &Session, label: &str, start: &str, end: &str) -> u64 {
             rent: 450_000,
             due_day: 1,
             deposit: 900_000,
+            notice_days: None,
         },
     )
     .unwrap();
@@ -116,6 +117,7 @@ fn renewal_terms(session: &Session, prior: u64, start: &str, end: &str) -> Lease
         rent: 480_000,
         due_day: 1,
         deposit: 900_000,
+        notice_days: None,
     }
 }
 

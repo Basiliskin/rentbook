@@ -3,6 +3,7 @@ import type { DraftLeaseTerms, PropertyDto, TenantDto } from "../ipc/contract";
 import { formatAddress } from "./address";
 import { formatDay } from "./leaseDisplay";
 import { toMinorUnits } from "./money";
+import { NOTICE_DAYS_HINT, parseNoticeDays } from "./SetNoticePeriodForm";
 import { TenantPicker } from "./TenantPicker";
 import { ALL_SQUARE, OPENING_BALANCE_HINT, openingBalanceMinor, OpeningBalanceFields } from "./TrackingStartForm";
 
@@ -60,6 +61,7 @@ export function DraftLeaseForm({
   const [dueDay, setDueDay] = useState("1");
   const [dueDayChosen, setDueDayChosen] = useState(false);
   const [deposit, setDeposit] = useState("");
+  const [notice, setNotice] = useState("");
   const [recordsFrom, setRecordsFrom] = useState<RecordsFrom>("thisMonth");
   const [balance, setBalance] = useState(ALL_SQUARE);
   const recordsName = useId();
@@ -80,12 +82,17 @@ export function DraftLeaseForm({
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const depositMinor = deposit.trim() === "" ? 0 : toMinorUnits(deposit);
+    const noticeDays = parseNoticeDays(notice);
     if (unitId === "" || tenantIds.length === 0) {
       onInvalid("Choose a unit and at least one tenant.");
       return;
     }
     if (rentMinor === null || depositMinor === null) {
       onInvalid("Enter rent and deposit as plain amounts such as 4500 or 4500.50.");
+      return;
+    }
+    if (noticeDays === undefined) {
+      onInvalid(NOTICE_DAYS_HINT);
       return;
     }
     const terms: DraftLeaseTerms = {
@@ -97,6 +104,7 @@ export function DraftLeaseForm({
       dueDay: Number(dueDay),
       deposit: depositMinor,
     };
+    if (noticeDays !== null) terms.noticeDays = noticeDays;
     if (startedAlready) {
       const openingBalance = openingBalanceMinor(balance);
       if (openingBalance === null) {
@@ -181,6 +189,11 @@ export function DraftLeaseForm({
             </button>
           ))}
         </div>
+        <Field label="Notice period (days)" hint="Optional — how many days before the end the tenant or you must give notice.">
+          {(id) => (
+            <input id={id} inputMode="numeric" value={notice} onChange={(event) => setNotice(event.target.value)} />
+          )}
+        </Field>
       </Section>
 
       <Section number={3} title="Money">

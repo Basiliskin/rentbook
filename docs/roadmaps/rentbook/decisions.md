@@ -233,3 +233,10 @@
 - 2026-12-25 | horizon 33 | Cross-page refresh is dropped: ShellScreen mounts one page at a time, so a page switch reloads from Rust; h20 (only Arrears reloads after a write-off) stays — user-confirmed
 - 2026-12-25 | horizon 33 | Overview Open goes to the record: lease items open Leases with that lease selected; AddressNeedsReview opens its Edit address slide-over; a missing record falls back quietly; no highlight — user-confirmed
 - 2026-12-25 | horizon 33 | Extends h13: ShellScreen may pass a one-time, id-bearing open target to the page it mounts (cleared by navigate); the page still owns its selection and slide-over state; no router or central controller
+- 2026-12-25 | horizon 34 | Spec Expirations: one display-only Ending soon flag — Active lease (holdover incl.) with no Signed renewal, from 14 days before its Notice Deadline, else from 60 days before term end — user-confirmed
+- 2026-12-25 | horizon 34 | Supersedes h12's 'ending soon = 0..=60 days before term end' and the h32 wording: INV-L12 keeps its id with the new rule; a Signed renewal clears the flag, a Draft renewal does not — see horizon-34 roadmap.md
+- 2026-12-25 | horizon 34 | The spec's 'configurable' 14- and 60-day windows stay fixed in Rust; no Settings change — deliberate deviation, user-confirmed
+- 2026-12-25 | horizon 34 | noticeDays is set in the draft and renew forms (renew prefills the old lease's value) and by 'Set notice period' on Draft/Signed/Active leases; it changes nothing else and needs no confirmation (INV-L20)
+- 2026-12-25 | horizon 34 | INV-L19: noticeDays ≥ 1 and Notice Deadline = term end − noticeDays, on or after term start; refused as Validation at save, not re-checked on restore
+- 2026-12-25 | horizon 34 | A holdover shows Ending soon on the Leases list but only Holdover on Overview (never twice there) — deliberate, user-confirmed
+- 2026-12-25 | horizon 34 | rethink-redirected: 3-phase cut left notice unsettable; kept 5 phases, deferred only the draft-form date-maths move — user chose simplerPath

@@ -110,7 +110,7 @@ fn a_vault_at_migration_11_upgrades_keeps_its_documents_and_stores_expenses() {
 
     assert_eq!(
         versions(vault.connection()),
-        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     );
     let documents = SqliteDocumentRepository::new(vault.connection())
         .list_matching(&DocumentFilter::default())

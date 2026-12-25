@@ -101,21 +101,47 @@ test("every kind of attention item shows its labels and wording", async () => {
   expect(attentionRow("Draft waiting to be signed").className).toBe("overview-tone-info");
 });
 
-test("days left are shown as the summary gives them, including zero and one", async () => {
-  const ending = (daysLeft: number, leaseId: number): AttentionItemDto => ({
+test("Ending soon titles are picked from the summary's day counts, including zero and one", async () => {
+  const ending = (
+    leaseId: number,
+    daysLeft: number,
+    notice?: { deadline: string; days: number },
+  ): AttentionItemDto => ({
     kind: "endingSoon",
     leaseId,
     addressLabel: `Street ${leaseId}`,
     unitLabel: "A",
     tenantNames: ["Tal"],
     daysLeft,
+    ...(notice && { noticeDeadline: notice.deadline, daysToNoticeDeadline: notice.days }),
   });
-  renderOverview(() => Promise.resolve(summary({ attention: [ending(0, 1), ending(1, 2)] })));
+  const attention = [
+    ending(1, 0),
+    ending(2, 1),
+    ending(3, 9),
+    ending(4, 65, { deadline: "2027-05-15", days: 5 }),
+    ending(5, 60, { deadline: "2027-05-10", days: 0 }),
+    ending(6, 20, { deadline: "2027-04-01", days: -40 }),
+    ending(7, 0, { deadline: "2027-03-01", days: -60 }),
+    ending(8, 31, { deadline: "2027-05-11", days: 1 }),
+  ];
+  renderOverview(() => Promise.resolve(summary({ attention })));
   await screen.findByText("Needs your attention");
 
   expect(attentionRow("Ends today").textContent).toContain("Street 1 — A · Tal");
   expect(attentionRow("Ends in 1 day").textContent).toContain("Street 2 — A · Tal");
-  expect(screen.queryByText(/NaN|undefined/)).toBeNull();
+  expect(attentionRow("Ends in 9 days").textContent).toContain("Street 3 — A · Tal");
+  expect(attentionRow("Notice Deadline in 5 days").textContent).toContain("Street 4 — A · Tal");
+  expect(attentionRow("Notice Deadline today").textContent).toContain("Street 5 — A · Tal");
+  expect(attentionRow("Notice Deadline passed — ends in 20 days").textContent).toContain(
+    "Street 6 — A · Tal",
+  );
+  expect(attentionRow("Notice Deadline passed — ends today").textContent).toContain(
+    "Street 7 — A · Tal",
+  );
+  expect(attentionRow("Notice Deadline in 1 day").textContent).toContain("Street 8 — A · Tal");
+  expect(attentionRow("Notice Deadline in 5 days").className).toBe("overview-tone-warn");
+  expect(screen.queryByText(/NaN|undefined|-\d/)).toBeNull();
 });
 
 test("Open names the record: the property for an address, the lease for every lease item, and changes nothing", async () => {

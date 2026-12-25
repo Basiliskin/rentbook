@@ -126,6 +126,7 @@ mod tests {
                             rent: self.rent,
                             due_day: self.due_day,
                             deposit: self.rent,
+                            notice_days: None,
                         },
                     )?;
                     sign_lease(leases, id, self.start)?;

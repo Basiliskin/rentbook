@@ -36,6 +36,7 @@ fn new_lease(id: u64, unit: u64, tenants: &[u64], start: Date, end: Date) -> New
         rent: shekels(450_000),
         due_day: 5,
         deposit: shekels(900_000),
+        notice_days: None,
     }
 }
 
@@ -450,6 +451,110 @@ fn negative_or_oversized_ids_are_storage_faults() {
     assert!(is_storage_fault(repo.get(LeaseId::from_raw(1))));
 }
 
+fn active_with_notice(id: u64, notice_days: Option<u16>) -> Lease {
+    let mut lease = Lease::draft(NewLease {
+        notice_days,
+        ..new_lease(id, 1, &[1], date(2026, 7, 1), date(2027, 6, 30))
+    })
+    .unwrap();
+    lease.sign().unwrap();
+    lease.activate(date(2026, 7, 1)).unwrap();
+    lease
+}
+
+#[test]
+fn a_notice_period_round_trips_with_its_notice_deadline() {
+    let (_dir, vault) = open_vault();
+    repo(vault.connection())
+        .insert(active_with_notice(1, Some(60)))
+        .unwrap();
+
+    let vault = relock(vault);
+
+    let lease = repo(vault.connection())
+        .get(LeaseId::from_raw(1))
+        .unwrap()
+        .unwrap();
+    assert_eq!(lease, active_with_notice(1, Some(60)));
+    assert_eq!(lease.notice_days(), Some(60));
+    assert_eq!(lease.notice_deadline(), Some(date(2027, 5, 1)));
+}
+
+#[test]
+fn saving_a_changed_notice_period_updates_the_stored_one() {
+    let (_dir, vault) = open_vault();
+    let mut repo = repo(vault.connection());
+    let mut lease = active_with_notice(1, Some(60));
+    repo.insert(lease.clone()).unwrap();
+
+    lease.set_notice_days(Some(30)).unwrap();
+    repo.save(lease.clone()).unwrap();
+    assert_eq!(
+        repo.get(lease.id()).unwrap().unwrap().notice_days(),
+        Some(30)
+    );
+
+    lease.set_notice_days(None).unwrap();
+    repo.save(lease.clone()).unwrap();
+    assert_eq!(repo.get(lease.id()).unwrap().unwrap().notice_days(), None);
+}
+
+#[test]
+fn inv_l20_saving_a_notice_period_keeps_tenants_schedule_and_renewal_link() {
+    let (_dir, vault) = open_vault();
+    let conn = vault.connection();
+    let mut repo = repo(conn);
+    let mut prior = active(1, 1);
+    prior
+        .change_rent(period("2026-04"), shekels(470_000), period("2026-01"))
+        .unwrap();
+    let mut renewal = Lease::draft_renewal(
+        &prior,
+        new_lease(2, 1, &[4, 2], date(2027, 1, 1), date(2027, 12, 31)),
+    )
+    .unwrap();
+    repo.insert(prior.clone()).unwrap();
+    repo.insert(renewal.clone()).unwrap();
+
+    prior.set_notice_days(Some(45)).unwrap();
+    renewal.set_notice_days(Some(90)).unwrap();
+    repo.save(prior.clone()).unwrap();
+    repo.save(renewal.clone()).unwrap();
+
+    for (saved, notice) in [(&prior, 45), (&renewal, 90)] {
+        let stored = repo.get(saved.id()).unwrap().unwrap();
+        assert_eq!(stored.notice_days(), Some(notice));
+        assert_eq!(stored.tenant_ids(), saved.tenant_ids());
+        assert_eq!(stored.rent_schedule(), saved.rent_schedule());
+        assert_eq!(stored.renewed_from_id(), saved.renewed_from_id());
+    }
+    assert_eq!(
+        repo.get(renewal.id()).unwrap().unwrap().renewed_from_id(),
+        Some(prior.id())
+    );
+    assert_eq!(count(conn, "leasing_rent_schedule", 1), 2);
+    assert_eq!(count(conn, "leasing_lease_tenant", 2), 2);
+}
+
+#[test]
+fn a_stored_notice_period_outside_u16_fails_to_load() {
+    let (_dir, vault) = open_vault();
+    let conn = vault.connection();
+    let mut repo = repo(conn);
+    repo.insert(draft(1, 1)).unwrap();
+    repo.insert(draft(2, 2)).unwrap();
+    conn.execute("UPDATE leasing_lease SET notice_days = -1 WHERE id = 1", [])
+        .unwrap();
+    conn.execute(
+        "UPDATE leasing_lease SET notice_days = 70000 WHERE id = 2",
+        [],
+    )
+    .unwrap();
+
+    assert!(is_storage_fault(repo.get(LeaseId::from_raw(1))));
+    assert!(is_storage_fault(repo.get(LeaseId::from_raw(2))));
+}
+
 #[test]
 fn migration_two_creates_the_leasing_tables_and_the_backstop_index() {
     let (_dir, vault) = open_vault();
@@ -481,7 +586,7 @@ fn migration_two_creates_the_leasing_tables_and_the_backstop_index() {
         .unwrap();
     assert_eq!(
         versions,
-        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+        [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     );
 }
 
@@ -503,5 +608,6 @@ fn parts(lease: &Lease) -> LeaseParts {
         end_reason: lease.end_reason(),
         actual_end: lease.actual_end(),
         renewed_from_id: lease.renewed_from_id(),
+        notice_days: lease.notice_days(),
     }
 }

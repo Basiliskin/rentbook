@@ -7,7 +7,8 @@ use rentbook_core::documents::application::remove_record_documents;
 use rentbook_core::documents::domain::EntityKind;
 use rentbook_core::leasing::application::{self as use_cases, LeaseRepository};
 use rentbook_core::leasing::domain::{
-    suggested_renewal_term, EndReason, Lease, LeaseStatus, LeasingError, LeasingEvent, NewLease,
+    ending_soon, suggested_renewal_term, EndReason, Lease, LeaseStatus, LeasingError, LeasingEvent,
+    NewLease,
 };
 use rentbook_core::properties::application::RepositoryUnitLookup;
 use rentbook_core::shared::{Currency, DateRange, LeaseId, Money, RentPeriod, TenantId, UnitId};
@@ -48,6 +49,9 @@ pub struct LeaseRowDto {
     pub renewal_end: Option<String>,
     pub has_pending_renewal: bool,
     pub needs_tracking_start: bool,
+    pub notice_days: Option<u16>,
+    pub notice_deadline: Option<String>,
+    pub ending_soon: bool,
 }
 
 /// The terms a landlord enters for a new lease. Amounts are integer minor units in the
@@ -62,6 +66,8 @@ pub struct LeaseTerms {
     pub rent: i64,
     pub due_day: u8,
     pub deposit: i64,
+    #[serde(default)]
+    pub notice_days: Option<u16>,
 }
 
 /// A new lease's terms plus, for a lease already running before it is entered, the day billing
@@ -176,8 +182,20 @@ pub async fn change_rent(
         .map_err(join_failed)?
 }
 
-/// Every lease, ordered by id, with status, holdover, rent and the suggested renewal term as
-/// of the session's today, and whether billing waits for its tracking start.
+#[tauri::command]
+pub async fn set_notice_period(
+    session: State<'_, Arc<Session>>,
+    lease_id: u64,
+    notice_days: Option<u16>,
+) -> Result<(), CommandError> {
+    let session = Arc::clone(&session);
+    spawn_blocking(move || set_notice_period_in(&session, lease_id, notice_days))
+        .await
+        .map_err(join_failed)?
+}
+
+/// Every lease, ordered by id, with status, holdover, rent, the suggested renewal term and the
+/// Ending soon flag as of the session's today, and whether billing waits for its tracking start.
 pub fn list_leases_in(session: &Session) -> Result<Vec<LeaseRowDto>, CommandError> {
     session.with_store(|store, today| {
         let (mut leases, held) = on_leases(store, |tx| {
@@ -193,6 +211,7 @@ pub fn list_leases_in(session: &Session) -> Result<Vec<LeaseRowDto>, CommandErro
             .map(|lease| {
                 let mut row = lease_row(lease, today, pending.contains(&lease.id()));
                 row.needs_tracking_start = held.contains(&lease.id());
+                row.ending_soon = ending_soon(lease, &leases, today).is_some();
                 row
             })
             .collect())
@@ -347,6 +366,24 @@ pub fn change_rent_in(
     })
 }
 
+/// Sets or clears the notice period of a Draft, Signed or Active lease; nothing else changes.
+pub fn set_notice_period_in(
+    session: &Session,
+    lease_id: u64,
+    notice_days: Option<u16>,
+) -> Result<(), CommandError> {
+    session.with_store(|store, _| {
+        on_leases(store, |tx| {
+            let events = use_cases::set_notice_period(
+                tx.parts().0,
+                LeaseId::from_raw(lease_id),
+                notice_days,
+            )?;
+            Ok(((), events))
+        })
+    })
+}
+
 fn draft_in(
     store: &mut SqliteUnitOfWork<'_>,
     terms: &LeaseTerms,
@@ -371,6 +408,7 @@ fn draft_in(
             rent,
             due_day: terms.due_day,
             deposit,
+            notice_days: terms.notice_days,
         };
         let events = draft(tx, new)?;
         Ok((id.raw(), events))
@@ -418,6 +456,9 @@ fn lease_row(lease: &Lease, today: Date, has_pending_renewal: bool) -> LeaseRowD
         renewal_end: renewal.map(|range| iso_date(range.end())),
         has_pending_renewal,
         needs_tracking_start: false,
+        notice_days: lease.notice_days(),
+        notice_deadline: lease.notice_deadline().map(iso_date),
+        ending_soon: false,
     }
 }
 

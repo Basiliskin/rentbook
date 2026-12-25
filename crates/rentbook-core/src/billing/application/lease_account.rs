@@ -283,6 +283,7 @@ mod tests {
                         rent: shekels(450_000),
                         due_day: 1,
                         deposit: shekels(0),
+                        notice_days: None,
                     },
                 )?;
                 let mut events = Vec::new();

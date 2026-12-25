@@ -99,6 +99,7 @@ fn add_active_lease(uow: &mut InMemoryUnitOfWork, spec: LeaseSpec) {
                     rent: shekels(spec.rent),
                     due_day: spec.due_day,
                     deposit: shekels(spec.rent),
+                    notice_days: None,
                 },
             )?;
             sign_lease(leases, lease(spec.id), spec.start)?;

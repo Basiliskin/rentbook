@@ -2,8 +2,8 @@ use rentbook_core::billing::application::{
     deposit_view, DepositAccountRepository, LeaseLedgerRepository,
 };
 use rentbook_core::billing::domain::LeaseLedger;
-use rentbook_core::leasing::application::{LeaseRepository, RepositoryLeaseTerms};
-use rentbook_core::leasing::domain::{Lease, NewLease};
+use rentbook_core::leasing::application::RepositoryLeaseTerms;
+use rentbook_core::leasing::domain::{Lease, LeaseStatus, NewLease};
 use rentbook_core::shared::{Currency, DateRange, LeaseId, Money, RentPeriod, TenantId, UnitId};
 use rentbook_store::{
     migrations, SqliteDepositAccountRepository, SqliteLeaseLedgerRepository, SqliteLeaseRepository,
@@ -12,14 +12,14 @@ use rentbook_vault::{
     begin_setup, confirm_setup_with, unlock_with_password_with, Argon2Params, Migration,
     UnlockedVault,
 };
-use rusqlite::Connection;
+use rusqlite::{params, Connection};
 use tempfile::TempDir;
 use time::macros::date;
 
 const PASSWORD: &str = "invented-password-for-tests";
 const BEFORE_DEPOSITS_MIGRATION: usize = 12;
 const DEPOSITS_VERSION: i64 = 14;
-const LATEST_VERSION: i64 = 15;
+const LATEST_VERSION: i64 = 16;
 
 fn ils() -> Currency {
     Currency::new("ILS").unwrap()
@@ -66,6 +66,7 @@ fn lease(raw: u64, deposit: i64, signed: bool) -> Lease {
         rent: shekels(450_000),
         due_day: 1,
         deposit: shekels(deposit),
+        notice_days: None,
     })
     .unwrap();
     if signed {
@@ -93,6 +94,49 @@ fn ledger_with_rent_and_payment(lease_id: LeaseId) -> LeaseLedger {
     ledger
 }
 
+/// Writes the lease with raw SQL, since today's repository writes columns a schema-13 vault lacks.
+fn insert_at_schema_13(conn: &Connection, lease: &Lease) {
+    let id = lease.id().raw() as i64;
+    conn.execute(
+        "INSERT INTO leasing_lease (id, unit_id, term_start, term_end, due_day, deposit_minor, \
+         deposit_currency, status, end_reason, actual_end, renewed_from_id) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'ILS', ?7, NULL, NULL, NULL)",
+        params![
+            id,
+            lease.unit_id().raw() as i64,
+            lease.term().start().to_string(),
+            lease.term().end().to_string(),
+            lease.due_day(),
+            lease.deposit().minor(),
+            if lease.status() == LeaseStatus::Signed {
+                "SIGNED"
+            } else {
+                "DRAFT"
+            },
+        ],
+    )
+    .unwrap();
+    for (position, tenant) in lease.tenant_ids().iter().enumerate() {
+        conn.execute(
+            "INSERT INTO leasing_lease_tenant (lease_id, position, tenant_id) VALUES (?1, ?2, ?3)",
+            params![id, position as i64, tenant.raw() as i64],
+        )
+        .unwrap();
+    }
+    for entry in lease.rent_schedule().entries() {
+        conn.execute(
+            "INSERT INTO leasing_rent_schedule (lease_id, effective_from, amount_minor, currency) \
+             VALUES (?1, ?2, ?3, 'ILS')",
+            params![
+                id,
+                entry.effective_from().to_string(),
+                entry.amount().minor()
+            ],
+        )
+        .unwrap();
+    }
+}
+
 #[test]
 fn a_vault_at_migration_13_upgrades_with_every_lease_on_an_empty_deposit_account() {
     let profile = TempDir::new().unwrap();
@@ -101,9 +145,8 @@ fn a_vault_at_migration_13_upgrades_with_every_lease_on_an_empty_deposit_account
     assert!(!has_table(old.connection(), "billing_deposit_entry"));
     let leases = [lease(1, 900_000, true), lease(2, 0, false)];
     {
-        let mut repo = SqliteLeaseRepository::new(old.connection(), ils());
         for lease in &leases {
-            repo.insert(lease.clone()).unwrap();
+            insert_at_schema_13(old.connection(), lease);
         }
         SqliteLeaseLedgerRepository::new(old.connection(), ils())
             .save(ledger_with_rent_and_payment(LeaseId::from_raw(1)))

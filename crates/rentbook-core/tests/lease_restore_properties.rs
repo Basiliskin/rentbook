@@ -50,6 +50,7 @@ fn parts_of(lease: &Lease) -> LeaseParts {
         end_reason: lease.end_reason(),
         actual_end: lease.actual_end(),
         renewed_from_id: lease.renewed_from_id(),
+        notice_days: None,
     }
 }
 
@@ -118,6 +119,7 @@ fn active_predecessor(raw: u64, renewal_start: Date) -> Lease {
         rent: shekels(430_000),
         due_day: 1,
         deposit: shekels(0),
+        notice_days: None,
     })
     .unwrap();
     prior.sign().unwrap();
@@ -145,6 +147,7 @@ fn lease_through_commands(shape: Shape) -> Lease {
         rent: shekels(450_000),
         due_day,
         deposit: shekels(deposit),
+        notice_days: None,
     };
     let mut lease = if renewal {
         Lease::draft_renewal(&active_predecessor(7, start), new).unwrap()
@@ -195,6 +198,7 @@ fn lease_through_commands(shape: Shape) -> Lease {
                     rent: shekels(470_000),
                     due_day,
                     deposit: shekels(deposit),
+                    notice_days: None,
                 },
             )
             .unwrap();

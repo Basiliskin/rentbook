@@ -132,6 +132,7 @@ fn draft_lease(session: &Session) -> u64 {
             rent: 450_000,
             due_day: 1,
             deposit: 0,
+            notice_days: None,
         },
     )
     .unwrap()
@@ -1051,6 +1052,7 @@ fn lease_on(session: &Session, unit_id: u64, tenant: u64, start: &str, end: &str
             rent: 450_000,
             due_day: 1,
             deposit: 0,
+            notice_days: None,
         },
     )
     .unwrap()

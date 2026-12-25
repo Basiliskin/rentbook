@@ -5,12 +5,10 @@ use time::Date;
 use crate::application::AppError;
 use crate::billing::domain::BillingError;
 use crate::leasing::application::{LeaseRepository, TenantRepository};
-use crate::leasing::domain::{Lease, LeaseStatus, Tenant};
+use crate::leasing::domain::{ending_soon, Lease, LeaseStatus, Tenant};
 use crate::properties::application::PropertyRepository;
 use crate::properties::domain::PropertyAddress;
 use crate::shared::{Currency, LeaseId, Money, PropertyId, TenantId, UnitId};
-
-const ENDING_SOON_DAYS: i64 = 60;
 
 /// The landlord's figures and to-dos as of one day. Only Active leases, holdover included,
 /// count toward rent and occupancy.
@@ -43,6 +41,8 @@ pub enum AttentionItem {
         address_label: String,
         tenant_names: Vec<String>,
         days_left: i64,
+        notice_deadline: Option<Date>,
+        days_to_notice_deadline: Option<i64>,
     },
     DraftToSign {
         lease_id: LeaseId,
@@ -57,8 +57,9 @@ struct UnitPlace {
     address_label: String,
 }
 
-/// Attention items come holdover first, then addresses to review, then leases ending within
-/// 60 days (soonest first), then drafts; ids break ties. A lease whose unit or tenant is
+/// Attention items come holdover first, then addresses to review, then Ending soon leases
+/// (soonest term end first), then drafts; ids break ties. A holdover is listed only as
+/// Holdover. A lease whose unit or tenant is
 /// unknown fails the whole summary, so nothing is silently left off.
 pub fn overview_summary(
     properties: &dyn PropertyRepository,
@@ -104,7 +105,7 @@ pub fn overview_summary(
     let mut monthly_rent = Money::zero(currency);
     let mut occupied = BTreeSet::new();
     let mut holdovers = Vec::new();
-    let mut ending_soon = Vec::new();
+    let mut ending_soon_items = Vec::new();
     let mut drafts = Vec::new();
     for lease in &leases {
         match lease.status() {
@@ -122,22 +123,20 @@ pub fn overview_summary(
                         address_label,
                         tenant_names,
                     });
-                } else {
-                    let days_left = (lease.term().end() - today).whole_days();
-                    if (0..=ENDING_SOON_DAYS).contains(&days_left) {
-                        let (unit_label, address_label, tenant_names) =
-                            labels(place, lease, &tenants)?;
-                        ending_soon.push((
-                            days_left,
-                            AttentionItem::EndingSoon {
-                                lease_id: lease.id(),
-                                unit_label,
-                                address_label,
-                                tenant_names,
-                                days_left,
-                            },
-                        ));
-                    }
+                } else if let Some(flag) = ending_soon(lease, &leases, today) {
+                    let (unit_label, address_label, tenant_names) = labels(place, lease, &tenants)?;
+                    ending_soon_items.push((
+                        flag.days_to_term_end,
+                        AttentionItem::EndingSoon {
+                            lease_id: lease.id(),
+                            unit_label,
+                            address_label,
+                            tenant_names,
+                            days_left: flag.days_to_term_end,
+                            notice_deadline: flag.notice_deadline,
+                            days_to_notice_deadline: flag.days_to_notice_deadline,
+                        },
+                    ));
                 }
             }
             LeaseStatus::Draft => {
@@ -153,11 +152,11 @@ pub fn overview_summary(
             LeaseStatus::Signed | LeaseStatus::Ended => {}
         }
     }
-    ending_soon.sort_by_key(|(days_left, _)| *days_left);
+    ending_soon_items.sort_by_key(|(days_left, _)| *days_left);
 
     let mut attention = holdovers;
     attention.extend(review.into_iter().map(|(_, item)| item));
-    attention.extend(ending_soon.into_iter().map(|(_, item)| item));
+    attention.extend(ending_soon_items.into_iter().map(|(_, item)| item));
     attention.extend(drafts);
 
     Ok(OverviewSummary {

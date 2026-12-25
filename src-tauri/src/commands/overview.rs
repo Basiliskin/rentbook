@@ -8,6 +8,7 @@ use tauri::async_runtime::spawn_blocking;
 use tauri::State;
 
 use super::join_failed;
+use super::leases::iso_date;
 use crate::error::CommandError;
 use crate::session::Session;
 
@@ -48,6 +49,10 @@ pub struct AttentionItemDto {
     pub tenant_names: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub days_left: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notice_deadline: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub days_to_notice_deadline: Option<i64>,
 }
 
 #[tauri::command]
@@ -104,6 +109,8 @@ impl From<AttentionItem> for AttentionItemDto {
             unit_label: Some(unit_label),
             tenant_names: Vec::new(),
             days_left: None,
+            notice_deadline: None,
+            days_to_notice_deadline: None,
         };
         match item {
             AttentionItem::AddressNeedsReview {
@@ -117,6 +124,8 @@ impl From<AttentionItem> for AttentionItemDto {
                 unit_label: None,
                 tenant_names: Vec::new(),
                 days_left: None,
+                notice_deadline: None,
+                days_to_notice_deadline: None,
             },
             AttentionItem::Holdover {
                 lease_id,
@@ -133,9 +142,13 @@ impl From<AttentionItem> for AttentionItemDto {
                 address_label,
                 tenant_names,
                 days_left,
+                notice_deadline,
+                days_to_notice_deadline,
             } => Self {
                 tenant_names,
                 days_left: Some(days_left),
+                notice_deadline: notice_deadline.map(iso_date),
+                days_to_notice_deadline,
                 ..on_lease(
                     AttentionKind::EndingSoon,
                     lease_id,

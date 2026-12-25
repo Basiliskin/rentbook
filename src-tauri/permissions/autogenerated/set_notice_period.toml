@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-notice-period"
+description = "Enables the set_notice_period command without any pre-configured scope."
+commands.allow = ["set_notice_period"]
+
+[[permission]]
+identifier = "deny-set-notice-period"
+description = "Denies the set_notice_period command without any pre-configured scope."
+commands.deny = ["set_notice_period"]

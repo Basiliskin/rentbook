@@ -12,5 +12,5 @@ pub use lease_terms_query::{
 pub use ports::{LeaseRepository, LeaseRepositoryError, TenantRepository, TenantRepositoryError};
 pub use use_cases::{
     add_tenant, cancel_lease, change_rent, discard_lease, draft_lease, draft_renewal, edit_tenant,
-    end_lease, sign_lease,
+    end_lease, set_notice_period, sign_lease,
 };

@@ -1,4 +1,4 @@
-use time::Date;
+use time::{Date, Duration};
 
 use crate::shared::{DateRange, LeaseId, Money, RentPeriod, TenantId, UnitId};
 
@@ -17,6 +17,7 @@ pub struct NewLease {
     pub rent: Money,
     pub due_day: u8,
     pub deposit: Money,
+    pub notice_days: Option<u16>,
 }
 
 /// Every value of a stored lease, as `Lease::restore` takes it back.
@@ -33,6 +34,7 @@ pub struct LeaseParts {
     pub end_reason: Option<EndReason>,
     pub actual_end: Option<Date>,
     pub renewed_from_id: Option<LeaseId>,
+    pub notice_days: Option<u16>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +50,7 @@ pub struct Lease {
     end_reason: Option<EndReason>,
     actual_end: Option<Date>,
     renewed_from_id: Option<LeaseId>,
+    notice_days: Option<u16>,
 }
 
 impl Lease {
@@ -73,6 +76,7 @@ impl Lease {
             return Err(LeasingError::NoTenants);
         }
         check_terms(new.term, new.due_day, new.deposit)?;
+        check_notice_days(new.term, new.notice_days)?;
         let rent_schedule = RentSchedule::new(RentPeriod::of(new.term.start())?, new.rent)?;
         Ok(Self {
             id: new.id,
@@ -86,6 +90,7 @@ impl Lease {
             end_reason: None,
             actual_end: None,
             renewed_from_id,
+            notice_days: new.notice_days,
         })
     }
 
@@ -130,6 +135,7 @@ impl Lease {
             end_reason: parts.end_reason,
             actual_end: parts.actual_end,
             renewed_from_id: parts.renewed_from_id,
+            notice_days: parts.notice_days,
         })
     }
 
@@ -184,6 +190,27 @@ impl Lease {
 
     pub fn renewed_from_id(&self) -> Option<LeaseId> {
         self.renewed_from_id
+    }
+
+    pub fn notice_days(&self) -> Option<u16> {
+        self.notice_days
+    }
+
+    /// The last day either side can give notice: `term.end` minus the notice period.
+    pub fn notice_deadline(&self) -> Option<Date> {
+        self.notice_days
+            .map(|days| self.term.end() - Duration::days(i64::from(days)))
+    }
+
+    /// Sets or clears the notice period on a Draft, Signed or Active lease (holdover
+    /// included). Nothing else about the lease changes.
+    pub fn set_notice_days(&mut self, notice_days: Option<u16>) -> Result<(), LeasingError> {
+        if self.status == LeaseStatus::Ended {
+            return Err(self.invalid("set the notice period of"));
+        }
+        check_notice_days(self.term, notice_days)?;
+        self.notice_days = notice_days;
+        Ok(())
     }
 
     pub fn can_discard(&self) -> bool {
@@ -353,6 +380,19 @@ fn check_terms(term: DateRange, due_day: u8, deposit: Money) -> Result<(), Leasi
     Ok(())
 }
 
+/// The Notice Deadline must fall on or after the term start, and a notice period is at
+/// least one day.
+fn check_notice_days(term: DateRange, notice_days: Option<u16>) -> Result<(), LeasingError> {
+    let Some(days) = notice_days else {
+        return Ok(());
+    };
+    let term_days = (term.end() - term.start()).whole_days();
+    if days == 0 || i64::from(days) > term_days {
+        return Err(LeasingError::NoticePeriodOutOfRange(days));
+    }
+    Ok(())
+}
+
 /// Only an Ended lease has an end reason, and every Ended lease except a Cancelled one
 /// has an actual end.
 fn check_ending(
@@ -417,6 +457,7 @@ mod tests {
             rent: shekels(450_000),
             due_day: 1,
             deposit: shekels(900_000),
+            notice_days: None,
         }
     }
 
@@ -1124,6 +1165,7 @@ mod tests {
             end_reason: lease.end_reason(),
             actual_end: lease.actual_end(),
             renewed_from_id: lease.renewed_from_id(),
+            notice_days: None,
         }
     }
 

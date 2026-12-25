@@ -164,6 +164,10 @@ _Avoid_: Archived, deleted, inactive vendor
 The last day, set by a lease's notice period, on which landlord or tenant can say they will not renew.
 _Avoid_: Expiry, end date (when meaning the notice deadline)
 
+**Ending soon**:
+An Active lease, holdover included, with no Signed renewal, from 14 days before its Notice Deadline, or from 60 days before term end when it has no notice period. Display only: it never ends a lease. The Leases list marks a holdover Ending soon; Overview lists a holdover only as Holdover, never twice.
+_Avoid_: Expired lease, expiring (in UI text)
+
 ### Documents
 
 **Document**:

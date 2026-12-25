@@ -26,6 +26,7 @@ fn new_lease(tenant_ids: Vec<TenantId>) -> NewLease {
         rent: shekels(450_000),
         due_day: 1,
         deposit: shekels(900_000),
+        notice_days: None,
     }
 }
 
@@ -79,6 +80,7 @@ fn inv_l7_restore_loads_a_stored_lease_with_no_tenants() {
         end_reason: None,
         actual_end: None,
         renewed_from_id: None,
+        notice_days: None,
     })
     .unwrap();
 

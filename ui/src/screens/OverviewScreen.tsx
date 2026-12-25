@@ -24,8 +24,14 @@ function plural(count: number, one: string, many: string): string {
   return `${count} ${count === 1 ? one : many}`;
 }
 
-function endingTitle(daysLeft: number): string {
-  return daysLeft === 0 ? "Ends today" : `Ends in ${plural(daysLeft, "day", "days")}`;
+function inDays(days: number): string {
+  return days === 0 ? "today" : `in ${plural(days, "day", "days")}`;
+}
+
+function endingTitle(daysLeft: number, daysToNoticeDeadline: number | undefined): string {
+  if (daysToNoticeDeadline === undefined) return `Ends ${inDays(daysLeft)}`;
+  if (daysToNoticeDeadline >= 0) return `Notice Deadline ${inDays(daysToNoticeDeadline)}`;
+  return `Notice Deadline passed — ends ${inDays(daysLeft)}`;
 }
 
 function attentionView(item: AttentionItemDto): AttentionView {
@@ -49,7 +55,7 @@ function attentionView(item: AttentionItemDto): AttentionView {
     case "draftToSign":
       return { key, tone: "info", title: "Draft waiting to be signed", detail, target };
     case "endingSoon":
-      return { key, tone: "warn", title: endingTitle(item.daysLeft), detail, target };
+      return { key, tone: "warn", title: endingTitle(item.daysLeft, item.daysToNoticeDeadline), detail, target };
   }
 }
 

@@ -84,6 +84,7 @@ fn draft(session: &Session, label: &str, start: &str, end: &str) -> u64 {
             rent: 450_000,
             due_day: 1,
             deposit: AGREED,
+            notice_days: None,
         },
     )
     .unwrap()

@@ -150,6 +150,9 @@ export interface LeaseRowDto {
   renewalEnd: string | null;
   hasPendingRenewal: boolean;
   needsTrackingStart: boolean;
+  noticeDays: number | null;
+  noticeDeadline: string | null;
+  endingSoon: boolean;
 }
 
 // Display only: building the summary never changes a lease.
@@ -169,6 +172,8 @@ export type AttentionItemDto =
       unitLabel: string;
       tenantNames: string[];
       daysLeft: number;
+      noticeDeadline?: string;
+      daysToNoticeDeadline?: number;
     };
 
 export interface PostRentResultDto {
@@ -386,6 +391,7 @@ export interface LeaseTerms {
   rent: number;
   dueDay: number;
   deposit: number;
+  noticeDays?: number;
 }
 
 // For a lease already running when entered: the day billing starts and the balance carried in,
@@ -540,6 +546,7 @@ export interface Commands {
     args: { leaseId: number; effectiveFrom: string; amountMinor: number };
     result: void;
   };
+  set_notice_period: { args: { leaseId: number; noticeDays: number | null }; result: void };
   get_overview_summary: { args: NoArgs; result: OverviewSummaryDto };
   post_due_rent: { args: NoArgs; result: PostRentResultDto };
   set_tracking_start: {
@@ -670,6 +677,7 @@ export const COMMAND_ARG_KEYS: {
   discard_lease: ["leaseId"],
   end_lease: ["leaseId", "actualEnd"],
   change_rent: ["leaseId", "effectiveFrom", "amountMinor"],
+  set_notice_period: ["leaseId", "noticeDays"],
   get_overview_summary: [],
   post_due_rent: [],
   set_tracking_start: ["leaseId", "trackingStart", "openingBalance"],

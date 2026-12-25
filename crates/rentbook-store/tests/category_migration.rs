@@ -23,6 +23,7 @@ use time::macros::date;
 const PASSWORD: &str = "invented-password-for-tests";
 const BEFORE_CATEGORIES_MIGRATION: usize = 13;
 const CATEGORIES_VERSION: i64 = 15;
+const LATEST_VERSION: i64 = 16;
 /// The text codes migration 0012 stored, in `SeededCategoryKey::ALL` order.
 const OLD_CODES: [&str; 9] = [
     "REPAIR",
@@ -142,7 +143,7 @@ fn a_vault_at_schema_14_upgrades_and_every_expense_keeps_its_category() {
     let vault = unlock_with_password_with(old.lock().dir(), PASSWORD, migrations()).unwrap();
     let conn = vault.connection();
 
-    assert_eq!(last_version(conn), CATEGORIES_VERSION);
+    assert_eq!(last_version(conn), LATEST_VERSION);
     let categories = SqliteExpenseCategoryRepository::new(conn);
     let expenses = SqliteExpenseRepository::new(conn, ils()).list().unwrap();
     assert_eq!(expenses.len(), 9);

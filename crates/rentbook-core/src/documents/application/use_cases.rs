@@ -569,6 +569,7 @@ mod tests {
                 rent: Money::new(450_000, ils, ils).unwrap(),
                 due_day: 1,
                 deposit: Money::new(0, ils, ils).unwrap(),
+                notice_days: None,
             })?;
             LeaseRepository::insert(tx, lease)?;
             let (expenses, categories, vendors, properties) = tx.expenses();
@@ -1054,6 +1055,7 @@ mod tests {
                     rent: Money::new(450_000, ils, ils).unwrap(),
                     due_day: 1,
                     deposit: Money::new(0, ils, ils).unwrap(),
+                    notice_days: None,
                 })?;
                 LeaseRepository::insert(tx, lease)?;
             }

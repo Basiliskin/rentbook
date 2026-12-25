@@ -170,6 +170,30 @@ test("drafting sends typed amounts as integer minor units and shows the refreshe
   });
 });
 
+test("a typed notice period is sent as a whole number of days with the draft", async () => {
+  const call = renderLeases([[], [lease({ id: 1 })]], { draft_lease: () => Promise.resolve(1) });
+  const form = await fillDraft("4500");
+  type(within(form).getByLabelText("Notice period (days)"), "60");
+  expect(within(form).queryByText(/Notice Deadline/)).toBeNull();
+  fireEvent.submit(form);
+
+  await vi.waitFor(() => expect(callsOf(call, "draft_lease")).toHaveLength(1));
+  const { terms } = callsOf(call, "draft_lease")[0][1] as { terms: Record<string, unknown> };
+  expect(terms.noticeDays).toBe(60);
+});
+
+test("a notice period that is not a whole number is refused inside the draft panel", async () => {
+  const call = renderLeases([[]]);
+  const form = await fillDraft("4500");
+  type(within(form).getByLabelText("Notice period (days)"), "6 weeks");
+  fireEvent.submit(form);
+
+  expect(within(screen.getByRole("dialog")).getByRole("alert").textContent).toBe(
+    "Enter the notice period as a whole number of days, such as 60.",
+  );
+  expect(callsOf(call, "draft_lease")).toHaveLength(0);
+});
+
 test("'4500.5' is the same rent as '4500.50'", async () => {
   const call = renderLeases([[]], { draft_lease: () => Promise.resolve(1) });
   fireEvent.submit(await fillDraft("4500.5"));
@@ -496,6 +520,41 @@ test("rent is shown with formatMinor and a holdover lease shows a Holdover pill"
 
   expect(within(row).getByText("7000.00 EUR")).not.toBeNull();
   expect(within(row).getByText("Holdover").className).toBe("pill pill-holdover");
+});
+
+test("the notice period and Notice Deadline shown are the ones Rust sent, not worked out from the term", async () => {
+  renderLeases([[lease({ id: 4, end: "2027-05-31", noticeDays: 30, noticeDeadline: "2027-02-14" })]]);
+  const detail = await leaseRow(4);
+
+  expect(within(detail).getByText("30 days")).not.toBeNull();
+  expect(within(detail).getByText("Notice Deadline: 14 Feb 2027")).not.toBeNull();
+});
+
+test("a lease without a notice period shows no notice period", async () => {
+  renderLeases([[lease({ id: 4 })]]);
+  const detail = await leaseRow(4);
+
+  expect(within(detail).queryByText("Notice period")).toBeNull();
+  expect(within(detail).queryByText(/Notice Deadline/)).toBeNull();
+});
+
+test.each([
+  ["an active lease", false],
+  ["a holdover", true],
+] as const)("%s Rust flags as ending soon shows Ending soon in the list and in its detail", async (_name, isHoldover) => {
+  renderLeases([[lease({ id: 4, displayStatus: "Active", isHoldover, endingSoon: true })]]);
+  const detail = await leaseRow(4);
+
+  const listItem = within(screen.getByRole("list", { name: "Leases" })).getByRole("button", { name: "Lease 4" });
+  expect(within(listItem).getByText("Ending soon").className).toBe("pill pill-ending-soon");
+  expect(within(detail).getByText("Ending soon").className).toBe("pill pill-ending-soon");
+});
+
+test("a lease Rust does not flag shows no Ending soon, even when its term is nearly over", async () => {
+  renderLeases([[lease({ id: 4, displayStatus: "Active", isHoldover: true, end: "2026-01-01", endingSoon: false })]]);
+  await leaseRow(4);
+
+  expect(screen.queryByText("Ending soon")).toBeNull();
 });
 
 test.each([

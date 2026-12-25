@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { errorKind, errorMessage, type ErrorKind, type LeaseRowDto, type LeaseTerms, type TenantDto } from "../ipc/contract";
 import { minorToInput, toMinorUnits } from "./money";
+import { NOTICE_DAYS_HINT, noticeDaysInput, parseNoticeDays } from "./SetNoticePeriodForm";
 
 const REFUSALS: Partial<Record<ErrorKind, string>> = {
   InvalidTransition: "Only an active lease can be renewed. This lease may have changed; reload the page.",
@@ -35,6 +36,7 @@ export function RenewForm({ lease, unit, tenants, busy, onInvalid, onSubmit, onC
   const [rent, setRent] = useState(minorToInput(lease.currentRent));
   const [dueDay, setDueDay] = useState(String(lease.dueDay));
   const [deposit, setDeposit] = useState(minorToInput(lease.deposit));
+  const [notice, setNotice] = useState(noticeDaysInput(lease.noticeDays));
 
   const toggleTenant = (tenantId: number) =>
     setTenantIds((chosen) =>
@@ -45,6 +47,7 @@ export function RenewForm({ lease, unit, tenants, busy, onInvalid, onSubmit, onC
     event.preventDefault();
     const rentMinor = toMinorUnits(rent);
     const depositMinor = toMinorUnits(deposit);
+    const noticeDays = parseNoticeDays(notice);
     if (tenantIds.length === 0) {
       onInvalid("Choose at least one tenant.");
       return;
@@ -57,7 +60,11 @@ export function RenewForm({ lease, unit, tenants, busy, onInvalid, onSubmit, onC
       onInvalid("Enter rent and deposit as plain amounts such as 4500 or 4500.50.");
       return;
     }
-    onSubmit({
+    if (noticeDays === undefined) {
+      onInvalid(NOTICE_DAYS_HINT);
+      return;
+    }
+    const terms: LeaseTerms = {
       unitId: lease.unitId,
       tenantIds,
       start,
@@ -65,7 +72,9 @@ export function RenewForm({ lease, unit, tenants, busy, onInvalid, onSubmit, onC
       rent: rentMinor,
       dueDay: Number(dueDay),
       deposit: depositMinor,
-    });
+    };
+    if (noticeDays !== null) terms.noticeDays = noticeDays;
+    onSubmit(terms);
   };
 
   return (
@@ -110,6 +119,10 @@ export function RenewForm({ lease, unit, tenants, busy, onInvalid, onSubmit, onC
       <label>
         Due day of the month
         <input type="number" min={1} max={28} value={dueDay} onChange={(event) => setDueDay(event.target.value)} />
+      </label>
+      <label>
+        Notice period (days)
+        <input inputMode="numeric" value={notice} onChange={(event) => setNotice(event.target.value)} />
       </label>
       <div className="leases-form-actions span2">
         <button type="submit" className="btn-primary" disabled={busy}>
