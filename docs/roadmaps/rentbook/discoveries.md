@@ -240,5 +240,5 @@
 - 2026-12-24 | horizon 32 | SecretFields.tsx is a password-or-recovery-words chooser, not a new-password form; SetupScreen and RecoveryScreen use plain type=password inputs cleared after submit
 - 2026-12-24 | horizon 32 | Command count is pinned twice in src-tauri/tests/commands.rs (:671, :712) at 67; contract.test.ts:44 checks contract.ts against generate_handler!
 - 2026-12-24 | horizon 32 | Spec defines INV-E1..E4 only; the next free Expenses invariant ids are INV-E5 and INV-E6
-- 2026-12-24 | horizon 32 | store | expenses_expense keeps no foreign keys (vendor_migration.rs pins it, h29 decision); category_id has none either, the core check guards it [crates/rentbook-store/src/migrations/0015_expense_categories.sql] → later category phases rely on core checks, not SQL
-- 2026-12-24 | horizon 32 | src-tauri | a category id above i64::MAX is refused as Storage, not Validation (store id_to_sql, same for every id) [crates/rentbook-store/src/mapping/mod.rs:58] → later category phases test unknown ids within i64
+- 2026-12-24 | horizon 32 | store | expenses_expense keeps no foreign keys (vendor_migration.rs pins it, h29 decision); category_id has none either, the core check guards it — see horizon-32 roadmap.md
+- 2026-12-24 | horizon 32 | src-tauri | a category id above i64::MAX is refused as Storage, not Validation (store id_to_sql, same for every id) [crates/rentbook-store/src/mapping/mod.rs:58] → later category — see horizon-32 roadmap.md
