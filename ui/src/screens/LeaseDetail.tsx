@@ -12,6 +12,7 @@ export type LeasePanelKind =
   | "changeRent"
   | "renew"
   | "recordPayment"
+  | "addAdjustment"
   | "setTrackingStart"
   | "depositReceived"
   | "setNoticePeriod";
@@ -114,6 +115,17 @@ export function LeaseDetail({
                 onClick={() => onOpen("recordPayment")}
               >
                 Record payment
+              </button>
+            )}
+            {canRecordPayment(lease) && (
+              <button
+                type="button"
+                className="btn-secondary btn-compact"
+                aria-label={`Add adjustment for lease ${id}`}
+                disabled={busy}
+                onClick={() => onOpen("addAdjustment")}
+              >
+                Add adjustment
               </button>
             )}
             {status === "Draft" && lease.needsTrackingStart && (

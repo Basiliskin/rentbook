@@ -79,6 +79,43 @@
   letter-spacing: 0.04em;
 }
 
+.ledger-line-undone td {
+  color: var(--ink-2);
+}
+
+.ledger-undone-marker {
+  margin-left: 0.5rem;
+  padding: 0 0.4rem;
+  border: 1px dashed var(--ink-3);
+  border-radius: var(--radius);
+  color: var(--ink-2);
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.ledger-line-note {
+  display: block;
+  margin-top: 0.2rem;
+  color: var(--ink-2);
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+}
+
+.ledger-table .ledger-actions {
+  padding-inline: 0;
+  text-align: right;
+}
+
+.ledger-table .bulk-delete-confirm {
+  justify-content: flex-end;
+}
+
+.ledger-table .bulk-delete-confirm span {
+  flex-basis: 100%;
+  white-space: normal;
+}
+
 .ledger-loading,
 .ledger-empty {
   margin: 0;

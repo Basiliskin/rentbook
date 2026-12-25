@@ -32,6 +32,8 @@ const COMMANDS: &[&str] = &[
     "preview_payment",
     "record_payment",
     "get_lease_ledger",
+    "add_lease_adjustment",
+    "reverse_ledger_entry",
     "get_arrears",
     "write_off_lease_debt",
     "get_lease_deposit",

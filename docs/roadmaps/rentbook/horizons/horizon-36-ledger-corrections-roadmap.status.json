@@ -1,0 +1,241 @@
+{
+  "roadmapFile": "docs/roadmaps/rentbook/horizons/horizon-36-ledger-corrections-roadmap.json",
+  "roadmapTask": "Ledger corrections in the app: reverse a payment or charge, and add a manual adjustment",
+  "createdAt": "2026-12-25T19:08:53+02:00",
+  "updatedAt": "2026-12-25T19:40:54+02:00",
+  "roadmapRevision": 0,
+  "phases": [
+    {
+      "phaseId": "ledger-correction-rules",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-25T19:08:53+02:00",
+      "baseRef": "5885452aeab04c35cb75ec812235210c8a789146",
+      "baseDirty": true,
+      "notes": "Dirty at start: docs/roadmaps/rentbook/decisions.md, docs/roadmaps/rentbook/discoveries.md, docs/roadmaps/rentbook/state.md, docs/roadmaps/rentbook/horizons/horizon-36-ledger-corrections-roadmap.json, docs/roadmaps/rentbook/horizons/horizon-36-ledger-corrections-roadmap.md | Changed: billing/domain/{ledger_entry,errors,lease_ledger}.rs, billing/application/{lease_account,mod}.rs, new ledger_adjustment.rs, ledger_undo.rs, one_lease.rs (cfg(test) fixture shared by the two new test modules). Adds add_lease_adjustment and reverse_lease_entry, EntryKind::can_be_undone (INV-B21) used by both the refusal and LedgerLine.can_undo, and entry_id/reversed/can_undo/note on LedgerLine; open_ledger takes a Currency. | Compensation: revert the code; no command calls the use cases yet, so no vault holds anything new.",
+      "unplannedFiles": [
+        "crates/rentbook-core/src/billing/application/one_lease.rs"
+      ],
+      "completedAt": "2026-12-25T19:17:56+02:00",
+      "gateRun": "pins: pass, core-deps: pass, fmt: pass, clippy: pass, test-build: pass, test-lib: pass, test-bins: pass, test-integration: pass, test-doc: pass, ui-typecheck: pass, ui-test: pass, ui-build: pass",
+      "gradeResult": {
+        "phaseId": "ledger-correction-rules",
+        "dimensionScores": [
+          {
+            "dimensionId": "load-path-untouched",
+            "score": 9,
+            "pass": true,
+            "evidence": "The only production change in lease_ledger.rs is is_reversed becoming pub; add_adjustment, reverse, replay and restore are untouched. A grep finds the three new errors returned only from ledger_adjustment.rs:31,56 and ledger_undo.rs:32. restore_accepts_a_reversed_write_off and restore_accepts_a_reversed_opening_balance compare full to_parts() output, not just Ok."
+          },
+          {
+            "dimensionId": "adjustment-gate-and-atomic-save",
+            "score": 9,
+            "pass": true,
+            "evidence": "add_lease_adjustment checks lease_standing, then the date, then the amount, then open_ledger, and saves only after add_adjustment succeeds. Tests assert the exact error and the stored state for unknown lease (also with a future date), future date, zero and negative amounts, blank note, Held, unbilled and before-opening. Today is accepted, both signs are tested, and Pending gives OpeningBalance then Adjustment with tracking removed. open_ledger takes a Currency and no existing payment test expectation changed."
+          },
+          {
+            "dimensionId": "line-facts-and-one-kind-rule",
+            "score": 9,
+            "pass": true,
+            "evidence": "EntryKind::can_be_undone (ledger_entry.rs:18) is an exhaustive match with no wildcard, called from lease_account.rs:156 and ledger_undo.rs:31. The inv_b21_ test checks the view flag and the use case result together for all seven kinds. Other tests pin the undone Payment line and its Reversal, the Pending line (no id, false, false), and Adjustment note shown versus WriteOff note None."
+          },
+          {
+            "dimensionId": "undo-knock-on-effects",
+            "score": 9,
+            "pass": true,
+            "evidence": "Tests run through the real use cases. Earlier entries stay identical and one Reversal is added, dated today, with no note and the right target. January is overdue again at 450000 minor units, 9 days. An undone charge leaves Credit and post_due_rent posts 0. Freed write-off money pays February (outstanding 0, credit 0) or stays as Credit. A charge due later this month, an Ended lease and all four refusals (UnknownEntry twice) are covered, with stored state compared."
+          },
+          {
+            "dimensionId": "positive-adjustment-overdue",
+            "score": 9,
+            "pass": true,
+            "evidence": "Due day 1 with an adjustment dated and viewed on 10 January gives 2026-01, 20000, 9 days overdue. Due day 20 gives none on the 10th and 20th, then 1 day on the 21st. A negative adjustment clears January first, reduces February to RENT-50000 and appears in no overdue row. arrears.rs and allocation.rs have no diff."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "one_lease.rs is a 163-line test fixture that repeats the lease drafting, activation, view and payment helpers already in lease_account.rs's test module (draft, active_with, from about line 303), so there are two fixtures to keep in step. Test-only.",
+        "answers": {
+          "rightProblem": "Yes. The ledger could already store Adjustments and Reversals; what was missing was who may add them and when. The two use cases add only that, matching the 2026-12-25 decisions (decisions.md:246-252).",
+          "simplest": "Production code is two short use cases, one enum method and four LedgerLine fields; no new port or layer. Only the test fixture one_lease.rs could shrink, by having lease_account.rs's tests share it.",
+          "reliable": "Refusals return before save and the unit of work drops staged changes. A second undo gives AlreadyReversed. Submitting an adjustment twice adds two lines, as payments do, and either can be undone. Errors are surfaced. Ledger size is checked below.",
+          "fitsRepo": "Follows write_off.rs:10-28 (standing, get, act, save) and the reverse_deposit_hold pattern (deposit_account.rs:63), and reuses open_ledger. The kind check sits in the use case because restore replays through reverse."
+        },
+        "sizeChecks": [
+          {
+            "what": "Entries of one lease's ledger, stored as rows in the SQLite table billing_entry; each correction adds one row and any allocation rows",
+            "math": "about 200 B per entry (estimate) x 1440 entries (estimate: 30 years x 12 months x 2 lines for rent and payment = 720, doubled for corrections) = about 288 KB; the view's is_reversed scan is at most 1440 x 1440 = about 2.1M id comparisons",
+            "limit": "Held in memory on one desktop; SQLite's database limit is about 281 TB, and rows are appended separately (ledger_repository.rs:235), so there is no single-document limit",
+            "ok": true
+          }
+        ],
+        "lessonsApplied": [
+          "L1 — not relevant: this phase stores and encrypts nothing new"
+        ],
+        "simplerPath": "",
+        "evidence": [
+          "crates/rentbook-core/src/billing/application/ledger_adjustment.rs:1-64",
+          "crates/rentbook-core/src/billing/application/ledger_undo.rs:9-37",
+          "crates/rentbook-core/src/billing/application/one_lease.rs:1-163",
+          "crates/rentbook-core/src/billing/application/lease_account.rs:143-200 and its test module",
+          "crates/rentbook-core/src/billing/domain/lease_ledger.rs:199-318",
+          "crates/rentbook-core/src/billing/domain/ledger_entry.rs:16-24",
+          "crates/rentbook-core/src/billing/application/write_off.rs:10-28",
+          "crates/rentbook-core/src/billing/application/deposit_account.rs:63-74",
+          "crates/rentbook-store/src/ledger_repository.rs:205-247",
+          "src-tauri/src/error.rs:414 (the wildcard gives the three new errors a generic message until the next phase, as planned)",
+          "docs/roadmaps/rentbook/decisions.md:246-252",
+          "Rust tests: 859 lib, 0 bin, 774 integration and 7 doc passed, 0 failed, 0 ignored; the 71 lib, bin and integration suites match the 71 built executables. UI: 673 tests in 40 files passed"
+        ]
+      }
+    },
+    {
+      "phaseId": "ledger-correction-commands",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-25T19:19:06+02:00",
+      "baseRef": "5885452aeab04c35cb75ec812235210c8a789146",
+      "baseDirty": true,
+      "notes": "Dirty at start: crates/rentbook-core/src/billing/application/lease_account.rs, crates/rentbook-core/src/billing/application/mod.rs, crates/rentbook-core/src/billing/domain/errors.rs, crates/rentbook-core/src/billing/domain/lease_ledger.rs, crates/rentbook-core/src/billing/domain/ledger_entry.rs, docs/roadmaps/rentbook/decisions.md, docs/roadmaps/rentbook/discoveries.md, docs/roadmaps/rentbook/state.md, crates/rentbook-core/src/billing/application/ledger_adjustment.rs, crates/rentbook-core/src/billing/application/ledger_undo.rs, crates/rentbook-core/src/billing/application/one_lease.rs, docs/roadmaps/rentbook/horizons/horizon-36-ledger-corrections-roadmap.json, docs/roadmaps/rentbook/horizons/horizon-36-ledger-corrections-roadmap.md, docs/roadmaps/rentbook/horizons/horizon-36-ledger-corrections-roadmap.status.json, docs/roadmaps/rentbook/horizons/horizon-36-ledger-corrections-roadmap.status.last_good.json | Changed: src-tauri/build.rs, src-tauri/capabilities/default.json, src-tauri/src/commands/billing.rs, src-tauri/src/error.rs, src-tauri/src/lib.rs, src-tauri/tests/commands.rs, src-tauri/tests/no_path_commands.rs, src-tauri/tests/payment_commands.rs, ui/src/ipc/contract.ts, ui/src/screens/LedgerPanel.test.tsx, src-tauri/permissions/autogenerated/add_lease_adjustment.toml, src-tauri/permissions/autogenerated/reverse_ledger_entry.toml, src-tauri/tests/ledger_correction_commands.rs. Adds commands add_lease_adjustment and reverse_ledger_entry (both return nothing; the UI reloads the ledger), entryId/reversed/canUndo/note on LedgerLineDto in Rust and TypeScript, named refusals for six correction errors, and neutral wording for three refusals shared with payments. | After grading: result null changed to void for both commands in contract.ts; UI typecheck, tests, build and the commands test re-run green. | Compensation: revert the code and return the count pins to 74; no screen calls the commands yet.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-25T19:26:46+02:00",
+      "gateRun": "pins: pass, core-deps: pass, fmt: pass, clippy: pass, cargo-test: pass, ui-typecheck: pass, ui-test: pass, ui-build: pass",
+      "gradeResult": {
+        "phaseId": "ledger-correction-commands",
+        "dimensionScores": [
+          {
+            "dimensionId": "refusal-messages-fit-the-action",
+            "score": 9,
+            "pass": true,
+            "evidence": "ledger_correction_refusals_are_named_and_name_no_id in error.rs pins the exact text and kind of all six correction errors and the three reworded ones, with id and amount 731 and a no-digits check. DatedBeforeOpeningBalance keeps its kind, no ErrorKind was added, and ZeroAdjustment stays generic."
+          },
+          {
+            "dimensionId": "line-fields-match-on-both-sides",
+            "score": 9,
+            "pass": true,
+            "evidence": "entryId, reversed, canUndo and note match between the Rust DTO and contract.ts, none optional. The pinned JSON in payment_commands.rs holds all four. Not a 10: JSON pins cover only a stored Payment line; entryId null and a filled note are checked on the Rust struct."
+          },
+          {
+            "dimensionId": "corrections-survive-relock",
+            "score": 9,
+            "pass": true,
+            "evidence": "After lock and unlock the tests compare the whole LedgerViewDto for a saved adjustment and for undoing Payment, RentCharge and Adjustment. Refusals leave the ledger and Pending record unchanged. Not a 10: a successful adjustment on a Pending lease is tested only in core."
+          },
+          {
+            "dimensionId": "thin-command-boundary",
+            "score": 9,
+            "pass": true,
+            "evidence": "Both _in functions follow record_payment_in and reverse_deposit_hold_in; undo calls reverse_lease_entry; no date, sign or kind rule sits in src-tauri. Not a 10: contract.ts typed both results as null where the repo uses void (fixed after grading)."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "An adjustment note has no length limit in the command or in add_adjustment (lease_ledger.rs:200), yet it is stored for good in an append-only ledger. Expense and vendor notes are capped at 2000 (expense.rs:7). Worth a cap with the form.",
+        "answers": {
+          "rightProblem": "Yes. The UI can reach the core rules only through commands; these two plus four line fields are what the next phase needs.",
+          "simplest": "Yes. Two commands, two _in functions, six match arms; both return nothing and the UI reloads the ledger.",
+          "reliable": "Each command is one store.run unit of work. A second undo is refused and changes nothing. An identical adjustment sent twice is recorded twice, as payments are.",
+          "fitsRepo": "Follows record_payment_in and reverse_deposit_hold_in. One mismatch: result null instead of void in contract.ts (fixed after grading)."
+        },
+        "sizeChecks": [
+          {
+            "what": "billing_entry rows added by adjustments and undos, in the local SQLCipher database",
+            "math": "Estimate: about 2.2 KB per row x 1,000 corrections = about 2.2 MB",
+            "limit": "SQLite default of about 1 GB per value and far more per database",
+            "ok": true
+          }
+        ],
+        "lessonsApplied": [
+          "L1"
+        ],
+        "simplerPath": "",
+        "evidence": [
+          "src-tauri/src/commands/billing.rs",
+          "src-tauri/src/error.rs",
+          "src-tauri/tests/ledger_correction_commands.rs",
+          "src-tauri/tests/payment_commands.rs",
+          "ui/src/ipc/contract.ts",
+          "crates/rentbook-core/src/billing/domain/lease_ledger.rs:200-219"
+        ]
+      }
+    },
+    {
+      "phaseId": "ledger-correction-screens",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-25T19:28:34+02:00",
+      "baseRef": "5885452aeab04c35cb75ec812235210c8a789146",
+      "baseDirty": true,
+      "notes": "Dirty at start: crates/rentbook-core/src/billing/application/lease_account.rs, crates/rentbook-core/src/billing/application/mod.rs, crates/rentbook-core/src/billing/domain/errors.rs, crates/rentbook-core/src/billing/domain/lease_ledger.rs, crates/rentbook-core/src/billing/domain/ledger_entry.rs, docs/roadmaps/rentbook/decisions.md, docs/roadmaps/rentbook/discoveries.md, docs/roadmaps/rentbook/state.md, src-tauri/build.rs, src-tauri/capabilities/default.json, src-tauri/src/commands/billing.rs, src-tauri/src/error.rs, src-tauri/src/lib.rs, src-tauri/tests/commands.rs, src-tauri/tests/no_path_commands.rs, src-tauri/tests/payment_commands.rs, ui/src/ipc/contract.ts, ui/src/screens/LedgerPanel.test.tsx, crates/rentbook-core/src/billing/application/ledger_adjustment.rs, crates/rentbook-core/src/billing/application/ledger_undo.rs, crates/rentbook-core/src/billing/application/one_lease.rs, docs/roadmaps/rentbook/horizons/horizon-36-ledger-corrections-roadmap.json, docs/roadmaps/rentbook/horizons/horizon-36-ledger-corrections-roadmap.md, docs/roadmaps/rentbook/horizons/horizon-36-ledger-corrections-roadmap.status.json, docs/roadmaps/rentbook/horizons/horizon-36-ledger-corrections-roadmap.status.last_good.json, src-tauri/permissions/autogenerated/add_lease_adjustment.toml, src-tauri/permissions/autogenerated/reverse_ledger_entry.toml, src-tauri/tests/ledger_correction_commands.rs | Changed: new ui/src/screens/AdjustmentForm.tsx and AdjustmentForm.test.tsx; LeaseDetail.tsx, LeasesScreen.tsx, LedgerPanel.tsx, LedgerPanel.test.tsx (also edited by the previous phase), styles/screens/ledger.css, GLOSSARY.md, CLAUDE.md, docs/design-guide.md. Adds the Add adjustment slide-over and, in the ledger, notes, undone marks and Undo with a Confirm undo question on a full-width row directly under the line. | Compensation: revert the code; saved Adjustments and Reversals still load. Undo an unwanted Adjustment before reverting. | After the grade, at the user's request: an Adjustment note is limited to 2000 characters in the use case (AdjustmentNoteTooLong), and a failed reload after an undo now says the undo was saved. Both tested; full gate re-run, not re-graded.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-25T19:33:52+02:00",
+      "gateRun": "pins: pass, core-deps: pass, fmt: pass, clippy: pass, cargo-test: pass, npm-ci: pass, ui-typecheck: pass, ui-test: pass, ui-build: pass",
+      "gradeResult": {
+        "phaseId": "ledger-correction-screens",
+        "overallPass": true,
+        "dimensionScores": [
+          {
+            "dimensionId": "ledger-table-shows-rust-facts",
+            "score": 9,
+            "pass": true,
+            "evidence": "LedgerRow takes Undo from line.canUndo (plus a null entryId guard) and the undone mark from line.reversed. The MIXED fixture contradicts the kinds and the test asserts the per-row result. Six headers, six body cells and footer spans [4,1,1] are asserted. Notes and accessible names are tested; existing position-based tests are unchanged."
+          },
+          {
+            "dimensionId": "undo-asks-sends-once-and-recovers",
+            "score": 9,
+            "pass": true,
+            "evidence": "The effect reloads on loads without clearing the view, and an undo refusal never sets failed. Double Yes sends once, Cancel is ignored in flight, the old table stays until the new lines arrive. Refusal and retry are tested. Not a 10: a failed reload after a successful undo is untested and hides the ledger."
+          },
+          {
+            "dimensionId": "rent-charge-question-warns-and-fits",
+            "score": 8,
+            "pass": true,
+            "evidence": "Fixed text with all three facts for every RentCharge, tested; Payment and Adjustment questions name the line, say permanent and carry no rent warning. Wrapping is set in ledger.css. Not higher: a payment is asked about as a negative sum, and wrapping was checked from the CSS only."
+          },
+          {
+            "dimensionId": "adjustment-form-sends-what-was-typed",
+            "score": 9,
+            "pass": true,
+            "evidence": "No default choice and a blank date. Each missing value has its own message and no call; both choices tested with exact arguments. A refusal shows Rust's message with values kept; a save closes the panel and reloads the ledger. The button uses canRecordPayment, tested over 7 cases."
+          },
+          {
+            "dimensionId": "words-and-confirmation-lists",
+            "score": 9,
+            "pass": true,
+            "evidence": "GLOSSARY.md Adjustment and Reversal entries are complete and separate from Hold reversal and Release. CLAUDE.md and docs/design-guide.md both list the three kinds as Yes / Cancel labelled 'Confirm undo' and say other lines offer no Undo."
+          }
+        ]
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "If the reload after a successful undo fails, LedgerPanel hides the ledger and shows only the load error, so the landlord is not told the undo was saved. Rust refuses a second undo, so no money is wrong. Untested.",
+        "answers": {
+          "rightProblem": "Yes. LeaseDetail.tsx gains Add adjustment and LedgerPanel.tsx gains Undo, wired to the two commands; nothing beyond the decided scope.",
+          "simplest": "Yes. One new 105-line component and no new abstraction. Only trivial excess: the ledger-confirm-row class has no CSS rule.",
+          "reliable": "Undo locks until the reload lands, so it is sent once; refusals surface in the tab alert or panel. Nothing accumulates in this phase.",
+          "fitsRepo": "Yes. Follows DepositPanel.tsx and RecordPaymentForm.tsx, with choice-cards as in TrackingStartForm.tsx:56."
+        },
+        "sizeChecks": [],
+        "lessonsApplied": [
+          "L1"
+        ],
+        "evidence": [
+          "ui/src/screens/LedgerPanel.tsx",
+          "ui/src/screens/AdjustmentForm.tsx",
+          "ui/src/screens/LeasesScreen.tsx",
+          "ui/src/screens/LeaseDetail.tsx",
+          "ui/src/styles/screens/ledger.css",
+          "src-tauri/src/error.rs",
+          "docs/roadmaps/rentbook/decisions.md:246-252"
+        ]
+      }
+    }
+  ]
+}

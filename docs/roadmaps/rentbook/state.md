@@ -72,3 +72,5 @@
 - 2026-12-25 | horizon 34 | completed | 5 phases: notice period on leases (INV-L19/L20), Ending soon flag from Notice Deadline, set_notice_period command, Leases screens; 1 amendment
 - 2026-12-25 | horizon 35 | planned | Lease date maths in Rust (term remaining on rows, suggest_draft_term command 74, draft form uses it): 3 phases, gate pass (0 blockers, 1 major fixed)
 - 2026-12-25 | horizon 35 | completed | 3 phases; lease date maths moved from the UI to Rust: term remaining on LeaseRowDto, suggest_draft_term (command 74), draft form renders its answers
+- 2026-12-25 | horizon 36 | planned | Ledger corrections (undo a payment, charge or adjustment; add an adjustment; commands 75 and 76): 3 phases, gate pass (0 blockers, 0 majors, 4 minors fixed)
+- 2026-12-25 | horizon 36 | completed | 3 phases; ledger corrections: Undo a Payment, RentCharge or Adjustment line and add an Adjustment (INV-B21 to B23, commands 75 and 76)

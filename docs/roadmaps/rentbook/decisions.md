@@ -243,3 +243,11 @@
 - 2026-12-25 | horizon 35 | Suggested term end = day before the same date N months later; a missing day rolls to the 1st of the next month first (31 Aug + 6 → 28 Feb), as h15 renewals; saved leases keep their dates
 - 2026-12-25 | horizon 35 | Term remaining is computed in Rust on LeaseRowDto: Draft/Signed/Active (holdover 'term over'), null for Ended/Cancelled; wording unchanged
 - 2026-12-25 | horizon 35 | suggest_draft_term (command 74), called on each draft start change, is the one source of draft defaults (ends, due day, started already, starts today, tracking start); today from LocalDateClock
+- 2026-12-25 | horizon 36 | Undo in the Ledger is offered on Payment, RentCharge and Adjustment lines only; every other kind is refused (INV-B21) — user-confirmed
+- 2026-12-25 | horizon 36 | Undoing a ledger line asks a simple in-page Yes / Cancel (BulkDeleteConfirm, 'Confirm undo'), no reason; it appends a Reversal dated today with no note and the line stays listed — user-confirmed
+- 2026-12-25 | horizon 36 | INV-B22 = no Adjustment on a Held or not-yet-billed lease (payment gate); INV-B23 = none dated after today, the landlord types the date; next free billing id is INV-B24 — user-confirmed
+- 2026-12-25 | horizon 36 | Extends the horizon 18 ledger-view line: each line also has an Undo button, an undone mark and an Adjustment's note (never a write-off's reason); running balance unchanged — user-confirmed
+- 2026-12-25 | horizon 36 | An Adjustment is entered as owes more / owes less (none preselected) plus a positive amount; Rust applies the sign; saved without a preview — user-confirmed
+- 2026-12-25 | horizon 36 | Undoing a RentCharge a write-off had paid is allowed; the question warns that the month is not charged again and freed money pays other charges or becomes credit — user-confirmed
+- 2026-12-25 | horizon 36 | The INV-B21, B22 and B23 checks live in the use cases, never in LeaseLedger::reverse or add_adjustment — because those also run when a stored ledger is loaded
+- 2026-12-25 | horizon 36 | An Adjustment note holds at most 2000 characters, like Expense and Vendor notes; checked in the use case, not in add_adjustment — user-confirmed

@@ -60,6 +60,10 @@ add it to a Rust command (and to `ui/src/ipc/contract.ts`), and don't derive it 
     Cancel. A Vendor an Expense names offers no Delete, only Hide (INV-E3).
   - **Undo a deposit Hold** (horizon 31): the same in-page Yes / Cancel, labelled "Confirm undo".
     The Hold stays listed as undone; a Hold is undone once and a Hold reversal never.
+  - **Undo a ledger line** (horizon 36): the same in-page Yes / Cancel, labelled "Confirm undo", only
+    on a Payment, RentCharge or Adjustment; other lines offer no Undo (INV-B21). The question names the
+    line, and for a RentCharge says what happens to the month's rent and the money that covered it.
+    The line stays listed as undone. Rust's `canUndo` and `reversed` flags decide, not the entry kind.
   - **Delete an Expense category** (horizon 32): the same in-page Yes / Cancel, asking "Delete
     the category <name>?", only for an unused, landlord-added one. The nine built-in categories
     and any category an Expense uses offer no Delete, only Rename (INV-E5). Rust's `builtIn` and

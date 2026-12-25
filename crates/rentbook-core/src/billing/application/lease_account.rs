@@ -1,7 +1,9 @@
 use time::Date;
 
 use crate::application::AppError;
-use crate::billing::domain::{AllocationKind, BillingError, EntryKind, LeaseLedger, LeaseTracking};
+use crate::billing::domain::{
+    AllocationKind, BillingError, EntryKind, LeaseLedger, LeaseTracking, LedgerEntry,
+};
 use crate::leasing::application::LeaseTermsQuery;
 use crate::shared::{Currency, LeaseId, LedgerEntryId, Money, RentPeriod};
 
@@ -42,7 +44,14 @@ pub fn preview_payment(
     today: Date,
 ) -> Result<PaymentSplit, AppError> {
     let mut scratch = ScratchTracking(tracking.get(lease_id)?);
-    let ledger = open_ledger(terms, ledgers, &mut scratch, lease_id, &payment, today)?;
+    let ledger = open_ledger(
+        terms,
+        ledgers,
+        &mut scratch,
+        lease_id,
+        payment.amount.currency(),
+        today,
+    )?;
     let (_, split) = pay(&ledger, payment)?;
     Ok(split)
 }
@@ -58,22 +67,34 @@ pub fn record_lease_payment(
     payment: Payment,
     today: Date,
 ) -> Result<PaymentSplit, AppError> {
-    let ledger = open_ledger(terms, &*ledgers, tracking, lease_id, &payment, today)?;
+    let ledger = open_ledger(
+        terms,
+        &*ledgers,
+        tracking,
+        lease_id,
+        payment.amount.currency(),
+        today,
+    )?;
     let (paid, split) = pay(&ledger, payment)?;
     ledgers.save(paid)?;
     Ok(split)
 }
 
 /// One line of a lease's Ledger view. `amount` is signed (positive is owed, negative is paid or
-/// Credit); `pending` marks a Pending opening balance that is shown but not stored yet.
+/// Credit); `pending` marks a Pending opening balance that is shown but not stored yet, so it
+/// has no `entry_id`. `note` is filled for an Adjustment only.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LedgerLine {
+    pub entry_id: Option<LedgerEntryId>,
     pub kind: EntryKind,
     pub date: Date,
     pub period: Option<RentPeriod>,
     pub amount: Money,
     pub payer: Option<String>,
     pub pending: bool,
+    pub reversed: bool,
+    pub can_undo: bool,
+    pub note: Option<String>,
     pub running_balance: Money,
 }
 
@@ -104,12 +125,16 @@ pub fn lease_ledger_view(
     {
         balance = opening_balance;
         lines.push(LedgerLine {
+            entry_id: None,
             kind: EntryKind::OpeningBalance,
             date: tracking_start,
             period: None,
             amount: opening_balance,
             payer: None,
             pending: true,
+            reversed: false,
+            can_undo: false,
+            note: None,
             running_balance: balance,
         });
     }
@@ -118,13 +143,18 @@ pub fn lease_ledger_view(
             balance = balance
                 .checked_add(entry.signed_amount())
                 .map_err(BillingError::from)?;
+            let reversed = ledger.is_reversed(entry.id());
             lines.push(LedgerLine {
+                entry_id: Some(entry.id()),
                 kind: entry.kind(),
                 date: entry.date(),
                 period: entry.period(),
                 amount: entry.signed_amount(),
                 payer: entry.payer().map(str::to_owned),
                 pending: false,
+                reversed,
+                can_undo: entry.kind().can_be_undone() && !reversed,
+                note: adjustment_note(entry),
                 running_balance: balance,
             });
         }
@@ -135,12 +165,14 @@ pub fn lease_ledger_view(
     })
 }
 
-fn open_ledger(
+/// The lease's ledger, ready for a new entry: refused on a Held or not yet billed lease, and
+/// with a Pending opening balance already written as its first entry. The caller saves it.
+pub(super) fn open_ledger(
     terms: &dyn LeaseTermsQuery,
     ledgers: &dyn LeaseLedgerRepository,
     tracking: &mut dyn LeaseTrackingRepository,
     lease_id: LeaseId,
-    payment: &Payment,
+    currency: Currency,
     today: Date,
 ) -> Result<LeaseLedger, AppError> {
     if tracking.get(lease_id)? == Some(LeaseTracking::Held) {
@@ -155,9 +187,17 @@ fn open_ledger(
     }
     let mut ledger = ledgers
         .get(lease_id)?
-        .unwrap_or_else(|| LeaseLedger::new(lease_id, payment.amount.currency()));
+        .unwrap_or_else(|| LeaseLedger::new(lease_id, currency));
     apply_pending_opening_balance(&mut ledger, tracking, lease_id)?;
     Ok(ledger)
+}
+
+/// A write-off keeps its reason in the same field, and the Ledger view does not show it.
+fn adjustment_note(entry: &LedgerEntry) -> Option<String> {
+    match entry.kind() {
+        EntryKind::Adjustment => entry.note().map(str::to_owned),
+        _ => None,
+    }
 }
 
 fn pay(ledger: &LeaseLedger, payment: Payment) -> Result<(LeaseLedger, PaymentSplit), AppError> {
@@ -676,6 +716,58 @@ mod tests {
     }
 
     #[test]
+    fn an_undone_line_is_marked_and_its_reversal_is_not() {
+        let mut uow = active_with(|ledger| {
+            let paid = ledger
+                .record_payment(TODAY, shekels(200_000), None)
+                .unwrap();
+            ledger.reverse(paid, TODAY, None).unwrap();
+        });
+
+        let view = view(&mut uow, &FakeLeaseTracking::default());
+
+        let facts: Vec<_> = view
+            .lines
+            .iter()
+            .map(|line| (line.entry_id, line.kind, line.reversed, line.can_undo))
+            .collect();
+        assert_eq!(
+            facts,
+            [
+                (Some(entry(1)), EntryKind::Payment, true, false),
+                (Some(entry(2)), EntryKind::Reversal, false, false),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_adjustment_line_shows_its_note_and_a_write_off_line_hides_its_reason() {
+        let mut uow = active_with(|ledger| {
+            ledger
+                .add_adjustment(TODAY, shekels(20_000), "broken lock")
+                .unwrap();
+            ledger
+                .post_write_off(true, shekels(20_000), "tenant left", TODAY)
+                .unwrap();
+        });
+
+        let view = view(&mut uow, &FakeLeaseTracking::default());
+
+        let notes: Vec<_> = view
+            .lines
+            .iter()
+            .map(|line| (line.kind, line.note.as_deref()))
+            .collect();
+        assert_eq!(
+            notes,
+            [
+                (EntryKind::Adjustment, Some("broken lock")),
+                (EntryKind::WriteOff, None),
+            ]
+        );
+    }
+
+    #[test]
     fn a_pending_opening_balance_is_a_marked_first_line_equal_to_what_posting_stores() {
         let mut uow = InMemoryUnitOfWork::new();
         draft(&mut uow, true);
@@ -685,12 +777,16 @@ mod tests {
         assert_eq!(
             before.lines,
             [LedgerLine {
+                entry_id: None,
                 kind: EntryKind::OpeningBalance,
                 date: date!(2026 - 03 - 01),
                 period: None,
                 amount: shekels(80_000),
                 payer: None,
                 pending: true,
+                reversed: false,
+                can_undo: false,
+                note: None,
                 running_balance: shekels(80_000),
             }]
         );

@@ -18,6 +18,12 @@ pub enum BillingError {
     ZeroAdjustment,
     #[error("an adjustment needs a note saying why it was made")]
     MissingAdjustmentNote,
+    #[error("an adjustment note can be at most 2000 characters")]
+    AdjustmentNoteTooLong,
+    #[error("an adjustment must be greater than zero, got {0:?}")]
+    NonPositiveAdjustment(Money),
+    #[error("an adjustment cannot be dated after today")]
+    AdjustmentInFuture,
     #[error("an opening balance can only be posted on a ledger with no entries")]
     OpeningBalanceNotFirst,
     #[error("entry dated {date} is before the opening balance dated {opening}")]
@@ -28,6 +34,8 @@ pub enum BillingError {
     CannotReverseReversal(LedgerEntryId),
     #[error("entry {0:?} has already been reversed")]
     AlreadyReversed(LedgerEntryId),
+    #[error("entry {0:?} is of a kind that cannot be undone")]
+    EntryCannotBeUndone(LedgerEntryId),
     #[error("entry {0:?} is not a charge")]
     NotACharge(LedgerEntryId),
     #[error("entry {0:?} is not a payment or other credit-side entry")]

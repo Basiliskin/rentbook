@@ -494,6 +494,7 @@ fn payment_refusals_map_by_variant_and_other_billing_errors_stay_generic() {
 }
 
 fn ledger_line(
+    entry_id: u64,
     kind: &str,
     date: &str,
     period: Option<&str>,
@@ -501,12 +502,16 @@ fn ledger_line(
     running_balance: i64,
 ) -> LedgerLineDto {
     LedgerLineDto {
+        entry_id: Some(entry_id),
         kind: kind.into(),
         date: date.into(),
         period: period.map(str::to_owned),
         amount,
         payer: None,
         pending: false,
+        reversed: false,
+        can_undo: matches!(kind, "RentCharge" | "Payment"),
+        note: None,
         running_balance,
     }
 }
@@ -525,6 +530,7 @@ fn the_ledger_shows_each_line_with_the_balance_after_it_down_to_credit() {
         LedgerViewDto {
             lines: vec![
                 ledger_line(
+                    1,
                     "RentCharge",
                     "2026-03-01",
                     Some("2026-03"),
@@ -532,6 +538,7 @@ fn the_ledger_shows_each_line_with_the_balance_after_it_down_to_credit() {
                     450_000
                 ),
                 ledger_line(
+                    2,
                     "RentCharge",
                     "2026-04-01",
                     Some("2026-04"),
@@ -539,13 +546,14 @@ fn the_ledger_shows_each_line_with_the_balance_after_it_down_to_credit() {
                     900_000
                 ),
                 ledger_line(
+                    3,
                     "RentCharge",
                     "2026-05-01",
                     Some("2026-05"),
                     450_000,
                     1_350_000
                 ),
-                ledger_line("Payment", "2026-03-05", None, -200_000, 1_150_000),
+                ledger_line(4, "Payment", "2026-03-05", None, -200_000, 1_150_000),
             ],
             closing_balance: 1_150_000,
         }
@@ -565,7 +573,7 @@ fn the_ledger_shows_each_line_with_the_balance_after_it_down_to_credit() {
         overpaid.lines.last(),
         Some(&LedgerLineDto {
             payer: Some("Invented Payer".into()),
-            ..ledger_line("Payment", "2026-05-10", None, -1_200_000, -50_000)
+            ..ledger_line(5, "Payment", "2026-05-10", None, -1_200_000, -50_000)
         })
     );
     assert_eq!(overpaid.closing_balance, -50_000);
@@ -584,12 +592,16 @@ fn the_ledger_serializes_with_camel_case_keys_and_null_for_no_value() {
     assert_eq!(
         json["lines"][3],
         serde_json::json!({
+            "entryId": 4,
             "kind": "Payment",
             "date": "2026-03-05",
             "period": null,
             "amount": -200_000,
             "payer": null,
             "pending": false,
+            "reversed": false,
+            "canUndo": true,
+            "note": null,
             "runningBalance": 1_150_000,
         })
     );
@@ -613,8 +625,9 @@ fn a_two_year_old_lease_entered_at_zero_shows_no_past_rent() {
     assert_eq!(
         view.lines,
         [
-            ledger_line("OpeningBalance", "2026-05-01", None, 0, 0),
+            ledger_line(1, "OpeningBalance", "2026-05-01", None, 0, 0),
             ledger_line(
+                2,
                 "RentCharge",
                 "2026-05-01",
                 Some("2026-05"),
@@ -643,8 +656,9 @@ fn inv_b13_a_pending_opening_balance_is_one_pending_first_line_and_reading_write
         view,
         LedgerViewDto {
             lines: vec![LedgerLineDto {
+                entry_id: None,
                 pending: true,
-                ..ledger_line("OpeningBalance", "2026-04-01", None, 30_000, 30_000)
+                ..ledger_line(1, "OpeningBalance", "2026-04-01", None, 30_000, 30_000)
             }],
             closing_balance: 30_000,
         }

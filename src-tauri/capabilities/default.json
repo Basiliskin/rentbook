@@ -37,6 +37,8 @@
     "allow-preview-payment",
     "allow-record-payment",
     "allow-get-lease-ledger",
+    "allow-add-lease-adjustment",
+    "allow-reverse-ledger-entry",
     "allow-get-arrears",
     "allow-write-off-lease-debt",
     "allow-get-lease-deposit",

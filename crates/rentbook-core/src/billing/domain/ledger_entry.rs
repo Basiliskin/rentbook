@@ -13,6 +13,16 @@ pub enum EntryKind {
     DepositTransfer,
 }
 
+impl EntryKind {
+    /// Whether the landlord may undo a posted entry of this kind (INV-B21).
+    pub fn can_be_undone(self) -> bool {
+        match self {
+            Self::RentCharge | Self::Payment | Self::Adjustment => true,
+            Self::OpeningBalance | Self::Reversal | Self::WriteOff | Self::DepositTransfer => false,
+        }
+    }
+}
+
 /// A posted ledger line. Positive amounts increase what the tenant owes, negative ones reduce it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LedgerEntry {

@@ -10,6 +10,7 @@ import {
 } from "../ipc/contract";
 import type { Call, RawCall } from "../ipc/invoke";
 import { formatAddress } from "./address";
+import { AdjustmentForm } from "./AdjustmentForm";
 import { ChangeRentForm, changeRentRefusal } from "./ChangeRentForm";
 import { DraftLeaseForm } from "./DraftLeaseForm";
 import { EndLeaseForm, endLeaseRefusal } from "./EndLeaseForm";
@@ -64,6 +65,7 @@ type Panel =
   | { kind: "changeRent"; lease: LeaseRowDto }
   | { kind: "renew"; lease: LeaseRowDto }
   | { kind: "recordPayment"; lease: LeaseRowDto }
+  | { kind: "addAdjustment"; lease: LeaseRowDto }
   | { kind: "setTrackingStart"; lease: LeaseRowDto }
   | { kind: "depositReceived"; lease: LeaseRowDto }
   | { kind: "setNoticePeriod"; lease: LeaseRowDto };
@@ -345,6 +347,20 @@ export function LeasesScreen({ call, callRaw, openRequest = 0, openLeaseId }: Le
             onCancel={closePanel}
             onSubmit={(payment) =>
               submitPanel(() => call("record_payment", { leaseId: panel.lease.id, ...payment }), recordPaymentRefusal)
+            }
+          />
+        </SlideOver>
+      )}
+      {panel?.kind === "addAdjustment" && records && (
+        <SlideOver title="Add adjustment" refusal={panelRefusal} onClose={closePanel}>
+          <AdjustmentForm
+            unit={unitName(records.properties, panel.lease.unitId)}
+            tenants={tenantNames(records.tenants, panel.lease.tenantIds)}
+            busy={busy}
+            onInvalid={setPanelRefusal}
+            onCancel={closePanel}
+            onSubmit={(adjustment) =>
+              submitPanel(() => call("add_lease_adjustment", { leaseId: panel.lease.id, ...adjustment }), errorMessage)
             }
           />
         </SlideOver>

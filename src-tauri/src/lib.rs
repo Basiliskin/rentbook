@@ -68,6 +68,8 @@ pub fn run() {
             commands::billing::preview_payment,
             commands::billing::record_payment,
             commands::billing::get_lease_ledger,
+            commands::billing::add_lease_adjustment,
+            commands::billing::reverse_ledger_entry,
             commands::arrears::get_arrears,
             commands::billing::write_off_lease_debt,
             commands::billing::get_lease_deposit,

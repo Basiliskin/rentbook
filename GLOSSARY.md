@@ -111,8 +111,12 @@ Deposit money moved onto a lease's unpaid Charges, oldest first. It is created o
 _Avoid_: Deposit payment, deposit refund
 
 **Adjustment**:
-A correction of a mistake in what a lease owes or paid.
+A correction of a mistake in what a lease owes or paid. It has a date and a note saying why, and makes the tenant owe more or owe less.
 _Avoid_: Write-off (when meaning a correction), late fee
+
+**Reversal**:
+A ledger entry, dated the day it is made, that cancels one Payment, rent charge or Adjustment recorded by mistake. The original line stays listed; an entry is reversed only once, and a Reversal is never reversed. The button word is Undo. It is not a Hold reversal, which undoes a deposit Hold, nor a Release, which only frees money already allocated.
+_Avoid_: Delete payment, void, refund
 
 **Guarantee Claim**:
 Cashing a guarantee to cover what a lease owes; the money received counts as a payment and the guarantee cannot be claimed again.

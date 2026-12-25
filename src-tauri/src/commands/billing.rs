@@ -2,12 +2,13 @@ use std::sync::Arc;
 
 use rentbook_core::application::AppError;
 use rentbook_core::billing::application::{
-    self as use_cases, DepositLine, DepositView, LedgerLine, LedgerView, Payment, PaymentSplit,
+    self as use_cases, Adjustment, AdjustmentEffect, DepositLine, DepositView, LedgerLine,
+    LedgerView, Payment, PaymentSplit,
 };
 use rentbook_core::billing::domain::{DepositEntryId, EntryKind};
 use rentbook_core::leasing::application::RepositoryLeaseTerms;
 use rentbook_core::leasing::domain::LeasingEvent;
-use rentbook_core::shared::{FixedClock, LeaseId};
+use rentbook_core::shared::{FixedClock, LeaseId, LedgerEntryId};
 use serde::Serialize;
 use tauri::async_runtime::spawn_blocking;
 use tauri::State;
@@ -55,15 +56,20 @@ impl From<PaymentSplit> for PaymentSplitDto {
     }
 }
 
+/// `entry_id` is what `reverse_ledger_entry` takes; a Pending opening balance has none.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LedgerLineDto {
+    pub entry_id: Option<u64>,
     pub kind: String,
     pub date: String,
     pub period: Option<String>,
     pub amount: i64,
     pub payer: Option<String>,
     pub pending: bool,
+    pub reversed: bool,
+    pub can_undo: bool,
+    pub note: Option<String>,
     pub running_balance: i64,
 }
 
@@ -86,12 +92,16 @@ impl From<LedgerView> for LedgerViewDto {
 impl From<LedgerLine> for LedgerLineDto {
     fn from(line: LedgerLine) -> Self {
         Self {
+            entry_id: line.entry_id.map(|entry_id| entry_id.raw()),
             kind: entry_kind_name(line.kind).to_owned(),
             date: iso_date(line.date),
             period: line.period.map(|period| period.to_string()),
             amount: line.amount.minor(),
             payer: line.payer,
             pending: line.pending,
+            reversed: line.reversed,
+            can_undo: line.can_undo,
+            note: line.note,
             running_balance: line.running_balance.minor(),
         }
     }
@@ -225,6 +235,35 @@ pub async fn record_payment(
 ) -> Result<PaymentSplitDto, CommandError> {
     let session = Arc::clone(&session);
     spawn_blocking(move || record_payment_in(&session, lease_id, amount, &date, paid_by))
+        .await
+        .map_err(join_failed)?
+}
+
+#[tauri::command]
+pub async fn add_lease_adjustment(
+    session: State<'_, Arc<Session>>,
+    lease_id: u64,
+    owes_more: bool,
+    amount: i64,
+    date: String,
+    note: String,
+) -> Result<(), CommandError> {
+    let session = Arc::clone(&session);
+    spawn_blocking(move || {
+        add_lease_adjustment_in(&session, lease_id, owes_more, amount, &date, &note)
+    })
+    .await
+    .map_err(join_failed)?
+}
+
+#[tauri::command]
+pub async fn reverse_ledger_entry(
+    session: State<'_, Arc<Session>>,
+    lease_id: u64,
+    entry_id: u64,
+) -> Result<(), CommandError> {
+    let session = Arc::clone(&session);
+    spawn_blocking(move || reverse_ledger_entry_in(&session, lease_id, entry_id))
         .await
         .map_err(join_failed)?
 }
@@ -420,6 +459,78 @@ pub fn record_payment_in(
             &[],
         )?;
         Ok(split.into())
+    })
+}
+
+/// Records an Adjustment of `amount` (positive minor units, installation currency) that makes
+/// the tenant owe more or, when `owes_more` is false, less.
+pub fn add_lease_adjustment_in(
+    session: &Session,
+    lease_id: u64,
+    owes_more: bool,
+    amount: i64,
+    date: &str,
+    note: &str,
+) -> Result<(), CommandError> {
+    let date = parse_date(date)?;
+    let effect = if owes_more {
+        AdjustmentEffect::OwesMore
+    } else {
+        AdjustmentEffect::OwesLess
+    };
+    let note = note.trim().to_owned();
+    let lease_id = LeaseId::from_raw(lease_id);
+    session.with_store(|store, today| {
+        let amount = installation_money(amount, store.installation())?;
+        let adjustment = Adjustment {
+            date,
+            amount,
+            effect,
+            note,
+        };
+        store.run(
+            |tx| {
+                let (leases, ledgers, tracking) = tx.rent_posting();
+                use_cases::add_lease_adjustment(
+                    &RepositoryLeaseTerms(leases),
+                    ledgers,
+                    tracking,
+                    lease_id,
+                    adjustment,
+                    today,
+                )?;
+                Ok(((), Vec::<LeasingEvent>::new()))
+            },
+            &[],
+        )?;
+        Ok(())
+    })
+}
+
+/// Undoes a ledger entry recorded by mistake, dated the session's today; the entry stays listed.
+pub fn reverse_ledger_entry_in(
+    session: &Session,
+    lease_id: u64,
+    entry_id: u64,
+) -> Result<(), CommandError> {
+    let lease_id = LeaseId::from_raw(lease_id);
+    let entry_id = LedgerEntryId::from_raw(entry_id);
+    session.with_store(|store, today| {
+        store.run(
+            |tx| {
+                let (leases, ledgers, _tracking) = tx.rent_posting();
+                use_cases::reverse_lease_entry(
+                    &RepositoryLeaseTerms(leases),
+                    ledgers,
+                    lease_id,
+                    entry_id,
+                    today,
+                )?;
+                Ok(((), Vec::<LeasingEvent>::new()))
+            },
+            &[],
+        )?;
+        Ok(())
     })
 }
 

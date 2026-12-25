@@ -437,7 +437,7 @@ impl LeaseLedger {
             .any(|entry| entry.kind() == EntryKind::RentCharge && entry.period() == Some(period))
     }
 
-    fn is_reversed(&self, target_id: LedgerEntryId) -> bool {
+    pub fn is_reversed(&self, target_id: LedgerEntryId) -> bool {
         self.entries
             .iter()
             .any(|entry| entry.reverses_entry_id() == Some(target_id))
@@ -1805,6 +1805,41 @@ mod tests {
 
         assert_eq!(restored, Ok(ledger.clone()));
         assert_eq!(restored.unwrap().balance(), ledger.balance());
+    }
+
+    #[test]
+    fn restore_accepts_a_reversed_write_off() {
+        let mut written_off = ledger();
+        written_off
+            .post_rent_charge(period("2026-01"), date!(2026 - 01 - 01), shekels(450_000))
+            .unwrap();
+        let write_off = written_off
+            .post_write_off(true, shekels(450_000), "tenant left", date!(2026 - 02 - 01))
+            .unwrap();
+        written_off
+            .reverse(write_off, date!(2026 - 02 - 02), None)
+            .unwrap();
+
+        let restored = LeaseLedger::restore(written_off.to_parts()).unwrap();
+
+        assert_eq!(restored.to_parts(), written_off.to_parts());
+        assert!(restored.is_reversed(write_off));
+    }
+
+    #[test]
+    fn restore_accepts_a_reversed_opening_balance() {
+        let mut opened = ledger();
+        let opening = opened
+            .post_opening_balance(date!(2026 - 01 - 01), shekels(80_000), None)
+            .unwrap();
+        opened
+            .reverse(opening, date!(2026 - 01 - 02), None)
+            .unwrap();
+
+        let restored = LeaseLedger::restore(opened.to_parts()).unwrap();
+
+        assert_eq!(restored.to_parts(), opened.to_parts());
+        assert!(restored.is_reversed(opening));
     }
 
     #[test]

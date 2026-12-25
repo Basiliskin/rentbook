@@ -223,13 +223,18 @@ export type LedgerEntryKind =
   | "DepositTransfer";
 
 // amount and runningBalance are signed minor units: positive is owed, negative is credit.
+// entryId is null only for a pending opening balance; note is set only for an Adjustment.
 export interface LedgerLineDto {
+  entryId: number | null;
   kind: LedgerEntryKind;
   date: string;
   period: string | null;
   amount: number;
   payer: string | null;
   pending: boolean;
+  reversed: boolean;
+  canUndo: boolean;
+  note: string | null;
   runningBalance: number;
 }
 
@@ -585,6 +590,11 @@ export interface Commands {
     args: { leaseId: number };
     result: LedgerViewDto;
   };
+  add_lease_adjustment: {
+    args: { leaseId: number; owesMore: boolean; amount: number; date: string; note: string };
+    result: void;
+  };
+  reverse_ledger_entry: { args: { leaseId: number; entryId: number }; result: void };
   get_arrears: { args: NoArgs; result: ArrearsViewDto };
   // amount is signed minor units in the installation currency.
   write_off_lease_debt: {
@@ -705,6 +715,8 @@ export const COMMAND_ARG_KEYS: {
   preview_payment: ["leaseId", "amount", "date"],
   record_payment: ["leaseId", "amount", "date", "paidBy"],
   get_lease_ledger: ["leaseId"],
+  add_lease_adjustment: ["leaseId", "owesMore", "amount", "date", "note"],
+  reverse_ledger_entry: ["leaseId", "entryId"],
   get_arrears: [],
   write_off_lease_debt: ["leaseId", "amount", "reason"],
   get_lease_deposit: ["leaseId"],

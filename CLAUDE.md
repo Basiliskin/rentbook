@@ -95,6 +95,9 @@ Architecture rules:
     (D28). A vendor an Expense names is never deleted, only hidden (INV-E3);
   - undo a deposit Hold: a simple in-page Yes / Cancel (`BulkDeleteConfirm` labelled "Confirm undo",
     decision of 2026-12-19). It appends a Hold reversal; the Hold stays listed;
+  - undo a Payment, RentCharge or Adjustment line in the Ledger: a simple in-page Yes / Cancel
+    (`BulkDeleteConfirm` labelled "Confirm undo", decision of 2026-12-25). It appends a Reversal; the
+    line stays listed. Other lines offer no Undo (INV-B21);
   - delete an unused, landlord-added Expense category: a simple in-page Yes / Cancel
     (`BulkDeleteConfirm`, decision of 2026-12-24); the nine built-in categories are renamed
     only, never deleted (INV-E5);

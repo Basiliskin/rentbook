@@ -381,11 +381,11 @@ fn billing_refusal(error: BillingError) -> CommandError {
         ),
         BillingError::LeaseNeedsTrackingStart => CommandError::new(
             ErrorKind::LeaseNeedsTrackingStart,
-            "this lease needs a tracking start before payments can be recorded",
+            "this lease needs a tracking start before its ledger can be changed",
         ),
         BillingError::DatedBeforeOpeningBalance { .. } => CommandError::new(
             ErrorKind::PaymentBeforeTrackingStart,
-            "a payment cannot be dated before the lease's tracking start",
+            "the date cannot be before the lease's tracking start",
         ),
         BillingError::NonPositivePayment(_) => CommandError::new(
             ErrorKind::NonPositivePayment,
@@ -393,7 +393,7 @@ fn billing_refusal(error: BillingError) -> CommandError {
         ),
         BillingError::LeaseNotBilledYet => CommandError::new(
             ErrorKind::LeaseNotBilledYet,
-            "payments can be recorded once the lease has started",
+            "the ledger can be changed once the lease has started",
         ),
         BillingError::LeaseNotEnded => CommandError::new(
             ErrorKind::LeaseNotEnded,
@@ -411,6 +411,25 @@ fn billing_refusal(error: BillingError) -> CommandError {
             ErrorKind::NoOpenCharge,
             "this lease has no unpaid charge to write off",
         ),
+        BillingError::NonPositiveAdjustment(_) => {
+            CommandError::validation("an adjustment must be more than zero")
+        }
+        BillingError::AdjustmentInFuture => {
+            CommandError::validation("an adjustment cannot be dated after today")
+        }
+        BillingError::MissingAdjustmentNote => {
+            CommandError::validation("an adjustment needs a note saying why it was made")
+        }
+        BillingError::AdjustmentNoteTooLong => {
+            CommandError::validation("an adjustment note can be at most two thousand characters")
+        }
+        BillingError::UnknownEntry(_) => CommandError::domain("that ledger line is not on record"),
+        BillingError::AlreadyReversed(_) => {
+            CommandError::domain("this ledger line has already been undone")
+        }
+        BillingError::EntryCannotBeUndone(_) => {
+            CommandError::domain("only a payment, a rent charge or an adjustment can be undone")
+        }
         _ => CommandError::domain("the change breaks one of the rules for these records"),
     }
 }
@@ -661,6 +680,78 @@ mod tests {
                 "{}",
                 shown.message
             );
+        }
+    }
+
+    #[test]
+    fn ledger_correction_refusals_are_named_and_name_no_id() {
+        use rentbook_core::shared::{Currency, LedgerEntryId, Money};
+        use time::{Date, Month};
+
+        let entry = LedgerEntryId::from_raw(731);
+        let ils = Currency::new("ILS").unwrap();
+        let amount = Money::new(-731, ils, ils).unwrap();
+        let opening = Date::from_calendar_date(2026, Month::April, 1).unwrap();
+        let cases = [
+            (
+                BillingError::NonPositiveAdjustment(amount),
+                ErrorKind::Validation,
+                "an adjustment must be more than zero",
+            ),
+            (
+                BillingError::AdjustmentInFuture,
+                ErrorKind::Validation,
+                "an adjustment cannot be dated after today",
+            ),
+            (
+                BillingError::MissingAdjustmentNote,
+                ErrorKind::Validation,
+                "an adjustment needs a note saying why it was made",
+            ),
+            (
+                BillingError::AdjustmentNoteTooLong,
+                ErrorKind::Validation,
+                "an adjustment note can be at most two thousand characters",
+            ),
+            (
+                BillingError::UnknownEntry(entry),
+                ErrorKind::Domain,
+                "that ledger line is not on record",
+            ),
+            (
+                BillingError::AlreadyReversed(entry),
+                ErrorKind::Domain,
+                "this ledger line has already been undone",
+            ),
+            (
+                BillingError::EntryCannotBeUndone(entry),
+                ErrorKind::Domain,
+                "only a payment, a rent charge or an adjustment can be undone",
+            ),
+            (
+                BillingError::LeaseNeedsTrackingStart,
+                ErrorKind::LeaseNeedsTrackingStart,
+                "this lease needs a tracking start before its ledger can be changed",
+            ),
+            (
+                BillingError::DatedBeforeOpeningBalance {
+                    date: opening.previous_day().unwrap(),
+                    opening,
+                },
+                ErrorKind::PaymentBeforeTrackingStart,
+                "the date cannot be before the lease's tracking start",
+            ),
+            (
+                BillingError::LeaseNotBilledYet,
+                ErrorKind::LeaseNotBilledYet,
+                "the ledger can be changed once the lease has started",
+            ),
+        ];
+        for (error, kind, message) in cases {
+            let shown = CommandError::from(AppError::from(error));
+            assert_eq!(shown.kind, kind, "{}", shown.message);
+            assert_eq!(shown.message, message);
+            assert!(!shown.message.chars().any(|c| c.is_ascii_digit()));
         }
     }
 
