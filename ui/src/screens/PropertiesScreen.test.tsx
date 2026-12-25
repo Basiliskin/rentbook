@@ -47,24 +47,35 @@ interface Fixtures {
   tenants?: TenantDto[];
   leases?: LeaseRowDto[];
   openRequest?: number;
+  openPropertyId?: number;
+  propertiesListed?: Promise<void>;
 }
 
 function renderProperties(
   lists: PropertyDto[][],
   answers: Partial<Record<CommandName, Answer>> = {},
-  { tenants = [], leases = [], openRequest = 0 }: Fixtures = {},
+  { tenants = [], leases = [], openRequest = 0, openPropertyId, propertiesListed }: Fixtures = {},
 ) {
   let listed = 0;
   const call = vi.fn((command: CommandName, args?: unknown) => {
     if (command === "list_properties") {
-      return Promise.resolve(lists[Math.min(listed++, lists.length - 1)]);
+      const list = lists[Math.min(listed++, lists.length - 1)];
+      return propertiesListed ? propertiesListed.then(() => list) : Promise.resolve(list);
     }
     if (command === "list_tenants") return Promise.resolve(tenants);
     if (command === "list_leases") return Promise.resolve(leases);
     return answers[command]?.(args) ?? Promise.resolve(undefined);
   });
-  render(<PropertiesScreen call={call as unknown as Call} callRaw={noRawCall} openRequest={openRequest} />);
-  return call;
+  const screenFor = (request: number) => (
+    <PropertiesScreen
+      call={call as unknown as Call}
+      callRaw={noRawCall}
+      openRequest={request}
+      openPropertyId={openPropertyId}
+    />
+  );
+  const { rerender } = render(screenFor(openRequest));
+  return Object.assign(call, { requestOpen: (request: number) => rerender(screenFor(request)) });
 }
 
 const OPENED = { openRequest: 1 };
@@ -481,4 +492,58 @@ test("Documents on a property card and on a unit row each open that entity's doc
   expect(await within(panel()).findByText("No documents yet.")).not.toBeNull();
   expect(documentCalls().at(-1)?.[1]).toEqual({ kind: "unit", entityId: 3 });
   expect(documentCalls()).toHaveLength(2);
+});
+
+test("arriving with a property id opens its Edit address panel once the list loads", async () => {
+  let listProperties = () => {};
+  const propertiesListed = new Promise<void>((resolve) => {
+    listProperties = resolve;
+  });
+  renderProperties([[HAIFA, MIGRATED]], {}, { openPropertyId: 2, propertiesListed });
+  expect(screen.queryByRole("dialog")).toBeNull();
+
+  listProperties();
+  const dialog = await screen.findByRole("dialog", { name: "Edit address" });
+  const form = within(dialog).getByRole("form", { name: "Edit address" });
+  expect((within(form).getByLabelText("Street") as HTMLInputElement).value).toBe("7 Invented Lane");
+});
+
+test("the arrival panel closes on Escape and does not come back after a later reload", async () => {
+  const withFlatC: PropertyDto = { ...HAIFA, units: [...HAIFA.units, { id: 5, label: "Flat C", specs: NO_SPECS }] };
+  const call = renderProperties(
+    [[HAIFA, MIGRATED], [withFlatC, MIGRATED]],
+    { add_unit: () => Promise.resolve(5) },
+    { openPropertyId: 2 },
+  );
+  await screen.findByRole("dialog", { name: "Edit address" });
+
+  fireEvent.keyDown(window, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).toBeNull();
+
+  fireEvent.click(screen.getAllByRole("button", { name: "+ Add unit" })[0]);
+  const form = within(panel()).getByRole("form", { name: "Add unit" });
+  type(within(form).getByLabelText("Label"), "Flat C");
+  fireEvent.submit(form);
+  expect(await screen.findByText("Flat C")).not.toBeNull();
+  expect(call).toHaveBeenCalledWith("add_unit", { propertyId: 1, label: "Flat C", specs: NO_SPECS });
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("arriving with a property id that no longer exists shows the plain page without an error", async () => {
+  renderProperties([[MIGRATED]], {}, { openPropertyId: 99 });
+  expect(await screen.findByText("Needs review")).not.toBeNull();
+
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Fix address" }));
+  expect(screen.getByRole("dialog", { name: "Edit address" })).not.toBeNull();
+});
+
+test("+ Add property still opens Add property after arriving with a property id", async () => {
+  const call = renderProperties([[HAIFA, MIGRATED]], {}, { openPropertyId: 2 });
+  await screen.findByRole("dialog", { name: "Edit address" });
+  fireEvent.keyDown(window, { key: "Escape" });
+
+  call.requestOpen(1);
+  expect(await screen.findByRole("dialog", { name: "Add property" })).not.toBeNull();
 });

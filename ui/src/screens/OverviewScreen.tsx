@@ -2,11 +2,12 @@ import { useEffect, useState, type ReactNode } from "react";
 import { errorMessage, type AttentionItemDto, type OverviewSummaryDto } from "../ipc/contract";
 import type { Call } from "../ipc/invoke";
 import { formatMinor } from "./money";
-import type { Page } from "./Sidebar";
+
+export type OpenTarget = { page: "Leases"; leaseId: number } | { page: "Properties"; propertyId: number };
 
 interface OverviewScreenProps {
   call: Call;
-  onNavigate: (page: Page) => void;
+  onOpen: (target: OpenTarget) => void;
 }
 
 type Tone = "warn" | "danger" | "info";
@@ -16,7 +17,7 @@ interface AttentionView {
   tone: Tone;
   title: string;
   detail: string;
-  opens: Page;
+  target: OpenTarget;
 }
 
 function plural(count: number, one: string, many: string): string {
@@ -35,19 +36,20 @@ function attentionView(item: AttentionItemDto): AttentionView {
       tone: "warn",
       title: "Address needs review",
       detail: [item.addressLabel, tenants].filter(Boolean).join(" · "),
-      opens: "Properties",
+      target: { page: "Properties", propertyId: item.propertyId },
     };
   }
   const where = `${item.addressLabel} — ${item.unitLabel}`;
   const detail = [where, tenants].filter(Boolean).join(" · ");
   const key = `${item.kind}-${item.leaseId}`;
+  const target: OpenTarget = { page: "Leases", leaseId: item.leaseId };
   switch (item.kind) {
     case "holdover":
-      return { key, tone: "danger", title: "Holdover — lease has ended", detail, opens: "Leases" };
+      return { key, tone: "danger", title: "Holdover — lease has ended", detail, target };
     case "draftToSign":
-      return { key, tone: "info", title: "Draft waiting to be signed", detail, opens: "Leases" };
+      return { key, tone: "info", title: "Draft waiting to be signed", detail, target };
     case "endingSoon":
-      return { key, tone: "warn", title: endingTitle(item.daysLeft), detail, opens: "Leases" };
+      return { key, tone: "warn", title: endingTitle(item.daysLeft), detail, target };
   }
 }
 
@@ -85,7 +87,7 @@ function OccupancyBar({ occupied, total }: { occupied: number; total: number }) 
   );
 }
 
-export function OverviewScreen({ call, onNavigate }: OverviewScreenProps) {
+export function OverviewScreen({ call, onOpen }: OverviewScreenProps) {
   const [summary, setSummary] = useState<OverviewSummaryDto | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -144,7 +146,7 @@ export function OverviewScreen({ call, onNavigate }: OverviewScreenProps) {
               <li key={item.key} className={`overview-tone-${item.tone}`}>
                 <strong>{item.title}</strong>
                 <span>{item.detail}</span>
-                <button type="button" onClick={() => onNavigate(item.opens)}>
+                <button type="button" onClick={() => onOpen(item.target)}>
                   Open →
                 </button>
               </li>

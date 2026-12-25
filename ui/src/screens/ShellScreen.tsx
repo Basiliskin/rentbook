@@ -6,7 +6,7 @@ import { BackupScreen, type BackupActions, type BackupFailure, type BackupTask, 
 import { DocumentsScreen } from "./DocumentsScreen";
 import { ExpensesScreen } from "./ExpensesScreen";
 import { LeasesScreen } from "./LeasesScreen";
-import { OverviewScreen } from "./OverviewScreen";
+import { OverviewScreen, type OpenTarget } from "./OverviewScreen";
 import { PageHeader } from "./PageHeader";
 import { PropertiesScreen } from "./PropertiesScreen";
 import { restoreFailureMessage } from "./RestoreForm";
@@ -36,6 +36,7 @@ export function ShellScreen({ call, callRaw, activationWarning, onLocked }: Shel
   const [page, setPage] = useState<Page>("Overview");
   const [error, setError] = useState<string | null>(null);
   const [openRequest, setOpenRequest] = useState(0);
+  const [openTarget, setOpenTarget] = useState<OpenTarget | null>(null);
   const [exportStatus, setExportStatus] = useState<ExportStatus>({ kind: "idle" });
   const [backupTask, setBackupTask] = useState<BackupTask | null>(null);
   const [backupFailure, setBackupFailure] = useState<BackupFailure | null>(null);
@@ -45,7 +46,17 @@ export function ShellScreen({ call, callRaw, activationWarning, onLocked }: Shel
   const navigate = (next: Page) => {
     setPage(next);
     setOpenRequest(0);
+    setOpenTarget(null);
   };
+
+  const openRecord = (target: OpenTarget) => {
+    setPage(target.page);
+    setOpenRequest(0);
+    setOpenTarget(target);
+  };
+
+  const openLeaseId = openTarget?.page === "Leases" ? openTarget.leaseId : undefined;
+  const openPropertyId = openTarget?.page === "Properties" ? openTarget.propertyId : undefined;
 
   const actionLabel = PAGE_ACTIONS[page];
   const action = actionLabel
@@ -160,10 +171,19 @@ export function ShellScreen({ call, callRaw, activationWarning, onLocked }: Shel
             {error}
           </p>
         )}
-        {page === "Overview" && <OverviewScreen call={call} onNavigate={navigate} />}
-        {page === "Properties" && <PropertiesScreen call={call} callRaw={callRaw} openRequest={openRequest} />}
+        {page === "Overview" && <OverviewScreen call={call} onOpen={openRecord} />}
+        {page === "Properties" && (
+          <PropertiesScreen
+            call={call}
+            callRaw={callRaw}
+            openRequest={openRequest}
+            openPropertyId={openPropertyId}
+          />
+        )}
         {page === "Tenants" && <TenantsScreen call={call} callRaw={callRaw} openRequest={openRequest} />}
-        {page === "Leases" && <LeasesScreen call={call} callRaw={callRaw} openRequest={openRequest} />}
+        {page === "Leases" && (
+          <LeasesScreen call={call} callRaw={callRaw} openRequest={openRequest} openLeaseId={openLeaseId} />
+        )}
         {page === "Arrears" && <ArrearsScreen call={call} />}
         {page === "Expenses" && <ExpensesScreen call={call} callRaw={callRaw} openRequest={openRequest} />}
         {page === "Vendors" && <VendorsScreen call={call} callRaw={callRaw} openRequest={openRequest} />}

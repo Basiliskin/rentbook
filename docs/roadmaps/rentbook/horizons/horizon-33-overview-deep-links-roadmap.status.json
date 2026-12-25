@@ -1,0 +1,64 @@
+{
+  "roadmapFile": "docs/roadmaps/rentbook/horizons/horizon-33-overview-deep-links-roadmap.json",
+  "roadmapTask": "Overview deep-links: Open on an attention item goes straight to the record (lease selected on Leases, or the property's Fix address slide-over on Properties). Cross-page refresh dropped by the user.",
+  "createdAt": "2026-12-25T06:11:59Z",
+  "updatedAt": "2026-12-25T06:19:10Z",
+  "roadmapRevision": 0,
+  "phases": [
+    {
+      "phaseId": "overview-open-goes-to-record",
+      "status": "done",
+      "attempts": 1,
+      "baseRef": "70fb9017cedfefe312684889b810b1c25f8d5f09",
+      "baseDirty": true,
+      "startedAt": "2026-12-25T06:11:59Z",
+      "compensationInvoked": false,
+      "notes": "dirty at start: docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/state.md,docs/roadmaps/rentbook/horizons/horizon-33-overview-deep-links-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-33-overview-deep-links-roadmap.md | changed: ui/src/screens/{Overview,Shell,Leases,Properties}Screen.tsx + their .test.tsx. Overview exports OpenTarget and calls onOpen(target); Shell keeps a one-shot openTarget (cleared in navigate) and passes openLeaseId / openPropertyId; Leases seeds selectedId; Properties seeds the editAddress panel and drops it in reload() when the property is absent. decisions.md lines were written by PLAN (already dirty at start). | after grading: merged duplicate ../ipc/contract import in ShellScreen.test.tsx (reviewer nit); typecheck + ShellScreen tests re-run green.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-25T06:19:10Z",
+      "gateRun": "scripts/check-pins.sh; cargo fmt --all --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; npm --prefix ui run typecheck; npm --prefix ui test; npm --prefix ui run build (all exit 0)",
+      "gradeResult": {
+        "phaseId": "overview-open-goes-to-record",
+        "dimensionScores": [
+          {
+            "dimensionId": "attention-item-target-mapping",
+            "score": 9,
+            "pass": true,
+            "evidence": "OpenTarget union exported; built from item.leaseId/item.propertyId, no default, no cast; test checks exact payload for all four rows and only get_overview_summary called. Not 10: lease kinds checked in one loop."
+          },
+          {
+            "dimensionId": "open-target-is-one-shot",
+            "score": 10,
+            "pass": true,
+            "evidence": "navigate() clears openTarget; props narrowed by page; Shell tests cover both destinations, sidebar round trips for both pages, and a cross-page round trip without leakage."
+          },
+          {
+            "dimensionId": "leases-seeded-selection-and-fallback",
+            "score": 10,
+            "pass": true,
+            "evidence": "useState(openLeaseId ?? null), fallback untouched; tests: non-first lease selected under All with no dialog and later reselection works; missing id selects first with no alert; + Draft lease still opens."
+          },
+          {
+            "dimensionId": "properties-edit-address-on-arrival",
+            "score": 10,
+            "pass": true,
+            "evidence": "Panel seeded from openPropertyId; missing-id cleanup inside reload() after lists resolve; tests: delayed load, Escape + no reopen after an add_unit reload, missing id quiet with Fix address working, openRequest opens Add property."
+          },
+          {
+            "dimensionId": "ui-only-diff-scope",
+            "score": 10,
+            "pass": true,
+            "evidence": "Only the 8 planned screen files changed; nothing under src-tauri, crates, ui/src/ipc or package files; no inline style, router or window.location; invented fixture names."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "openTarget stays in Shell state while the landlord stays on the target page; harmless because pages use it only as a mount seed and navigate() clears it, but a future page reading it in an effect would re-fire.",
+        "sizeChecks": [],
+        "simplerPath": ""
+      }
+    }
+  ]
+}

@@ -242,3 +242,7 @@
 - 2026-12-24 | horizon 32 | Spec defines INV-E1..E4 only; the next free Expenses invariant ids are INV-E5 and INV-E6
 - 2026-12-24 | horizon 32 | store | expenses_expense keeps no foreign keys (vendor_migration.rs pins it, h29 decision); category_id has none either, the core check guards it — see horizon-32 roadmap.md
 - 2026-12-24 | horizon 32 | src-tauri | a category id above i64::MAX is refused as Storage, not Validation (store id_to_sql, same for every id) [crates/rentbook-store/src/mapping/mod.rs:58] → later category — see horizon-32 roadmap.md
+- 2026-12-25 | horizon 33 | AttentionItemDto already carries leaseId (holdover/endingSoon/draftToSign) and propertyId (addressNeedsReview); OverviewScreen drops them, keeping only opens: Page
+- 2026-12-25 | horizon 33 | ShellScreen mounts pages conditionally, so every page switch remounts it: page state (Leases filter 'All', selectedId, panels) resets and list_* data reloads from Rust
+- 2026-12-25 | horizon 33 | LeasesScreen selects shown.find(selectedId) ?? shown[0]; PropertiesScreen PanelContent returns null until the property loads — both give a quiet fallback for a missing id
+- 2026-12-25 | horizon 33 | The Properties slide-over is titled 'Edit address'; the card button reads 'Fix address' only when address.needsReview, else 'Edit'

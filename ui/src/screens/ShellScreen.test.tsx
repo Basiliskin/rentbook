@@ -3,12 +3,14 @@ import { afterEach, expect, test, vi } from "vitest";
 import type {
   ArrearsViewDto,
   BrowseDocumentsDto,
+  CommandName,
   ExpensesYearDto,
   ExportVaultDto,
   OverviewSummaryDto,
 } from "../ipc/contract";
 import type { Call, RawCall } from "../ipc/invoke";
 import { ShellScreen } from "./ShellScreen";
+import { fakeCall, lease, PROPERTY } from "./leaseFixture";
 
 afterEach(cleanup);
 
@@ -163,6 +165,81 @@ test("Open on an attention item switches to its page", async () => {
 
   expectActivePage("Leases");
   expect(await screenHeading("Leases")).not.toBeNull();
+});
+
+const REVIEW_PROPERTY = {
+  ...PROPERTY,
+  id: 4,
+  units: [],
+  address: { ...PROPERTY.address, street: "Invented Mill Lane", needsReview: true },
+};
+
+const DEEP_LINK_ANSWERS: Record<string, unknown> = {
+  get_overview_summary: {
+    ...SUMMARY,
+    attention: [
+      ...SUMMARY.attention,
+      { kind: "addressNeedsReview", propertyId: 4, addressLabel: "Invented Mill Lane 1, Haifa", tenantNames: [] },
+    ],
+  },
+  list_properties: [PROPERTY, REVIEW_PROPERTY],
+};
+
+function renderDeepLinkShell() {
+  const leases = fakeCall([[lease({ id: 1 }), lease({ id: 3, unitId: 11 })]]);
+  const call = vi.fn((command: CommandName, args?: unknown) =>
+    command in DEEP_LINK_ANSWERS ? Promise.resolve(DEEP_LINK_ANSWERS[command]) : leases(command, args),
+  );
+  render(<ShellScreen call={call as unknown as Call} callRaw={vi.fn()} activationWarning={null} onLocked={vi.fn()} />);
+}
+
+const openOn = async (title: string) => {
+  const row = (await screen.findByText(title)).closest("li") as HTMLElement;
+  fireEvent.click(within(row).getByRole("button", { name: /Open/ }));
+};
+const leaseButton = (id: number) =>
+  within(screen.getByRole("list", { name: "Leases" })).getByRole("button", { name: `Lease ${id}` });
+
+test("Open on a lease item lands on Leases with that lease selected, and the sidebar forgets it", async () => {
+  renderDeepLinkShell();
+  await openOn("Draft waiting to be signed");
+
+  expectActivePage("Leases");
+  expect(await screen.findByRole("article", { name: "Lease 3" })).not.toBeNull();
+  expect(leaseButton(3).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.queryByRole("dialog")).toBeNull();
+
+  fireEvent.click(navButton("Tenants"));
+  fireEvent.click(navButton("Leases"));
+  expect(await screen.findByRole("article", { name: "Lease 1" })).not.toBeNull();
+  expect(leaseButton(3).getAttribute("aria-pressed")).toBe("false");
+});
+
+test("Open on an address item lands on Properties with its Edit address panel, and the sidebar forgets it", async () => {
+  renderDeepLinkShell();
+  await openOn("Address needs review");
+
+  expectActivePage("Properties");
+  const dialog = await screen.findByRole("dialog", { name: "Edit address" });
+  expect((within(dialog).getByLabelText("Street") as HTMLInputElement).value).toBe("Invented Mill Lane");
+
+  fireEvent.keyDown(window, { key: "Escape" });
+  fireEvent.click(navButton("Tenants"));
+  fireEvent.click(navButton("Properties"));
+  await screen.findByText("Needs review");
+  expect(screen.queryByRole("dialog")).toBeNull();
+});
+
+test("after an Open landing, the sidebar shows Properties and Leases in their default state", async () => {
+  renderDeepLinkShell();
+  await openOn("Address needs review");
+  await screen.findByRole("dialog", { name: "Edit address" });
+
+  fireEvent.click(navButton("Leases"));
+  expect(await screen.findByRole("article", { name: "Lease 1" })).not.toBeNull();
+  fireEvent.click(navButton("Properties"));
+  await screen.findByText("Needs review");
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 test("the Tenants nav item switches to the Tenants page", async () => {

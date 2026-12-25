@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, expect, test, vi } from "vitest";
 import type { AttentionItemDto, OverviewSummaryDto } from "../ipc/contract";
 import type { Call } from "../ipc/invoke";
-import { OverviewScreen } from "./OverviewScreen";
+import { OverviewScreen, type OpenTarget } from "./OverviewScreen";
 
 afterEach(cleanup);
 
@@ -54,9 +54,9 @@ function renderOverview(answer: () => Promise<unknown>) {
   const call = vi.fn((command: string) =>
     command === "get_overview_summary" ? answer() : Promise.reject(new Error(command)),
   );
-  const onNavigate = vi.fn();
-  render(<OverviewScreen call={call as unknown as Call} onNavigate={onNavigate} />);
-  return { call, onNavigate };
+  const onOpen = vi.fn();
+  render(<OverviewScreen call={call as unknown as Call} onOpen={onOpen} />);
+  return { call, onOpen };
 }
 
 const kpi = (label: string) => screen.getByText(label).closest(".overview-kpi") as HTMLElement;
@@ -118,20 +118,20 @@ test("days left are shown as the summary gives them, including zero and one", as
   expect(screen.queryByText(/NaN|undefined/)).toBeNull();
 });
 
-test("Open goes to Properties for an address and to Leases for every lease item, and changes nothing", async () => {
-  const { call, onNavigate } = renderOverview(() => Promise.resolve(summary()));
+test("Open names the record: the property for an address, the lease for every lease item, and changes nothing", async () => {
+  const { call, onOpen } = renderOverview(() => Promise.resolve(summary()));
   await screen.findByText("Needs your attention");
 
-  const expected: [string, string][] = [
-    ["Address needs review", "Properties"],
-    ["Holdover — lease has ended", "Leases"],
-    ["Ends in 17 days", "Leases"],
-    ["Draft waiting to be signed", "Leases"],
+  const expected: [string, OpenTarget][] = [
+    ["Address needs review", { page: "Properties", propertyId: 4 }],
+    ["Holdover — lease has ended", { page: "Leases", leaseId: 11 }],
+    ["Ends in 17 days", { page: "Leases", leaseId: 12 }],
+    ["Draft waiting to be signed", { page: "Leases", leaseId: 13 }],
   ];
-  for (const [title, page] of expected) {
-    onNavigate.mockClear();
+  for (const [title, target] of expected) {
+    onOpen.mockClear();
     fireEvent.click(within(attentionRow(title)).getByRole("button", { name: /Open/ }));
-    expect(onNavigate).toHaveBeenCalledExactlyOnceWith(page);
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith(target);
   }
   expect(call.mock.calls.map(([command]) => command)).toEqual(["get_overview_summary"]);
 });

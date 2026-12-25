@@ -9,21 +9,25 @@ import { toMinorUnits } from "./money";
 
 afterEach(cleanup);
 
-function WithDraftAction({ call }: { call: Call }) {
+function WithDraftAction({ call, openLeaseId }: { call: Call; openLeaseId?: number }) {
   const [openRequest, setOpenRequest] = useState(0);
   return (
     <>
       <button type="button" onClick={() => setOpenRequest((count) => count + 1)}>
         + Draft lease
       </button>
-      <LeasesScreen call={call} callRaw={noRawCall} openRequest={openRequest} />
+      <LeasesScreen call={call} callRaw={noRawCall} openRequest={openRequest} openLeaseId={openLeaseId} />
     </>
   );
 }
 
-function renderLeases(lists: LeaseRowDto[][], answers: Partial<Record<CommandName, Answer>> = {}) {
+function renderLeases(
+  lists: LeaseRowDto[][],
+  answers: Partial<Record<CommandName, Answer>> = {},
+  openLeaseId?: number,
+) {
   const call = fakeCall(lists, answers);
-  render(<WithDraftAction call={call as unknown as Call} />);
+  render(<WithDraftAction call={call as unknown as Call} openLeaseId={openLeaseId} />);
   return call;
 }
 
@@ -589,4 +593,35 @@ test("a lease's next step explains itself: sign a draft, set tracking start befo
   expect(within(held).getByText(/starts tracking this lease/)).not.toBeNull();
   expect(within(held).getByRole("button", { name: "Set tracking start for lease 2" })).not.toBeNull();
   expect(within(held).getByRole("button", { name: "Sign lease 2" }).textContent).toBe("Sign");
+});
+
+const listButton = (id: number) => screen.getByRole("button", { name: `Lease ${id}` });
+
+test("arriving with a lease id selects that lease under All and opens no panel", async () => {
+  renderLeases([EVERY_STATUS], {}, 4);
+
+  expect(await screen.findByRole("article", { name: "Lease 4" })).not.toBeNull();
+  expect(listButton(4).getAttribute("aria-pressed")).toBe("true");
+  expect(listButton(1).getAttribute("aria-pressed")).toBe("false");
+  expect(chip("All").getAttribute("aria-pressed")).toBe("true");
+  expect(screen.queryByRole("dialog")).toBeNull();
+
+  fireEvent.click(listButton(2));
+  expect(await screen.findByRole("article", { name: "Lease 2" })).not.toBeNull();
+  expect(listButton(4).getAttribute("aria-pressed")).toBe("false");
+});
+
+test("arriving with a lease id that no longer exists selects the first lease without an error", async () => {
+  renderLeases([EVERY_STATUS], {}, 99);
+
+  expect(await screen.findByRole("article", { name: "Lease 1" })).not.toBeNull();
+  expect(listButton(1).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+test("+ Draft lease still opens the draft panel after arriving with a lease id", async () => {
+  renderLeases([EVERY_STATUS], {}, 4);
+  await screen.findByRole("article", { name: "Lease 4" });
+
+  expect(await openDraft()).not.toBeNull();
 });

@@ -22,6 +22,7 @@ interface PropertiesScreenProps {
   call: Call;
   callRaw: RawCall;
   openRequest?: number;
+  openPropertyId?: number;
 }
 
 type Panel =
@@ -51,10 +52,12 @@ function refusalText(failure: unknown): string {
   return REFUSALS[errorKind(failure)] ?? errorMessage(failure);
 }
 
-export function PropertiesScreen({ call, callRaw, openRequest = 0 }: PropertiesScreenProps) {
+export function PropertiesScreen({ call, callRaw, openRequest = 0, openPropertyId }: PropertiesScreenProps) {
   const [records, setRecords] = useState<Records | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [panel, setPanel] = useState<Panel | null>(null);
+  const [panel, setPanel] = useState<Panel | null>(
+    openPropertyId != null ? { kind: "editAddress", propertyId: openPropertyId } : null,
+  );
   const [refusal, setRefusal] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -65,6 +68,11 @@ export function PropertiesScreen({ call, callRaw, openRequest = 0 }: PropertiesS
       call("list_leases"),
     ]);
     setRecords({ properties, tenants, leases });
+    setPanel((current) =>
+      current?.kind === "editAddress" && !properties.some((property) => property.id === current.propertyId)
+        ? null
+        : current,
+    );
   }, [call]);
 
   useEffect(() => {

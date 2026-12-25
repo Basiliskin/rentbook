@@ -28,6 +28,7 @@ interface LeasesScreenProps {
   call: Call;
   callRaw: RawCall;
   openRequest?: number;
+  openLeaseId?: number;
 }
 
 interface Records {
@@ -107,7 +108,7 @@ function tenantList(tenants: TenantDto[], tenantIds: number[]): string[] {
   return tenantIds.map((id) => tenants.find((tenant) => tenant.id === id)?.displayName ?? `Tenant ${id}`);
 }
 
-export function LeasesScreen({ call, callRaw, openRequest = 0 }: LeasesScreenProps) {
+export function LeasesScreen({ call, callRaw, openRequest = 0, openLeaseId }: LeasesScreenProps) {
   const [records, setRecords] = useState<Records | null>(null);
   const [filter, setFilter] = useState<Filter>("All");
   const [cancellingId, setCancellingId] = useState<number | null>(null);
@@ -116,7 +117,7 @@ export function LeasesScreen({ call, callRaw, openRequest = 0 }: LeasesScreenPro
   const [panel, setPanel] = useState<Panel | null>(null);
   const [panelRefusal, setPanelRefusal] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [selectedId, setSelectedId] = useState<number | null>(openLeaseId ?? null);
   const [version, setVersion] = useState(0);
 
   const reload = useCallback(async () => {

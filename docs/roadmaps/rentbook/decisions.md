@@ -230,3 +230,6 @@
 - 2026-12-24 | horizon 32 | Expense categories are rows in a store table expenses_category (id, seed_key, name); an Expense refers to its category by id; no SQLite UNIQUE/NOCASE index on name — user-confirmed
 - 2026-12-24 | horizon 32 | INV-E5: a category an Expense uses, or a built-in one, is never deleted. INV-E6: category names are trimmed, ≤255 chars, unique ignoring case (Rust Unicode to_lowercase); DuplicateCategoryName maps to Domain
 - 2026-12-24 | horizon 32 | Password change asks for the current password and the new one twice (plain password fields, as RecoveryScreen; not SecretFields); the session stays Unlocked; recovery words unchanged — user-confirmed
+- 2026-12-25 | horizon 33 | Cross-page refresh is dropped: ShellScreen mounts one page at a time, so a page switch reloads from Rust; h20 (only Arrears reloads after a write-off) stays — user-confirmed
+- 2026-12-25 | horizon 33 | Overview Open goes to the record: lease items open Leases with that lease selected; AddressNeedsReview opens its Edit address slide-over; a missing record falls back quietly; no highlight — user-confirmed
+- 2026-12-25 | horizon 33 | Extends h13: ShellScreen may pass a one-time, id-bearing open target to the page it mounts (cleared by navigate); the page still owns its selection and slide-over state; no router or central controller

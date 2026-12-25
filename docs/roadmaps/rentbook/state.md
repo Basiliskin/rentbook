@@ -66,3 +66,5 @@
 - 2026-12-20 | horizon 31 | completed — 5 phases, 0 amendments, 0 overrides: DepositAccount with Hold and Hold reversal (INV-B6, B15–B20), migration 0014, 3 commands, lease-page Deposit panel
 - 2026-12-24 | horizon 32 | planned | Settings: password change + Expense categories as stored records (migration 0015, INV-E5/E6, 5 commands): 6 phases, gate pass (4 major healed, 1 phase split by user) — see horizon-32 roadmap.md
 - 2026-12-25 | horizon 32 | completed — 6 phases, 1 amendment, 0 overrides: Expense categories as stored records (migration 0015, INV-E5/E6), category commands, Settings page with password change and Expense categories section
+- 2026-12-25 | horizon 33 | planned | Overview Open goes to the record (lease selected on Leases; Edit address slide-over on Properties), UI only: 1 phase, gate pass (0 blockers, 0 majors)
+- 2026-12-25 | horizon 33 | completed | 1 phase — Overview Open goes to the record (lease selected / Edit address slide-over)
