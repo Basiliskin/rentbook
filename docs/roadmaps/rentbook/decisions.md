@@ -240,3 +240,6 @@
 - 2026-12-25 | horizon 34 | INV-L19: noticeDays ≥ 1 and Notice Deadline = term end − noticeDays, on or after term start; refused as Validation at save, not re-checked on restore
 - 2026-12-25 | horizon 34 | A holdover shows Ending soon on the Leases list but only Holdover on Overview (never twice there) — deliberate, user-confirmed
 - 2026-12-25 | horizon 34 | rethink-redirected: 3-phase cut left notice unsettable; kept 5 phases, deferred only the draft-form date-maths move — user chose simplerPath
+- 2026-12-25 | horizon 35 | Suggested term end = day before the same date N months later; a missing day rolls to the 1st of the next month first (31 Aug + 6 → 28 Feb), as h15 renewals; saved leases keep their dates
+- 2026-12-25 | horizon 35 | Term remaining is computed in Rust on LeaseRowDto: Draft/Signed/Active (holdover 'term over'), null for Ended/Cancelled; wording unchanged
+- 2026-12-25 | horizon 35 | suggest_draft_term (command 74), called on each draft start change, is the one source of draft defaults (ends, due day, started already, starts today, tracking start); today from LocalDateClock

@@ -83,7 +83,7 @@
 - 2026-12-18 | horizon 28 | Should the Vendors page's year list always include today's year (as list_expenses does), or only the years in which that vendor has expenses? — see horizon-28 roadmap.md — resolved by decision 2026-12-18
 - 2026-12-18 | horizon 28 | How should an Expense row label a vendor that has since been hidden: plain name, or name plus a 'hidden' marker? The name must come from Rust either way. — see horizon-28 roadmap.md — see horizon-28 roadmap.md
 - 2026-12-18 | horizon 28 | Does edit_expense need the stored vendorId to apply INV-E4? Keeping a hidden vendor already on the expense is allowed, but switching to a hidden vendor is refused. — see horizon-28 — see horizon-28 roadmap.md
-- 2026-12-25 | horizon 34 | After h34's notice field, which DraftLeaseForm state still depends on localToday/termEnd? — see next-horizon-brief.md
-- 2026-12-25 | horizon 34 | Is month-end/Feb 29 'roll to the 1st then −1 day' acceptable vs JS termEnd (2026-01-31+1m → 03-02)? Any saved drafts depend on it? — see next-horizon-brief.md
-- 2026-12-25 | horizon 34 | Holdover term remaining: 'term over' or nothing? Do Ended/Cancelled carry termRemaining? — see next-horizon-brief.md
-- 2026-12-25 | horizon 34 | Do UI tests break when draft-form defaults arrive async from a command? — see next-horizon-brief.md
+- 2026-12-25 | horizon 34 | After h34's notice field, which DraftLeaseForm state still depends on localToday/termEnd? — see next-horizon-brief.md — resolved by decision 2026-12-25
+- 2026-12-25 | horizon 34 | Is month-end/Feb 29 'roll to the 1st then −1 day' acceptable vs JS termEnd (2026-01-31+1m → 03-02)? Any saved drafts depend on it? — see next-horizon-brief.md — resolved by decision 2026-12-25
+- 2026-12-25 | horizon 34 | Holdover term remaining: 'term over' or nothing? Do Ended/Cancelled carry termRemaining? — see next-horizon-brief.md — resolved by decision 2026-12-25
+- 2026-12-25 | horizon 34 | Do UI tests break when draft-form defaults arrive async from a command? — see next-horizon-brief.md — resolved by decision 2026-12-25

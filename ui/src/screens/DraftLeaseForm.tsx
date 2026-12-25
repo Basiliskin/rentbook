@@ -1,5 +1,5 @@
-import { useId, useState, type FormEvent, type ReactNode } from "react";
-import type { DraftLeaseTerms, PropertyDto, TenantDto } from "../ipc/contract";
+import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import type { DraftLeaseTerms, DraftTermSuggestionDto, PropertyDto, TenantDto } from "../ipc/contract";
 import { formatAddress } from "./address";
 import { formatDay } from "./leaseDisplay";
 import { toMinorUnits } from "./money";
@@ -12,8 +12,8 @@ interface DraftLeaseFormProps {
   tenants: TenantDto[];
   /** The installation currency, shown next to amounts when known. */
   currency?: string;
-  /** Today as ISO `YYYY-MM-DD`; a lease starting before it is asked where things stood. */
-  today?: string;
+  /** Asks Rust for the defaults a start date brings: term ends, due day and where records begin. */
+  suggest: (start: string) => Promise<DraftTermSuggestionDto>;
   busy: boolean;
   onInvalid: (message: string) => void;
   onSubmit: (terms: DraftLeaseTerms) => void;
@@ -22,31 +22,25 @@ interface DraftLeaseFormProps {
 
 type RecordsFrom = "thisMonth" | "leaseStart";
 
-const pad = (n: number) => String(n).padStart(2, "0");
+type NoSuggestion = "none" | "pending" | "failed";
 
-export function localToday(): string {
-  const now = new Date();
-  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-}
+const TERMS = [
+  ["endSixMonths", "6 months"],
+  ["endOneYear", "1 year"],
+  ["endTwoYears", "2 years"],
+] as const;
 
-/** The day before the same date `months` later: a 12-month lease from 1 Jun 2026 ends 31 May 2027. */
-export function termEnd(start: string, months: number): string {
-  const [year, month, day] = start.split("-").map(Number);
-  const end = new Date(year, month - 1 + months, day - 1);
-  return `${end.getFullYear()}-${pad(end.getMonth() + 1)}-${pad(end.getDate())}`;
-}
-
-const TERMS: [number, string][] = [
-  [6, "6 months"],
-  [12, "1 year"],
-  [24, "2 years"],
-];
+const NO_SUGGESTION: Record<NoSuggestion, string> = {
+  none: "Choose a start date.",
+  pending: "Rentbook is still working out the dates for this start. Save again in a moment.",
+  failed: "Rentbook could not work out the dates for this start. Try again, or choose another start date.",
+};
 
 export function DraftLeaseForm({
   properties,
   tenants,
   currency,
-  today = localToday(),
+  suggest,
   busy,
   onInvalid,
   onSubmit,
@@ -56,27 +50,38 @@ export function DraftLeaseForm({
   const [tenantIds, setTenantIds] = useState<number[]>([]);
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
-  const [endChosen, setEndChosen] = useState(false);
   const [rent, setRent] = useState("");
   const [dueDay, setDueDay] = useState("1");
-  const [dueDayChosen, setDueDayChosen] = useState(false);
   const [deposit, setDeposit] = useState("");
   const [notice, setNotice] = useState("");
   const [recordsFrom, setRecordsFrom] = useState<RecordsFrom>("thisMonth");
   const [balance, setBalance] = useState(ALL_SQUARE);
+  const [suggestionState, setSuggestionState] = useState<NoSuggestion | DraftTermSuggestionDto>("none");
+  // Refs, not state: an answer arriving late must see what was chosen since it was asked for.
+  const latestRequest = useRef(0);
+  const endChosen = useRef(false);
+  const dueDayChosen = useRef(false);
   const recordsName = useId();
 
-  const startedAlready = start !== "" && start < today;
-  const firstOfThisMonth = `${today.slice(0, 8)}01`;
-  const thisMonthStart = start > firstOfThisMonth ? start : firstOfThisMonth;
-  const trackingStart = recordsFrom === "leaseStart" ? start : thisMonthStart;
+  const suggestion = typeof suggestionState === "object" ? suggestionState : null;
+  const trackingStartDefault = suggestion?.startedAlready ? suggestion.trackingStartDefault : null;
+  const trackingStart = recordsFrom === "leaseStart" ? start : trackingStartDefault;
   const rentMinor = toMinorUnits(rent);
 
-  const chooseStart = (value: string) => {
+  const chooseStart = async (value: string) => {
+    const request = ++latestRequest.current;
     setStart(value);
+    setSuggestionState(value ? "pending" : "none");
     if (!value) return;
-    if (!endChosen) setEnd(termEnd(value, 12));
-    if (!dueDayChosen) setDueDay(String(Math.min(28, Number(value.slice(8)))));
+    const answer = await suggest(value).catch(() => null);
+    if (request !== latestRequest.current) return;
+    if (!answer || (answer.startedAlready && !answer.trackingStartDefault)) {
+      setSuggestionState("failed");
+      return;
+    }
+    setSuggestionState(answer);
+    if (!endChosen.current) setEnd(answer.endOneYear);
+    if (!dueDayChosen.current) setDueDay(String(answer.dueDayDefault));
   };
 
   const submit = (event: FormEvent) => {
@@ -95,6 +100,10 @@ export function DraftLeaseForm({
       onInvalid(NOTICE_DAYS_HINT);
       return;
     }
+    if (typeof suggestionState === "string") {
+      onInvalid(NO_SUGGESTION[suggestionState]);
+      return;
+    }
     const terms: DraftLeaseTerms = {
       unitId: Number(unitId),
       tenantIds,
@@ -105,7 +114,7 @@ export function DraftLeaseForm({
       deposit: depositMinor,
     };
     if (noticeDays !== null) terms.noticeDays = noticeDays;
-    if (startedAlready) {
+    if (trackingStart && suggestionState.startedAlready) {
       const openingBalance = openingBalanceMinor(balance);
       if (openingBalance === null) {
         onInvalid(OPENING_BALANCE_HINT);
@@ -120,7 +129,7 @@ export function DraftLeaseForm({
   const recordOptions: [RecordsFrom, string, string][] = [
     [
       "thisMonth",
-      `From ${formatDay(thisMonthStart)}`,
+      `From ${trackingStartDefault ? formatDay(trackingStartDefault) : ""}`,
       "Easiest. Tell Rentbook where the money stood on that day; it bills from there.",
     ],
     [
@@ -158,7 +167,7 @@ export function DraftLeaseForm({
       <Section number={2} title="Term">
         <div className="form-row">
           <Field label="Start date">
-            {(id) => <input id={id} type="date" value={start} onChange={(event) => chooseStart(event.target.value)} />}
+            {(id) => <input id={id} type="date" value={start} onChange={(event) => void chooseStart(event.target.value)} />}
           </Field>
           <Field label="End date">
             {(id) => (
@@ -167,7 +176,7 @@ export function DraftLeaseForm({
                 type="date"
                 value={end}
                 onChange={(event) => {
-                  setEndChosen(true);
+                  endChosen.current = true;
                   setEnd(event.target.value);
                 }}
               />
@@ -175,14 +184,15 @@ export function DraftLeaseForm({
           </Field>
         </div>
         <div className="form-shortcuts" role="group" aria-label="Term shortcuts">
-          {TERMS.map(([months, label]) => (
+          {TERMS.map(([term, label]) => (
             <button
-              key={months}
+              key={term}
               type="button"
-              disabled={!start}
+              disabled={!suggestion}
               onClick={() => {
-                setEndChosen(true);
-                setEnd(termEnd(start, months));
+                if (!suggestion) return;
+                endChosen.current = true;
+                setEnd(suggestion[term]);
               }}
             >
               {label}
@@ -210,7 +220,7 @@ export function DraftLeaseForm({
                 max={28}
                 value={dueDay}
                 onChange={(event) => {
-                  setDueDayChosen(true);
+                  dueDayChosen.current = true;
                   setDueDay(event.target.value);
                 }}
               />
@@ -233,7 +243,17 @@ export function DraftLeaseForm({
         )}
       </Section>
 
-      {startedAlready ? (
+      {suggestionState === "failed" && (
+        <div>
+          <p className="form-note" role="status">
+            {NO_SUGGESTION.failed}
+          </p>
+          <button type="button" className="btn-secondary btn-small" onClick={() => void chooseStart(start)}>
+            Try again
+          </button>
+        </div>
+      )}
+      {trackingStart && suggestion?.startedAlready ? (
         <Section number={4} title="Before Rentbook">
           <p className="form-lead">
             This lease started on {formatDay(start)}, before today, so Rentbook needs to know where things stood.
@@ -258,10 +278,10 @@ export function DraftLeaseForm({
           <OpeningBalanceFields asOf={formatDay(trackingStart)} currency={currency} values={balance} onChange={setBalance} />
         </Section>
       ) : (
-        start && (
+        suggestion && (
           <p className="form-note">
-            Starts {start === today ? "today" : "in the future"}: billing begins on {formatDay(start)}. Nothing else to
-            set up.
+            Starts {suggestion.startsToday ? "today" : "in the future"}: billing begins on {formatDay(start)}. Nothing
+            else to set up.
           </p>
         )
       )}

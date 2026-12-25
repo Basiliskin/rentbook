@@ -1,4 +1,4 @@
-import type { LeaseDisplayStatus, LeaseRowDto, PropertyDto, TenantDto } from "../ipc/contract";
+import type { LeaseDisplayStatus, LeaseRowDto, PropertyDto, TenantDto, TermRemaining } from "../ipc/contract";
 import { formatAddress } from "./address";
 
 export type UnitStatus = "Active" | "Holdover" | "Signed" | "Draft" | "Vacant";
@@ -52,13 +52,16 @@ export function formatDay(iso: string): string {
   return `${day} ${MONTHS[month - 1]} ${year}`;
 }
 
-/** Says where today sits in a lease term: "starts 1 Jun 2026", "5 months left", "ends this month" or "term over". */
-export function termRemaining(start: string, end: string, today: Date): string {
-  const todayIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
-  if (todayIso < start) return `starts ${formatDay(start)}`;
-  if (todayIso > end) return "term over";
-  const [endYear, endMonth] = end.split("-").map(Number);
-  const months = (endYear - today.getFullYear()) * 12 + (endMonth - 1 - today.getMonth());
-  if (months === 0) return "ends this month";
-  return months === 1 ? "1 month left" : `${months} months left`;
+/** Words a term remaining: "starts 1 Jun 2026", "5 months left", "ends this month" or "term over". */
+export function termLeftText(value: TermRemaining): string {
+  switch (value.kind) {
+    case "startsOn":
+      return `starts ${formatDay(value.start)}`;
+    case "monthsLeft":
+      return value.months === 1 ? "1 month left" : `${value.months} months left`;
+    case "endsThisMonth":
+      return "ends this month";
+    case "termOver":
+      return "term over";
+  }
 }

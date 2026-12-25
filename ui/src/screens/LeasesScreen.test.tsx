@@ -1,10 +1,21 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, expect, test, vi } from "vitest";
-import type { CommandName, LeaseRowDto } from "../ipc/contract";
+import type { CommandName, DraftTermSuggestionDto, LeaseRowDto } from "../ipc/contract";
 import type { Call } from "../ipc/invoke";
 import { LeasesScreen } from "./LeasesScreen";
-import { type Answer, callsOf, chooseTenant, fakeCall, lease, listedLeaseIds, noRawCall, openLease } from "./leaseFixture";
+import {
+  type Answer,
+  callsOf,
+  chooseTenant,
+  fakeCall,
+  FUTURE_TERM,
+  lease,
+  listedLeaseIds,
+  noRawCall,
+  openLease,
+  suggestByStart,
+} from "./leaseFixture";
 import { toMinorUnits } from "./money";
 
 afterEach(cleanup);
@@ -53,7 +64,27 @@ async function fillDraft(rent: string) {
   type(within(form).getByLabelText("Monthly rent"), rent);
   type(within(form).getByLabelText("Due day of the month"), "5");
   type(within(form).getByLabelText("Deposit"), "9000");
+  await within(form).findByText(/billing begins on 1 Jun 2030/);
   return form;
+}
+
+const MARCH_TERM: DraftTermSuggestionDto = {
+  ...FUTURE_TERM,
+  endSixMonths: "2030-09-14",
+  endOneYear: "2031-03-14",
+  endTwoYears: "2032-03-14",
+  dueDayDefault: 15,
+};
+
+const valueOf = (form: HTMLElement, label: string) => (within(form).getByLabelText(label) as HTMLInputElement).value;
+
+/** Answers suggest_draft_term only when the test settles that start's request. */
+function heldSuggestions() {
+  const waiting = new Map<string, (term: DraftTermSuggestionDto) => void>();
+  const answer: Answer = (args) =>
+    new Promise((resolve) => waiting.set((args as { start: string }).start, resolve));
+  const settle = (start: string, term: DraftTermSuggestionDto) => act(async () => waiting.get(start)!(term));
+  return { answer, settle };
 }
 
 test("lists each lease with its unit, tenants, Rust-given status and a holdover badge", async () => {
@@ -125,16 +156,135 @@ test("the tenant search narrows by name, adds on Enter, and a chosen tenant can 
 });
 
 test("a start date fills in a one-year end and the due day; the shortcuts change the term", async () => {
-  renderLeases([[]]);
+  const call = renderLeases([[]], { suggest_draft_term: suggestByStart({ "2030-03-15": MARCH_TERM }) });
   const form = within(await openDraft()).getByRole("form", { name: "Draft lease" });
   type(within(form).getByLabelText("Start date"), "2030-03-15");
 
-  expect((within(form).getByLabelText("End date") as HTMLInputElement).value).toBe("2031-03-14");
-  expect((within(form).getByLabelText("Due day of the month") as HTMLInputElement).value).toBe("15");
-  fireEvent.click(within(form).getByRole("button", { name: "2 years" }));
-  expect((within(form).getByLabelText("End date") as HTMLInputElement).value).toBe("2032-03-14");
-  expect(within(form).getByText(/Starts in the future: billing begins on 15 Mar 2030/)).not.toBeNull();
+  expect(await within(form).findByText(/Starts in the future: billing begins on 15 Mar 2030/)).not.toBeNull();
+  expect(valueOf(form, "End date")).toBe("2031-03-14");
+  expect(valueOf(form, "Due day of the month")).toBe("15");
+  for (const [shortcut, end] of [
+    ["2 years", "2032-03-14"],
+    ["6 months", "2030-09-14"],
+    ["1 year", "2031-03-14"],
+  ]) {
+    fireEvent.click(within(form).getByRole("button", { name: shortcut }));
+    expect(valueOf(form, "End date")).toBe(end);
+  }
   expect(within(form).queryByText("Before Rentbook")).toBeNull();
+  expect(callsOf(call, "suggest_draft_term")).toHaveLength(1);
+});
+
+test("a lease Rust says starts today is worded so", async () => {
+  renderLeases([[]], { suggest_draft_term: suggestByStart({ "2030-03-15": { ...MARCH_TERM, startsToday: true } }) });
+  const form = within(await openDraft()).getByRole("form", { name: "Draft lease" });
+  type(within(form).getByLabelText("Start date"), "2030-03-15");
+
+  expect(await within(form).findByText(/Starts today: billing begins on 15 Mar 2030/)).not.toBeNull();
+});
+
+test("a slow answer for an earlier start does not overwrite the newer start's", async () => {
+  const { answer, settle } = heldSuggestions();
+  renderLeases([[]], { suggest_draft_term: answer });
+  const form = within(await openDraft()).getByRole("form", { name: "Draft lease" });
+  type(within(form).getByLabelText("Start date"), "2030-03-15");
+  type(within(form).getByLabelText("Start date"), "2030-06-01");
+
+  await settle("2030-06-01", FUTURE_TERM);
+  await settle("2030-03-15", MARCH_TERM);
+  expect(valueOf(form, "End date")).toBe("2031-05-31");
+  expect(valueOf(form, "Due day of the month")).toBe("1");
+});
+
+test("an end and a due day typed before the answer arrives are kept", async () => {
+  const { answer, settle } = heldSuggestions();
+  renderLeases([[]], { suggest_draft_term: answer });
+  const form = within(await openDraft()).getByRole("form", { name: "Draft lease" });
+  type(within(form).getByLabelText("Start date"), "2030-03-15");
+  type(within(form).getByLabelText("End date"), "2030-12-31");
+  type(within(form).getByLabelText("Due day of the month"), "7");
+
+  await settle("2030-03-15", MARCH_TERM);
+  expect(within(form).getByText(/billing begins on 15 Mar 2030/)).not.toBeNull();
+  expect(valueOf(form, "End date")).toBe("2030-12-31");
+  expect(valueOf(form, "Due day of the month")).toBe("7");
+});
+
+test("clearing the start asks nothing and ignores the answer still on its way", async () => {
+  const { answer, settle } = heldSuggestions();
+  const call = renderLeases([[]], { suggest_draft_term: answer });
+  const form = within(await openDraft()).getByRole("form", { name: "Draft lease" });
+  type(within(form).getByLabelText("Start date"), "2030-03-15");
+  type(within(form).getByLabelText("Start date"), "");
+
+  await settle("2030-03-15", MARCH_TERM);
+  expect(callsOf(call, "suggest_draft_term")).toHaveLength(1);
+  expect(valueOf(form, "End date")).toBe("");
+  expect(within(form).queryByText(/billing begins/)).toBeNull();
+});
+
+test("a draft is not sent while the dates for a changed start are still on their way", async () => {
+  const { answer, settle } = heldSuggestions();
+  let asked = 0;
+  const call = renderLeases([[]], {
+    suggest_draft_term: (args) => (asked++ === 0 ? Promise.resolve(FUTURE_TERM) : answer(args)),
+    draft_lease: () => Promise.resolve(1),
+  });
+  const form = await fillDraft("4500");
+  type(within(form).getByLabelText("Start date"), "2024-06-01");
+  expect(within(form).queryByText(/billing begins/)).toBeNull();
+  fireEvent.click(within(form).getByRole("button", { name: "Save draft" }));
+
+  expect((await screen.findByRole("alert")).textContent).toMatch(/still working out the dates/);
+  expect(callsOf(call, "draft_lease")).toHaveLength(0);
+
+  await settle("2024-06-01", { ...FUTURE_TERM, startedAlready: true, trackingStartDefault: "2026-05-01" });
+  fireEvent.click(within(form).getByRole("button", { name: "Save draft" }));
+  await vi.waitFor(() => expect(callsOf(call, "draft_lease")).toHaveLength(1));
+  expect(callsOf(call, "draft_lease")[0][1]).toMatchObject({
+    terms: { trackingStart: "2026-05-01", openingBalance: 0 },
+  });
+});
+
+test("when the dates cannot be worked out the form says so, shows nothing about today and sends nothing", async () => {
+  const call = renderLeases([[]], {
+    suggest_draft_term: (args) =>
+      (args as { start: string }).start === "2030-06-01"
+        ? Promise.resolve(FUTURE_TERM)
+        : Promise.reject({ kind: "Internal", message: "raw text from Rust" }),
+    draft_lease: () => Promise.resolve(1),
+  });
+  const form = await fillDraft("4500");
+  type(within(form).getByLabelText("Start date"), "2024-06-01");
+
+  const message = await within(form).findByText(/could not work out the dates/);
+  expect(message.textContent).not.toMatch(/raw text/);
+  expect(within(form).queryByText("Before Rentbook")).toBeNull();
+  expect(within(form).queryByText(/Starts (today|in the future)/)).toBeNull();
+  fireEvent.click(within(form).getByRole("button", { name: "Save draft" }));
+
+  expect((await screen.findByRole("alert")).textContent).toMatch(/could not work out the dates/);
+  expect(callsOf(call, "draft_lease")).toHaveLength(0);
+});
+
+test("Try again asks for the same start once more and keeps what was typed", async () => {
+  let asked = 0;
+  const call = renderLeases([[]], {
+    suggest_draft_term: () => (asked++ === 0 ? Promise.reject(new Error("refused")) : Promise.resolve(MARCH_TERM)),
+  });
+  const form = within(await openDraft()).getByRole("form", { name: "Draft lease" });
+  type(within(form).getByLabelText("Monthly rent"), "4500");
+  type(within(form).getByLabelText("Start date"), "2030-03-15");
+  fireEvent.click(await within(form).findByRole("button", { name: "Try again" }));
+
+  expect(await within(form).findByText(/billing begins on 15 Mar 2030/)).not.toBeNull();
+  expect(callsOf(call, "suggest_draft_term").map(([, args]) => args)).toEqual([
+    { start: "2030-03-15" },
+    { start: "2030-03-15" },
+  ]);
+  expect(valueOf(form, "End date")).toBe("2031-03-14");
+  expect(valueOf(form, "Monthly rent")).toBe("4500");
+  expect(within(form).queryByRole("button", { name: "Try again" })).toBeNull();
 });
 
 test("the deposit shortcuts multiply the typed rent", async () => {
@@ -536,6 +686,20 @@ test("a lease without a notice period shows no notice period", async () => {
 
   expect(within(detail).queryByText("Notice period")).toBeNull();
   expect(within(detail).queryByText(/Notice Deadline/)).toBeNull();
+});
+
+test("the term remaining shown is the one Rust sent, worded", async () => {
+  renderLeases([[lease({ id: 4, displayStatus: "Active", termRemaining: { kind: "monthsLeft", months: 3 } })]]);
+  const detail = await leaseRow(4);
+
+  expect(within(detail).getByText("3 months left")).not.toBeNull();
+});
+
+test("a lease Rust sends no term remaining for shows none", async () => {
+  renderLeases([[lease({ id: 4, displayStatus: "Ended", termRemaining: null })]]);
+  const detail = await leaseRow(4);
+
+  expect(within(detail).queryByText(/left|starts|term over|ends this month/)).toBeNull();
 });
 
 test.each([

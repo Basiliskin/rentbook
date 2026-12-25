@@ -61,6 +61,7 @@ pub fn run() {
             commands::leases::end_lease,
             commands::leases::change_rent,
             commands::leases::set_notice_period,
+            commands::leases::suggest_draft_term,
             commands::overview::get_overview_summary,
             commands::billing::post_due_rent,
             commands::billing::set_tracking_start,

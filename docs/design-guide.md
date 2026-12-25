@@ -14,8 +14,7 @@ add it to a Rust command (and to `ui/src/ipc/contract.ts`), and don't derive it 
 - Money arrives as integer minor units. Show it with `formatMinor` and read typed amounts
   with `toMinorUnits` (`ui/src/screens/money.ts`). Never add, subtract or prefill a total.
 - Dates arrive as ISO strings. Don't call `new Date()` or `Date.now()` for logic. Rust has
-  the injected Clock. Known exceptions to remove: `DraftLeaseForm.tsx` (`localToday`,
-  `termEnd`) and `leaseDisplay.ts` (`termRemaining`).
+  the injected Clock.
 - Refusals come from Rust as a `CommandError` with a redacted, id-free message. Show that
   message as it is, and don't rewrite it or re-check the rule in the UI.
 

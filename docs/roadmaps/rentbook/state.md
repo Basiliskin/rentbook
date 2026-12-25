@@ -70,3 +70,5 @@
 - 2026-12-25 | horizon 33 | completed | 1 phase — Overview Open goes to the record (lease selected / Edit address slide-over)
 - 2026-12-25 | horizon 34 | planned | Notice period + Ending soon flag (domain, migration 0016, Overview rule, set_notice_period command, Leases screens): 5 phases, gate pass (0 blockers, 1 major fixed); date-maths move deferred
 - 2026-12-25 | horizon 34 | completed | 5 phases: notice period on leases (INV-L19/L20), Ending soon flag from Notice Deadline, set_notice_period command, Leases screens; 1 amendment
+- 2026-12-25 | horizon 35 | planned | Lease date maths in Rust (term remaining on rows, suggest_draft_term command 74, draft form uses it): 3 phases, gate pass (0 blockers, 1 major fixed)
+- 2026-12-25 | horizon 35 | completed | 3 phases; lease date maths moved from the UI to Rust: term remaining on LeaseRowDto, suggest_draft_term (command 74), draft form renders its answers

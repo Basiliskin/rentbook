@@ -271,6 +271,7 @@ export function LeasesScreen({ call, callRaw, openRequest = 0, openLeaseId }: Le
             currency={records.leases[0]?.currency}
             properties={records.properties}
             tenants={records.tenants}
+            suggest={(start) => call("suggest_draft_term", { start })}
             busy={busy}
             onInvalid={setPanelRefusal}
             onCancel={closePanel}

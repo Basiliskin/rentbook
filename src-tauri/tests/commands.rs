@@ -8,7 +8,8 @@ use std::fmt::Debug;
 
 use rentbook_app_lib::commands::leases::{
     cancel_lease_in, draft_lease_in, draft_renewal_in, end_lease_in, list_leases_in,
-    set_notice_period_in, sign_lease_in, LeaseDisplayStatus, LeaseRowDto, LeaseTerms,
+    set_notice_period_in, sign_lease_in, suggest_draft_term_in, DraftTermSuggestionDto,
+    LeaseDisplayStatus, LeaseRowDto, LeaseTerms, TermRemainingDto,
 };
 use rentbook_app_lib::commands::overview::{
     get_overview_summary_in, AttentionItemDto, AttentionKind, OverviewSummaryDto,
@@ -669,7 +670,7 @@ fn registered_declared_and_permitted_commands_are_the_same_list() {
     expected.sort_unstable();
     permitted.sort_unstable();
 
-    assert_eq!(declared.len(), 73);
+    assert_eq!(declared.len(), 74);
     assert_eq!(registered, declared);
     assert_eq!(permitted, expected);
 }
@@ -710,7 +711,7 @@ fn command_functions() -> Vec<String> {
 fn every_command_waits_for_the_vault_off_the_window_thread() {
     let functions = command_functions();
 
-    assert_eq!(functions.len(), 73);
+    assert_eq!(functions.len(), 74);
     for function in functions {
         assert!(function.starts_with("pub async fn "), "{function}");
         assert!(function.contains("spawn_blocking(move ||"), "{function}");
@@ -1277,8 +1278,98 @@ fn a_drafted_lease_signed_today_shows_active_after_lock_and_unlock() {
             notice_days: None,
             notice_deadline: None,
             ending_soon: false,
+            term_remaining: Some(TermRemainingDto::MonthsLeft { months: 12 }),
         }
     );
+}
+
+#[test]
+fn term_remaining_is_listed_for_draft_signed_and_active_leases_only() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    set_up(&session);
+    let property_id = add_property_in(&session, address("1 Invented St")).unwrap();
+    let unit =
+        |label: &str| add_unit_in(&session, property_id, label, UnitSpecsInput::default()).unwrap();
+    let (unit_a, unit_b, unit_c, unit_d, unit_e) =
+        (unit("A"), unit("B"), unit("C"), unit("D"), unit("E"));
+    let tenant_id = add_tenant_in(
+        &session,
+        TenantDetails {
+            display_name: "Invented Tenant".into(),
+            ..TenantDetails::default()
+        },
+    )
+    .unwrap();
+    let draft = draft_lease_in(
+        &session,
+        terms(unit_a, tenant_id, "2026-06-01", "2027-05-31"),
+    )
+    .unwrap();
+    let signed = draft_lease_in(
+        &session,
+        terms(unit_b, tenant_id, "2026-06-01", "2027-05-31"),
+    )
+    .unwrap();
+    sign_lease_in(&session, signed).unwrap();
+    let holdover = draft_lease_in(
+        &session,
+        terms(unit_c, tenant_id, "2025-05-01", "2026-04-30"),
+    )
+    .unwrap();
+    sign_lease_in(&session, holdover).unwrap();
+    let ended = draft_lease_in(
+        &session,
+        terms(unit_d, tenant_id, "2026-01-01", "2026-12-31"),
+    )
+    .unwrap();
+    sign_lease_in(&session, ended).unwrap();
+    let cancelled = draft_lease_in(
+        &session,
+        terms(unit_e, tenant_id, "2026-06-01", "2027-05-31"),
+    )
+    .unwrap();
+    sign_lease_in(&session, cancelled).unwrap();
+    cancel_lease_in(&session, cancelled).unwrap();
+    session.lock().unwrap();
+    session.unlock_with_password(PASSWORD).unwrap();
+    end_lease_in(&session, ended, "2026-05-10").unwrap();
+
+    let starts_on = Some(TermRemainingDto::StartsOn {
+        start: "2026-06-01".into(),
+    });
+    assert_eq!(row(&session, draft).term_remaining, starts_on);
+    assert_eq!(row(&session, signed).term_remaining, starts_on);
+    let holdover = row(&session, holdover);
+    assert!(holdover.is_holdover);
+    assert_eq!(holdover.term_remaining, Some(TermRemainingDto::TermOver));
+    let ended = row(&session, ended);
+    assert_eq!(ended.display_status, LeaseDisplayStatus::Ended);
+    assert_eq!(ended.term_remaining, None);
+    let cancelled = row(&session, cancelled);
+    assert_eq!(cancelled.display_status, LeaseDisplayStatus::Cancelled);
+    assert_eq!(cancelled.term_remaining, None);
+}
+
+#[test]
+fn term_remaining_serializes_tagged_by_kind() {
+    let json = |value: TermRemainingDto| serde_json::to_string(&value).unwrap();
+
+    assert_eq!(
+        json(TermRemainingDto::StartsOn {
+            start: "2026-06-01".into()
+        }),
+        r#"{"kind":"startsOn","start":"2026-06-01"}"#
+    );
+    assert_eq!(
+        json(TermRemainingDto::MonthsLeft { months: 5 }),
+        r#"{"kind":"monthsLeft","months":5}"#
+    );
+    assert_eq!(
+        json(TermRemainingDto::EndsThisMonth),
+        r#"{"kind":"endsThisMonth"}"#
+    );
+    assert_eq!(json(TermRemainingDto::TermOver), r#"{"kind":"termOver"}"#);
 }
 
 const NOTICE_REFUSAL: &str =
@@ -1686,6 +1777,103 @@ fn inv_s10_lease_commands_report_locked_after_lock() {
 }
 
 #[test]
+fn suggest_draft_term_reports_locked_after_lock() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    set_up_and_lock(&session);
+
+    assert_eq!(
+        suggest_draft_term_in(&session, "2026-08-31"),
+        Err(CommandError::locked())
+    );
+}
+
+#[test]
+fn suggest_draft_term_for_a_future_start_rolls_the_missing_day() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    set_up(&session);
+
+    let suggestion = suggest_draft_term_in(&session, "2026-08-31").unwrap();
+
+    assert_eq!(
+        serde_json::to_string(&suggestion).unwrap(),
+        concat!(
+            r#"{"endSixMonths":"2027-02-28","endOneYear":"2027-08-30","endTwoYears":"2028-08-30","#,
+            r#""dueDayDefault":28,"startedAlready":false,"startsToday":false,"#,
+            r#""trackingStartDefault":null}"#
+        )
+    );
+}
+
+#[test]
+fn suggest_draft_term_for_a_start_today_starts_today() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    set_up(&session);
+
+    let suggestion = suggest_draft_term_in(&session, "2026-05-10").unwrap();
+
+    assert_eq!(
+        suggestion,
+        DraftTermSuggestionDto {
+            end_six_months: "2026-11-09".into(),
+            end_one_year: "2027-05-09".into(),
+            end_two_years: "2028-05-09".into(),
+            due_day_default: 10,
+            started_already: false,
+            starts_today: true,
+            tracking_start_default: None,
+        }
+    );
+}
+
+#[test]
+fn suggest_draft_term_tracks_a_started_lease_from_this_month_or_its_start() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    set_up(&session);
+
+    let earlier_month = suggest_draft_term_in(&session, "2026-03-15").unwrap();
+    let earlier_this_month = suggest_draft_term_in(&session, "2026-05-03").unwrap();
+
+    assert!(earlier_month.started_already);
+    assert_eq!(
+        earlier_month.tracking_start_default.as_deref(),
+        Some("2026-05-01")
+    );
+    assert!(earlier_this_month.started_already);
+    assert_eq!(
+        earlier_this_month.tracking_start_default.as_deref(),
+        Some("2026-05-03")
+    );
+}
+
+#[test]
+fn suggest_draft_term_refuses_a_malformed_start_without_echoing_it() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    set_up(&session);
+
+    let error = suggest_draft_term_in(&session, "2026-5-1").unwrap_err();
+
+    assert_eq!(error.kind, ErrorKind::Validation);
+    assert_eq!(error.message, "enter each date as YYYY-MM-DD");
+}
+
+#[test]
+fn suggest_draft_term_past_the_calendar_is_a_validation_error() {
+    let dir = TempDir::new().unwrap();
+    let session = session(dir.path());
+    set_up(&session);
+
+    let error = suggest_draft_term_in(&session, "9999-12-31").unwrap_err();
+
+    assert_eq!(error.kind, ErrorKind::Validation);
+    assert!(!error.message.contains("9999"));
+}
+
+#[test]
 fn lease_commands_are_refused_in_a_recovered_session() {
     let dir = TempDir::new().unwrap();
     let session = session(dir.path());
@@ -1725,11 +1913,12 @@ fn lease_row_dto_serializes_iso_dates_and_minor_units() {
         notice_days: Some(60),
         notice_deadline: Some("2026-11-01".into()),
         ending_soon: true,
+        term_remaining: None,
     };
 
     assert_eq!(
         serde_json::to_string(&lease).unwrap(),
-        r#"{"id":4,"unitId":2,"tenantIds":[1,3],"start":"2026-01-01","end":"2026-12-31","currentRent":450050,"currency":"ILS","dueDay":1,"deposit":900000,"displayStatus":"Cancelled","isHoldover":false,"renewalStart":null,"renewalEnd":null,"hasPendingRenewal":false,"needsTrackingStart":true,"noticeDays":60,"noticeDeadline":"2026-11-01","endingSoon":true}"#
+        r#"{"id":4,"unitId":2,"tenantIds":[1,3],"start":"2026-01-01","end":"2026-12-31","currentRent":450050,"currency":"ILS","dueDay":1,"deposit":900000,"displayStatus":"Cancelled","isHoldover":false,"renewalStart":null,"renewalEnd":null,"hasPendingRenewal":false,"needsTrackingStart":true,"noticeDays":60,"noticeDeadline":"2026-11-01","endingSoon":true,"termRemaining":null}"#
     );
 }
 

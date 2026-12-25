@@ -57,8 +57,7 @@ Never do these:
 Architecture rules:
 - **The UI never computes money or dates** (ADR 0001, g8). It renders what commands return.
   Money is integer minor units (`ui/src/screens/money.ts` only formats and parses). Time comes
-  from the injected Clock in Rust. Known breaks to fix, not to copy: `DraftLeaseForm.tsx`
-  (`localToday`, `termEnd`) and `leaseDisplay.ts` (`termRemaining`).
+  from the injected Clock in Rust.
 - **Leases never end automatically** (ADR 0002). Expiration flags are display only.
 - **Commands:** each one is in `build.rs` COMMANDS, `generate_handler!` and capabilities, and is a
   `pub async fn` using `spawn_blocking` (g1, `src-tauri/tests/commands.rs`). Mirror it in

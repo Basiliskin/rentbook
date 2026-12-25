@@ -3,7 +3,7 @@ import type { LeaseDisplayStatus, LeaseRowDto } from "../ipc/contract";
 import type { Call, RawCall } from "../ipc/invoke";
 import { DepositPanel } from "./DepositPanel";
 import { DocumentsPanel } from "./DocumentsPanel";
-import { formatDay, termRemaining } from "./leaseDisplay";
+import { formatDay, termLeftText } from "./leaseDisplay";
 import { LedgerPanel } from "./LedgerPanel";
 import { formatMinor } from "./money";
 
@@ -226,7 +226,7 @@ export function LeaseDetail({
           <dt>Term</dt>
           <dd>
             {formatDay(lease.start)} – {formatDay(lease.end)}
-            {RENT_CHANGEABLE.has(status) && <small>{termRemaining(lease.start, lease.end, new Date())}</small>}
+            {lease.termRemaining && <small>{termLeftText(lease.termRemaining)}</small>}
           </dd>
         </div>
         {lease.noticeDays !== null && (

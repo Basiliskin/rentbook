@@ -235,6 +235,7 @@ function lease(id: number, tenantIds: number[], displayStatus: LeaseDisplayStatu
     noticeDays: null,
     noticeDeadline: null,
     endingSoon: false,
+    termRemaining: null,
   };
 }
 

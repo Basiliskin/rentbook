@@ -168,6 +168,14 @@ _Avoid_: Expiry, end date (when meaning the notice deadline)
 An Active lease, holdover included, with no Signed renewal, from 14 days before its Notice Deadline, or from 60 days before term end when it has no notice period. Display only: it never ends a lease. The Leases list marks a holdover Ending soon; Overview lists a holdover only as Holdover, never twice.
 _Avoid_: Expired lease, expiring (in UI text)
 
+**Suggested term end**:
+The end date offered for a new lease of 6 months, 1 year or 2 years: the day before the same date that many months after the start. A day the target month lacks first rolls to the 1st of the next month, so 31 Aug + 6 months gives 28 Feb. It is only a default; saved leases keep their dates.
+_Avoid_: Calculated end, automatic end
+
+**Term remaining**:
+Where today sits in a lease's term, counted in calendar months: "starts <day>", "N months left", "ends this month", or "term over" for a holdover. Shown for Draft, Signed and Active leases, never for Ended or Cancelled ones. Display only: it never ends a lease.
+_Avoid_: Time left, expires in, countdown
+
 ### Documents
 
 **Document**:

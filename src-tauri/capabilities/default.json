@@ -30,6 +30,7 @@
     "allow-end-lease",
     "allow-change-rent",
     "allow-set-notice-period",
+    "allow-suggest-draft-term",
     "allow-get-overview-summary",
     "allow-post-due-rent",
     "allow-set-tracking-start",

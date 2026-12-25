@@ -1,6 +1,6 @@
 import { fireEvent, screen, within } from "@testing-library/react";
 import { vi } from "vitest";
-import type { CommandName, LeaseRowDto, PropertyDto, TenantDto } from "../ipc/contract";
+import type { CommandName, DraftTermSuggestionDto, LeaseRowDto, PropertyDto, TenantDto } from "../ipc/contract";
 import type { RawCall } from "../ipc/invoke";
 
 export const PROPERTY: PropertyDto = {
@@ -43,17 +43,38 @@ export function lease(overrides: Partial<LeaseRowDto>): LeaseRowDto {
     noticeDays: null,
     noticeDeadline: null,
     endingSoon: false,
+    termRemaining: { kind: "startsOn", start: "2026-06-01" },
     ...overrides,
   };
 }
 
 export type Answer = (args: unknown) => Promise<unknown>;
 
-/** What the selected lease's inline ledger, deposit and documents get when a test does not answer them itself. */
+/** What Rust suggests for a lease starting 2030-06-01, still in the future. */
+export const FUTURE_TERM: DraftTermSuggestionDto = {
+  endSixMonths: "2030-11-30",
+  endOneYear: "2031-05-31",
+  endTwoYears: "2032-05-31",
+  dueDayDefault: 1,
+  startedAlready: false,
+  startsToday: false,
+  trackingStartDefault: null,
+};
+
+/** Answers suggest_draft_term start by start; a start the test did not name is refused. */
+export function suggestByStart(terms: Record<string, DraftTermSuggestionDto>): Answer {
+  return (args) => {
+    const { start } = args as { start: string };
+    return start in terms ? Promise.resolve(terms[start]) : Promise.reject(new Error(`no term for ${start}`));
+  };
+}
+
+/** What a lease's inline panels and the Draft lease form get when a test does not answer them itself. */
 const DEFAULT_ANSWERS: Partial<Record<CommandName, unknown>> = {
   get_lease_ledger: { lines: [], closingBalance: 0 },
   get_lease_deposit: { currency: "ILS", agreed: 900000, held: 0, stillToCome: 900000, entries: [] },
   list_documents: [],
+  suggest_draft_term: FUTURE_TERM,
 };
 
 /** Selects a lease in the list and returns its detail pane. */

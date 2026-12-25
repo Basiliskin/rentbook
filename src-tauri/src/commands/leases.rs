@@ -7,8 +7,9 @@ use rentbook_core::documents::application::remove_record_documents;
 use rentbook_core::documents::domain::EntityKind;
 use rentbook_core::leasing::application::{self as use_cases, LeaseRepository};
 use rentbook_core::leasing::domain::{
-    ending_soon, suggested_renewal_term, EndReason, Lease, LeaseStatus, LeasingError, LeasingEvent,
-    NewLease,
+    draft_term_suggestion, ending_soon, suggested_renewal_term, term_remaining,
+    DraftTermSuggestion, EndReason, Lease, LeaseStatus, LeasingError, LeasingEvent, NewLease,
+    TermRemaining,
 };
 use rentbook_core::properties::application::RepositoryUnitLookup;
 use rentbook_core::shared::{Currency, DateRange, LeaseId, Money, RentPeriod, TenantId, UnitId};
@@ -52,6 +53,57 @@ pub struct LeaseRowDto {
     pub notice_days: Option<u16>,
     pub notice_deadline: Option<String>,
     pub ending_soon: bool,
+    pub term_remaining: Option<TermRemainingDto>,
+}
+
+/// Where today sits in the lease term, for the UI to word; dates are `YYYY-MM-DD`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum TermRemainingDto {
+    StartsOn { start: String },
+    MonthsLeft { months: u32 },
+    EndsThisMonth,
+    TermOver,
+}
+
+impl From<TermRemaining> for TermRemainingDto {
+    fn from(value: TermRemaining) -> Self {
+        match value {
+            TermRemaining::StartsOn(start) => Self::StartsOn {
+                start: iso_date(start),
+            },
+            TermRemaining::MonthsLeft(months) => Self::MonthsLeft { months },
+            TermRemaining::EndsThisMonth => Self::EndsThisMonth,
+            TermRemaining::TermOver => Self::TermOver,
+        }
+    }
+}
+
+/// What the new lease form offers for a start, as of the session's today; dates are `YYYY-MM-DD`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftTermSuggestionDto {
+    pub end_six_months: String,
+    pub end_one_year: String,
+    pub end_two_years: String,
+    pub due_day_default: u8,
+    pub started_already: bool,
+    pub starts_today: bool,
+    pub tracking_start_default: Option<String>,
+}
+
+impl From<DraftTermSuggestion> for DraftTermSuggestionDto {
+    fn from(value: DraftTermSuggestion) -> Self {
+        Self {
+            end_six_months: iso_date(value.end_six_months),
+            end_one_year: iso_date(value.end_one_year),
+            end_two_years: iso_date(value.end_two_years),
+            due_day_default: value.due_day_default,
+            started_already: value.started_already,
+            starts_today: value.starts_today,
+            tracking_start_default: value.tracking_start_default.map(iso_date),
+        }
+    }
 }
 
 /// The terms a landlord enters for a new lease. Amounts are integer minor units in the
@@ -192,6 +244,29 @@ pub async fn set_notice_period(
     spawn_blocking(move || set_notice_period_in(&session, lease_id, notice_days))
         .await
         .map_err(join_failed)?
+}
+
+#[tauri::command]
+pub async fn suggest_draft_term(
+    session: State<'_, Arc<Session>>,
+    start: String,
+) -> Result<DraftTermSuggestionDto, CommandError> {
+    let session = Arc::clone(&session);
+    spawn_blocking(move || suggest_draft_term_in(&session, &start))
+        .await
+        .map_err(join_failed)?
+}
+
+/// Refused unless the vault is open; writes nothing.
+pub fn suggest_draft_term_in(
+    session: &Session,
+    start: &str,
+) -> Result<DraftTermSuggestionDto, CommandError> {
+    let today = session.with_store(|_, today| Ok(today))?;
+    let start = parse_date(start)?;
+    draft_term_suggestion(start, today)
+        .map(Into::into)
+        .ok_or_else(|| CommandError::validation("choose an earlier start date"))
 }
 
 /// Every lease, ordered by id, with status, holdover, rent, the suggested renewal term and the
@@ -440,6 +515,11 @@ fn lease_row(lease: &Lease, today: Date, has_pending_renewal: bool) -> LeaseRowD
     let renewal = (lease.status() == LeaseStatus::Active)
         .then(|| suggested_renewal_term(term.end(), today))
         .flatten();
+    let remaining = matches!(
+        lease.status(),
+        LeaseStatus::Draft | LeaseStatus::Signed | LeaseStatus::Active
+    )
+    .then(|| term_remaining(term.start(), term.end(), today).into());
     LeaseRowDto {
         id: lease.id().raw(),
         unit_id: lease.unit_id().raw(),
@@ -459,6 +539,7 @@ fn lease_row(lease: &Lease, today: Date, has_pending_renewal: bool) -> LeaseRowD
         notice_days: lease.notice_days(),
         notice_deadline: lease.notice_deadline().map(iso_date),
         ending_soon: false,
+        term_remaining: remaining,
     }
 }
 

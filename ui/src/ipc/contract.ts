@@ -153,6 +153,25 @@ export interface LeaseRowDto {
   noticeDays: number | null;
   noticeDeadline: string | null;
   endingSoon: boolean;
+  termRemaining: TermRemaining | null;
+}
+
+// Where today sits in the lease term; null for Ended and Cancelled leases.
+export type TermRemaining =
+  | { kind: "startsOn"; start: string }
+  | { kind: "monthsLeft"; months: number }
+  | { kind: "endsThisMonth" }
+  | { kind: "termOver" };
+
+// The new lease form's defaults for a start, as of the session's today; dates are ISO `YYYY-MM-DD`.
+export interface DraftTermSuggestionDto {
+  endSixMonths: string;
+  endOneYear: string;
+  endTwoYears: string;
+  dueDayDefault: number;
+  startedAlready: boolean;
+  startsToday: boolean;
+  trackingStartDefault: string | null;
 }
 
 // Display only: building the summary never changes a lease.
@@ -547,6 +566,7 @@ export interface Commands {
     result: void;
   };
   set_notice_period: { args: { leaseId: number; noticeDays: number | null }; result: void };
+  suggest_draft_term: { args: { start: string }; result: DraftTermSuggestionDto };
   get_overview_summary: { args: NoArgs; result: OverviewSummaryDto };
   post_due_rent: { args: NoArgs; result: PostRentResultDto };
   set_tracking_start: {
@@ -678,6 +698,7 @@ export const COMMAND_ARG_KEYS: {
   end_lease: ["leaseId", "actualEnd"],
   change_rent: ["leaseId", "effectiveFrom", "amountMinor"],
   set_notice_period: ["leaseId", "noticeDays"],
+  suggest_draft_term: ["start"],
   get_overview_summary: [],
   post_due_rent: [],
   set_tracking_start: ["leaseId", "trackingStart", "openingBalance"],

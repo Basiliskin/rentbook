@@ -610,7 +610,7 @@ fn g3_no_command_takes_or_returns_a_path() {
 
     let (count, problems) = path_problems(&commands, &all);
 
-    assert_eq!(count, 73, "every command is checked");
+    assert_eq!(count, 74, "every command is checked");
     assert!(problems.is_empty(), "{problems:#?}");
 }
 

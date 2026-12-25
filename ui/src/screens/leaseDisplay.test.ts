@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
-import type { LeaseDisplayStatus, LeaseRowDto, PropertyDto, TenantDto } from "../ipc/contract";
-import { currentLeaseCount, formatDay, tenantNames, termRemaining, unitName, unitStatus } from "./leaseDisplay";
+import type { LeaseDisplayStatus, LeaseRowDto, PropertyDto, TenantDto, TermRemaining } from "../ipc/contract";
+import { currentLeaseCount, formatDay, tenantNames, termLeftText, unitName, unitStatus } from "./leaseDisplay";
 
 const PROPERTIES: PropertyDto[] = [
   {
@@ -47,6 +47,7 @@ function lease(
     noticeDays: null,
     noticeDeadline: null,
     endingSoon: false,
+    termRemaining: null,
     ...overrides,
   };
 }
@@ -145,13 +146,13 @@ test("formatDay writes an ISO day as day, short month and year", () => {
   expect(formatDay("2027-12-31")).toBe("31 Dec 2027");
 });
 
-test.each([
-  ["2026-05-20", "starts 1 Jun 2026"],
-  ["2026-06-01", "11 months left"],
-  ["2027-04-15", "1 month left"],
-  ["2027-05-02", "ends this month"],
-  ["2027-06-01", "term over"],
-])("termRemaining on %s says '%s'", (today, text) => {
-  const [year, month, day] = today.split("-").map(Number);
-  expect(termRemaining("2026-06-01", "2027-05-31", new Date(year, month - 1, day))).toBe(text);
+test.each<[TermRemaining, string]>([
+  [{ kind: "startsOn", start: "2026-06-01" }, "starts 1 Jun 2026"],
+  [{ kind: "monthsLeft", months: 11 }, "11 months left"],
+  [{ kind: "monthsLeft", months: 5 }, "5 months left"],
+  [{ kind: "monthsLeft", months: 1 }, "1 month left"],
+  [{ kind: "endsThisMonth" }, "ends this month"],
+  [{ kind: "termOver" }, "term over"],
+])("termLeftText words %o as '%s'", (value, text) => {
+  expect(termLeftText(value)).toBe(text);
 });

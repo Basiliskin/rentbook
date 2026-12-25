@@ -447,6 +447,7 @@ function lease(
     noticeDays: null,
     noticeDeadline: null,
     endingSoon: false,
+    termRemaining: null,
   };
 }
 

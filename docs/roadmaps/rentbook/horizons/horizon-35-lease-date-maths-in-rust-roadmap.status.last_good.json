@@ -1,0 +1,195 @@
+{
+  "roadmapFile": "docs/roadmaps/rentbook/horizons/horizon-35-lease-date-maths-in-rust-roadmap.json",
+  "roadmapTask": "Rentbook horizon 35 — move the lease date maths out of the UI into Rust (ADR 0001): suggested term ends, the draft form's today-dependent defaults, the due-day default and term remaining, through one new command and a new LeaseRowDto field.",
+  "createdAt": "2026-12-25T16:01:41Z",
+  "updatedAt": "2026-12-25T16:42:22Z",
+  "roadmapRevision": 0,
+  "phases": [
+    {
+      "phaseId": "term-remaining-from-rust",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-25T16:01:41Z",
+      "baseRef": "df92a8ec8551dfd89dc595ed8ef8370e70d70e64",
+      "baseDirty": true,
+      "notes": "already dirty at start: docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/state.md,docs/roadmaps/rentbook/horizons/horizon-35-lease-date-maths-in-rust-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-35-lease-date-maths-in-rust-roadmap.md | changed: crates/rentbook-core/src/leasing/domain/{term_remaining.rs (new),mod.rs}, src-tauri/src/commands/leases.rs, src-tauri/tests/commands.rs, ui/src/ipc/contract.ts, ui/src/screens/{leaseDisplay.ts,leaseDisplay.test.ts,LeaseDetail.tsx,leaseFixture.ts,TenantsScreen.test.tsx,PropertiesScreen.test.tsx,LeasesScreen.test.tsx}. Core term_remaining rule + TermRemainingDto (tag kind) on LeaseRowDto for Draft/Signed/Active; UI only words it via termLeftText. LeasesScreen.test.tsx (unplanned) gains two detail tests: Rust value worded, null shows nothing.",
+      "unplannedFiles": [
+        "ui/src/screens/LeasesScreen.test.tsx"
+      ],
+      "completedAt": "2026-12-25T16:10:04Z",
+      "gateRun": "scripts/check-pins.sh; cargo fmt --all --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; npm ci --ignore-scripts --prefix ui; npm --prefix ui run typecheck; npm --prefix ui test; npm --prefix ui run build",
+      "gradeResult": {
+        "phaseId": "term-remaining-from-rust",
+        "overallPass": true,
+        "dimensionScores": [
+          {
+            "dimensionId": "term-remaining-rule-boundaries",
+            "score": 10,
+            "pass": true,
+            "evidence": "9 named core tests incl. day-before-start, start day, end day, Dec→Jan crossover, day-ignored case"
+          },
+          {
+            "dimensionId": "core-purity-and-dto-placement",
+            "score": 10,
+            "pass": true,
+            "evidence": "core imports only time::Date; serde DTO + From in leases.rs; lease_row calls core with passed today"
+          },
+          {
+            "dimensionId": "status-coverage-on-rows",
+            "score": 10,
+            "pass": true,
+            "evidence": "command test covers all five statuses incl. Draft startsOn, holdover termOver, Ended/Cancelled None"
+          },
+          {
+            "dimensionId": "wire-shape-matches-contract",
+            "score": 10,
+            "pass": true,
+            "evidence": "exact JSON pinned for all four kinds; contract.ts union nullable; iso_date used"
+          },
+          {
+            "dimensionId": "ui-words-only",
+            "score": 10,
+            "pass": true,
+            "evidence": "no date maths in leaseDisplay.ts/LeaseDetail.tsx; wording pinned per kind; null renders nothing, pinned by test"
+          }
+        ]
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "term_remaining maps an impossible Err(_) from u32::try_from(months) to EndsThisMonth, which would hide a bug rather than surface it; harmless today",
+        "sizeChecks": [],
+        "simplerPath": ""
+      }
+    },
+    {
+      "phaseId": "suggest-draft-term-command",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-25T16:27:53Z",
+      "baseRef": "df92a8ec8551dfd89dc595ed8ef8370e70d70e64",
+      "baseDirty": true,
+      "notes": "already dirty at start: crates/rentbook-core/src/leasing/domain/mod.rs,docs/roadmaps/rentbook/blockers.md,docs/roadmaps/rentbook/decisions.md,docs/roadmaps/rentbook/discoveries.md,docs/roadmaps/rentbook/state.md,src-tauri/src/commands/leases.rs,src-tauri/tests/commands.rs,ui/src/ipc/contract.ts,ui/src/screens/LeaseDetail.tsx,ui/src/screens/LeasesScreen.test.tsx,ui/src/screens/PropertiesScreen.test.tsx,ui/src/screens/TenantsScreen.test.tsx,ui/src/screens/leaseDisplay.test.ts,ui/src/screens/leaseDisplay.ts,ui/src/screens/leaseFixture.ts,crates/rentbook-core/src/leasing/domain/term_remaining.rs,docs/roadmaps/rentbook/horizons/horizon-35-lease-date-maths-in-rust-roadmap.json,docs/roadmaps/rentbook/horizons/horizon-35-lease-date-maths-in-rust-roadmap.md,docs/roadmaps/rentbook/horizons/horizon-35-lease-date-maths-in-rust-roadmap.status.json,docs/roadmaps/rentbook/horizons/horizon-35-lease-date-maths-in-rust-roadmap.status.last_good.json | changed: crates/rentbook-core/src/leasing/domain/{draft_term.rs (new),mod.rs}, src-tauri/src/commands/leases.rs, src-tauri/build.rs, src-tauri/src/lib.rs, src-tauri/capabilities/default.json, src-tauri/permissions/autogenerated/suggest_draft_term.toml (generated), src-tauri/tests/{commands.rs,no_path_commands.rs}, ui/src/ipc/contract.ts. Core suggested_term_end + draft_term_suggestion; command 74 suggest_draft_term reads today via with_store, returns DraftTermSuggestionDto; pins 74; contract mirrored. mod.rs, leases.rs, commands.rs, contract.ts were already dirty from phase term-remaining-from-rust (uncommitted). | compensation known: unregister from COMMANDS/generate_handler!/capabilities/permissions, pins back to 73, drop contract entry; not needed.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-25T16:37:14Z",
+      "gateRun": "scripts/check-pins.sh; cargo fmt --all --check; cargo clippy --workspace --all-targets --locked -- -D warnings; cargo test --workspace --locked; npm --prefix ui run typecheck; npm --prefix ui test; npm --prefix ui run build",
+      "gradeResult": {
+        "phaseId": "suggest-draft-term-command",
+        "dimensionScores": [
+          {
+            "dimensionId": "suggested-term-end-month-end",
+            "score": 10,
+            "pass": true,
+            "evidence": "All plan cases pass; Dec crossover; Date::MAX None; no unwrap; leap landing 2027-08-31+6→2028-02-29 tested."
+          },
+          {
+            "dimensionId": "suggestion-fields-as-of-today",
+            "score": 10,
+            "pass": true,
+            "evidence": "Due day 29/30/31/28→28, 15→15; start==today, future, 03-15, 05-03 cases; earlier-year 2024-11-20→2026-05-01."
+          },
+          {
+            "dimensionId": "command-thin-and-today-from-session",
+            "score": 10,
+            "pass": true,
+            "evidence": "with_store today read as backup.rs:154; no date maths in handler; locked, malformed and 9999-12-31 each tested with redacted errors."
+          },
+          {
+            "dimensionId": "command-tests-on-fixed-clock",
+            "score": 10,
+            "pass": true,
+            "evidence": "Tests via suggest_draft_term_in on FixedClock 2026-05-10; one test pins full serialized DTO JSON."
+          },
+          {
+            "dimensionId": "contract-and-renewal-unchanged",
+            "score": 10,
+            "pass": true,
+            "evidence": "contract.ts types match nullability field by field; ARG_KEYS ['start']; renewal_term.rs unchanged; pins 74; workspace tests pass."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "Two helpers now do 'same date N months later': renewal_term.rs same_date_next_year and draft_term.rs suggested_term_end. They agree for 12 months but could drift; the plan left renewal untouched.",
+        "sizeChecks": [],
+        "simplerPath": ""
+      }
+    },
+    {
+      "phaseId": "draft-form-uses-suggestion",
+      "status": "done",
+      "attempts": 1,
+      "startedAt": "2026-12-25T16:38:18Z",
+      "baseRef": "df92a8ec8551dfd89dc595ed8ef8370e70d70e64",
+      "baseDirty": true,
+      "notes": "Already dirty at start (phases 1-2 of this horizon, uncommitted): crates/rentbook-core/src/leasing/domain/{mod.rs,draft_term.rs,term_remaining.rs}, docs/roadmaps/rentbook/{blockers,decisions,discoveries,state}.md, src-tauri/{build.rs,capabilities/default.json,src/commands/leases.rs,src/lib.rs,tests/commands.rs,tests/no_path_commands.rs,permissions/autogenerated/suggest_draft_term.toml}, ui/src/ipc/contract.ts, ui/src/screens/{LeaseDetail.tsx,LeasesScreen.test.tsx,PropertiesScreen.test.tsx,TenantsScreen.test.tsx,leaseDisplay.test.ts,leaseDisplay.ts,leaseFixture.ts}, horizon-35 roadmap files. | Changed this phase: ui/src/screens/{DraftLeaseForm.tsx,LeasesScreen.tsx,leaseFixture.ts,TrackingStartPanels.test.tsx,LeasesScreen.test.tsx}, CLAUDE.md, docs/design-guide.md, GLOSSARY.md. The draft form asks suggest_draft_term on each start change, applies only the latest answer, keeps a hand-typed End/Due day, and refuses Save while the answer is pending or failed. The three decisions.md lines this phase asks for were already there at phase start, so none were added.",
+      "completedAt": "2026-12-25T16:42:22Z",
+      "gateRun": "pins: pass; core-deps: pass; fmt: pass; clippy: pass; cargo-test: pass; ui-typecheck: pass; ui-test: pass; ui-build: pass",
+      "gradeResult": {
+        "phaseId": "draft-form-uses-suggestion",
+        "dimensionScores": [
+          {
+            "dimensionId": "no-ui-date-maths-left",
+            "score": 10,
+            "pass": true,
+            "evidence": "All four contract greps are empty; beyond them, a wider grep of non-test files in ui/src/screens for Date(, Date.now, .slice( and </> on date-like names found only list/money slicing and a day count sent by Rust (OverviewScreen.tsx:33). Tests use fixed mock dates."
+          },
+          {
+            "dimensionId": "latest-start-wins-and-hand-values-kept",
+            "score": 9,
+            "pass": true,
+            "evidence": "latestRequest ref checked after the await; endChosen/dueDayChosen refs read at response time. Held-promise tests cover older start last, End and Due day typed early, start cleared while pending. Not 10: End and Due day share one test."
+          },
+          {
+            "dimensionId": "pending-and-failed-are-safe",
+            "score": 9,
+            "pass": true,
+            "evidence": "Submit refuses any non-answer; tests assert no draft_lease call for pending and rejected, and no raw text. Not 10: re-picking the same date fires no change event, so there is no direct retry."
+          },
+          {
+            "dimensionId": "submitted-terms-from-response",
+            "score": 9,
+            "pass": true,
+            "evidence": "trackingStart asserted as 2026-05-01, 2026-05-04, 2024-06-01 and absent for a future start; labels asserted; answers tied to the start. Not 10: single fields asserted, not the whole payload."
+          },
+          {
+            "dimensionId": "interface-layer-wiring",
+            "score": 9,
+            "pass": true,
+            "evidence": "DraftLeaseForm has only a type import from ../ipc/contract; LeasesScreen.tsx:274 passes suggest; today prop gone; DTO has the seven expected fields. Tests inject answers only through fakeCall."
+          },
+          {
+            "dimensionId": "glossary-carries-new-terms",
+            "score": 9,
+            "pass": true,
+            "evidence": "Both entries match draft_term.rs and the shipped wording and statuses. Not 10: the singular '1 month left' is not mentioned."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "Failed state is hard to leave: DraftLeaseForm.tsx:36 says 'Choose the start date again', but re-picking the same date fires no change event. The user must pick another date and come back, or reopen the form and lose input.",
+        "answers": {
+          "rightProblem": "Yes. localToday, termEnd and the today prop are deleted; every default, label and submitted trackingStart comes from suggest_draft_term. Fixes the ADR 0001 break itself.",
+          "simplest": "Close to minimal: one injected suggest prop, one state union, three refs, no new UI file. Only trim: startedAlready checks repeat beside trackingStart in submit and render.",
+          "reliable": "Late, cleared, pending and rejected answers are handled and tested; Save is blocked without an answer. Nothing accumulates. Rust's 'choose an earlier start date' refusal is replaced by a generic text.",
+          "fitsRepo": "Mostly. Uses call from LeasesScreen, SlideOver refusals and fakeCall. Hiding Rust's message departs from design-guide.md §1, but the phase rubric required it."
+        },
+        "sizeChecks": [],
+        "lessonsApplied": [
+          "L1"
+        ],
+        "evidence": [
+          "ui/src/screens/DraftLeaseForm.tsx",
+          "ui/src/screens/LeasesScreen.tsx:269-281",
+          "ui/src/screens/LeasesScreen.test.tsx",
+          "ui/src/screens/TrackingStartPanels.test.tsx",
+          "crates/rentbook-core/src/leasing/domain/draft_term.rs",
+          "src-tauri/src/commands/leases.rs",
+          "docs/design-guide.md §1"
+        ]
+      }
+    }
+  ]
+}
