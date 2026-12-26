@@ -250,7 +250,7 @@ Written-off amounts leave the Arrears projection and appear in the write-offs ex
 transaction the Guarantee is marked claimed (§6.5).
 
 **`DepositAccount` AR** — one per lease. Entries: `Hold`, `CarryIn`, `CarryOut`,
-`Deduction`, `Refund`.
+`Deduction`, `Refund`, and the reversals that undo a `Hold`, `Deduction` or `Refund`.
 - A deposit is a **liability held**, not income.
 - `Hold` recorded manually when money is actually received.
 - **Carry-over on renewal:** in the renewal transaction (§6.1), a `CarryOut` on the old
@@ -258,15 +258,32 @@ transaction the Guarantee is marked claimed (§6.5).
   differs, the landlord records an extra `Hold` or a `Refund` for the difference.
 - **Settlement** happens only on `LeaseEnded` with `endReason ≠ Renewed`. The lease's
   Dashboard entry shows "deposit to settle" until held = 0.
-- **INV-B6** held = Σ(Hold + CarryIn) − Σ(CarryOut + Deduction + Refund) ≥ 0 at all times.
+- **INV-B6** held = Σ(Hold + CarryIn) − Σ(CarryOut + Deduction + Refund) ≥ 0 at all times,
+  leaving out every entry that was undone. Undoing a `Hold` is refused when it would take
+  held below 0.
+- **INV-B15** Still to come = agreed deposit − Σ(Hold not undone), and a new `Hold` may not
+  exceed it. Money kept or refunded was received, so it never counts as still to come.
+- **INV-B24** A `Deduction` or `Refund` has an amount > 0 in the account's currency.
+- **INV-B25** A `Deduction` or `Refund` is undone at most once, by an appended reversal; the
+  original stays listed and a reversal is never undone.
 - Each `Deduction` has a `kind`: `UnpaidRent` | `Damage` | `Cleaning` | `Other`.
-- **INV-B7** `Damage`, `Cleaning` and `Other` deductions MUST link ≥ 1 Document (evidence).
-  `UnpaidRent` deductions need no document; their paired `DepositTransfer` MUST be
+- **INV-B26** A `Deduction` or `Refund` is recorded only on an Ended lease with
+  `endReason ≠ Renewed`, from its move-out date (`actualEnd`) on. A Cancelled lease has no
+  move-out date and can be settled at once.
+- **INV-B27** The landlord enters the date of a `Deduction` and of a `Refund`. It is not before
+  the move-out date (a Cancelled lease has no such limit) and not after today.
+- **INV-B7** `Damage`, `Cleaning` and `Other` deductions MUST have ≥ 1 stored Document as
+  evidence when recorded. Evidence belongs to the deposit account and is not a document link.
+  `UnpaidRent` deductions take no document; their paired `DepositTransfer` MUST be
   allocated only to open charges on that lease (the unpaid months are the evidence),
   and the amount MUST NOT exceed the lease's outstanding.
-- **INV-B8** A `Deduction` writes a paired `DepositTransfer` credit entry in the
-  LeaseLedger in the same transaction (two aggregates, one transaction: acceptable
-  because both live in the same SQLite file). The transfer is allocated like a payment.
+- **INV-B8** Only an `UnpaidRent` `Deduction` writes a paired `DepositTransfer` credit entry
+  in the LeaseLedger, with the Deduction's amount and date, in the same transaction (two
+  aggregates, one transaction: acceptable because both live in the same SQLite file). The
+  transfer is allocated like a payment. Undoing the Deduction reverses that transfer in the
+  same transaction. `Damage`, `Cleaning` and `Other` stay in the deposit account only.
+- **INV-B28** Deleting Documents, singly or in bulk, is refused when a `Deduction` not undone
+  would be left without evidence.
 
 Events: `RentPosted`, `PaymentRecorded`, `DepositSettled`.
 
@@ -372,7 +389,7 @@ All arrows are synchronous, in-process, in the caller's transaction.
 | Holdovers | Active leases past term.end: "renew or end it?" |
 | Deposits to settle | Ended (non-renewed) leases with held > 0 |
 | Cashflow | Monthly payments received − expenses (deposits excluded: liability, not income) |
-| AnnualReport | Per calendar year, one section per property + a General section, cash basis (by date money moved): income = Payments (incl. guarantee claims) + DepositTransfers (a deduction turns held money into income on its date); expenses; write-offs. Deposit Holds/Refunds/Carry-overs excluded. |
+| AnnualReport | Per calendar year, one section per property + a General section, cash basis (by date money moved): income = Payments (incl. guarantee claims) + DepositTransfers (a deduction turns held money into income on its date) + Damage, Cleaning and Other Deductions, read from the deposit account because they write no DepositTransfer (INV-B8); expenses; write-offs. Deposit Holds/Refunds/Carry-overs excluded. |
 | Reminders | Computed on app open: overdue rent, expiring leases, deposits to settle, Document.reminderDate, guarantees expiring within 30 days, stale backup |
 
 - Local notifications only. No email/SMS, no daemon.
@@ -615,7 +632,7 @@ CSV import of units/tenants/opening balances (SHOULD).
 - [ ] Drill checklist committed and executed once.
 
 ### Slice 3 — Deposits, Expenses, Documents
-- [ ] Damage/Cleaning/Other deduction without a linked Document is rejected (INV-B7).
+- [ ] Damage/Cleaning/Other deduction without a stored Document as evidence is rejected (INV-B7).
 - [ ] UnpaidRent deduction without a document is accepted, allocates only to open
       charges, and is rejected if it exceeds outstanding.
 - [ ] Deposit held never goes negative under any operation sequence (INV-B6).

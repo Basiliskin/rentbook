@@ -16,7 +16,7 @@ const KIND_LABELS: Record<LedgerEntryKind, string> = {
 
 const RENT_CHARGE_WARNING =
   " That month's rent will not be charged again automatically; an adjustment can add it back." +
-  " Money that covered the charge, including a write-off, pays other charges or becomes credit.";
+  " Money that covered the charge, including a write-off or deposit money, pays other charges or becomes credit.";
 
 function lineName(line: LedgerLineDto, currency: string): string {
   return `${KIND_LABELS[line.kind].toLowerCase()} of ${formatMinor(line.amount, currency)} dated ${line.date}`;

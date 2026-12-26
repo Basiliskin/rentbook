@@ -35,6 +35,7 @@ use crate::shared::{
 
 use super::{AppError, EventHandler, UnitOfWorkTransaction};
 
+pub use super::contract_deposit_settlement::*;
 pub use super::contract_deposits::*;
 pub use super::contract_expenses::*;
 pub use super::contract_roll_up::*;
@@ -172,6 +173,22 @@ macro_rules! unit_of_work_contract {
             a_hold_reversal_is_appended_after_the_hold_it_undoes,
             a_deposit_account_with_a_rewritten_entry_is_refused,
             a_deposit_account_with_no_entries_saves_nothing,
+            inv_b27_every_deduction_kind_and_a_refund_keep_their_typed_dates,
+            inv_b7_each_deduction_reads_back_its_own_evidence,
+            inv_b8_an_unpaid_rent_deduction_and_its_undo_are_saved_with_the_ledger,
+            inv_b8_a_run_that_fails_after_settling_changes_no_store,
+            inv_b8_a_deposit_save_refused_after_the_ledger_was_saved_changes_neither,
+            inv_b6_a_settlement_over_what_is_held_saves_nothing,
+            inv_b28_the_last_evidence_of_a_live_deduction_goes_only_after_its_undo,
+            inv_b28_a_new_document_reusing_a_deleted_id_proves_nothing,
+            inv_b28_unlinking_a_document_leaves_its_evidence,
+            live_evidence_lists_a_shared_document_once_until_both_deductions_are_undone,
+            undoing_a_deduction_keeps_the_evidence_of_the_same_entry_on_another_lease,
+            live_evidence_includes_what_was_staged_in_the_same_run,
+            inv_d23_linked_and_unlinked_split_the_documents_with_evidence_in_linked,
+            inv_d23_search_type_and_ticked_records_still_narrow_evidence,
+            inv_d23_the_unlinked_count_is_what_unlinked_lists_whatever_is_filtered,
+            inv_d23_a_document_proving_two_deductions_is_evidence_until_both_are_undone,
         );
     };
     (@cases $harness:ty; $($case:ident),+ $(,)?) => {
@@ -1129,7 +1146,7 @@ impl TenantRepository for InMemoryTenants {
     }
 }
 
-pub(super) fn document_on(raw: u64, links: Vec<DocumentLink>) -> Document {
+pub(crate) fn document_on(raw: u64, links: Vec<DocumentLink>) -> Document {
     Document::restore(DocumentParts {
         id: DocumentId::from_raw(raw),
         file: DocumentFile {
@@ -1370,7 +1387,7 @@ struct FiledTree<H> {
     documents: Filed,
 }
 
-fn typed_document(
+pub(crate) fn typed_document(
     raw: u64,
     name: &str,
     kind: Option<ViewableKind>,

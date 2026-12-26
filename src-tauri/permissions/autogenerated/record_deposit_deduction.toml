@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-record-deposit-deduction"
+description = "Enables the record_deposit_deduction command without any pre-configured scope."
+commands.allow = ["record_deposit_deduction"]
+
+[[permission]]
+identifier = "deny-record-deposit-deduction"
+description = "Denies the record_deposit_deduction command without any pre-configured scope."
+commands.deny = ["record_deposit_deduction"]

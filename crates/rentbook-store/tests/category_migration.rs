@@ -23,7 +23,7 @@ use time::macros::date;
 const PASSWORD: &str = "invented-password-for-tests";
 const BEFORE_CATEGORIES_MIGRATION: usize = 13;
 const CATEGORIES_VERSION: i64 = 15;
-const LATEST_VERSION: i64 = 16;
+const LATEST_VERSION: i64 = 17;
 /// The text codes migration 0012 stored, in `SeededCategoryKey::ALL` order.
 const OLD_CODES: [&str; 9] = [
     "REPAIR",

@@ -134,6 +134,7 @@
   gap: 0.25rem;
 }
 
+.doc-tile-evidence,
 .doc-tile-link,
 .doc-tile-unlinked {
   max-width: 100%;
@@ -143,6 +144,12 @@
   font-size: 0.72rem;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.doc-tile-evidence {
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-weight: 600;
 }
 
 .doc-tile-link {

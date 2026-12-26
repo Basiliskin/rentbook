@@ -1,8 +1,12 @@
 //! Billing application layer: the ports Billing owns, rent posting, tracking starts,
-//! payments, adjustments, undone entries, write-offs, the Arrears view and deposits received.
+//! payments, adjustments, undone entries, write-offs, the Arrears view, deposits received and
+//! their settlement.
 
 mod arrears;
 mod deposit_account;
+mod deposit_settlement;
+#[cfg(test)]
+mod deposit_settlement_tests;
 #[cfg(test)]
 mod fake_tracking;
 mod last_posted_rent_period;
@@ -13,12 +17,18 @@ mod ledger_undo;
 mod one_lease;
 mod ports;
 mod rent_poster;
+#[cfg(test)]
+pub(crate) mod settled_lease;
 mod tracking_start;
 mod write_off;
 
 pub use arrears::{arrears, ArrearsRow, ArrearsView, InCreditRow, OverdueCharge};
 pub use deposit_account::{
     deposit_view, record_deposit_hold, reverse_deposit_hold, DepositLine, DepositView,
+};
+pub use deposit_settlement::{
+    record_deduction, record_refund, reverse_settlement, NewDeduction, NewDeductionKind, NewRefund,
+    SettlementStores,
 };
 pub use last_posted_rent_period::{LastPostedRentPeriodQuery, LedgerLastPostedRentPeriod};
 pub use lease_account::{

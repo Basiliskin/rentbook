@@ -2,7 +2,7 @@ use crate::billing::application::{
     DepositAccountRepository, DepositAccountRepositoryError, LeaseLedgerRepository,
     LedgerRepositoryError,
 };
-use crate::billing::domain::{DepositAccount, LeaseLedger};
+use crate::billing::domain::{DepositAccount, DepositEntryId, LeaseLedger};
 use crate::expenses::application::{ExpenseRepository, ExpenseRepositoryError};
 use crate::expenses::domain::Expense;
 use crate::leasing::application::{
@@ -14,7 +14,7 @@ use crate::properties::application::{
 };
 use crate::properties::domain::Property;
 use crate::shared::{
-    ExpenseCategoryId, ExpenseId, LeaseId, PropertyId, TenantId, UnitId, VendorId,
+    DocumentId, ExpenseCategoryId, ExpenseId, LeaseId, PropertyId, TenantId, UnitId, VendorId,
 };
 
 use super::AppError;
@@ -75,6 +75,33 @@ impl DepositAccountRepository for BrokenDeposits {
         Err(DepositAccountRepositoryError::Storage(FAULT.into()))
     }
     fn save(&mut self, _: DepositAccount) -> Result<(), DepositAccountRepositoryError> {
+        Err(DepositAccountRepositoryError::Storage(FAULT.into()))
+    }
+    fn add_evidence(
+        &mut self,
+        _: LeaseId,
+        _: DepositEntryId,
+        _: &[DocumentId],
+    ) -> Result<(), DepositAccountRepositoryError> {
+        Err(DepositAccountRepositoryError::Storage(FAULT.into()))
+    }
+    fn evidence_of(
+        &self,
+        _: LeaseId,
+        _: DepositEntryId,
+    ) -> Result<Vec<DocumentId>, DepositAccountRepositoryError> {
+        Err(DepositAccountRepositoryError::Storage(FAULT.into()))
+    }
+    fn deductions_proved_by(
+        &self,
+        _: DocumentId,
+    ) -> Result<Vec<(LeaseId, DepositEntryId)>, DepositAccountRepositoryError> {
+        Err(DepositAccountRepositoryError::Storage(FAULT.into()))
+    }
+    fn live_evidence(&self) -> Result<Vec<DocumentId>, DepositAccountRepositoryError> {
+        Err(DepositAccountRepositoryError::Storage(FAULT.into()))
+    }
+    fn remove_evidence(&mut self, _: DocumentId) -> Result<(), DepositAccountRepositoryError> {
         Err(DepositAccountRepositoryError::Storage(FAULT.into()))
     }
 }

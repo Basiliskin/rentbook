@@ -324,6 +324,7 @@ test("unlinking another document leaves the viewer open", async () => {
 const browsed = (documents: DocumentDto[]): BrowseDocumentsDto => ({
   documents,
   records: [],
+  evidenceIds: [],
   unlinkedCount: 0,
   totalCount: documents.length,
   typeCounts: { image: 0, pdf: 0, other: documents.length },

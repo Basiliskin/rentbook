@@ -1,0 +1,502 @@
+{
+  "roadmapFile": "docs/roadmaps/rentbook/horizons/horizon-37-deposit-settlement-roadmap.json",
+  "roadmapTask": "Deposit settlement at move-out: deductions for unpaid rent, damage or cleaning, and refund of the rest",
+  "createdAt": "2026-12-26T08:56:50+02:00",
+  "updatedAt": "2026-12-26T15:46:48Z",
+  "roadmapRevision": 0,
+  "phases": [
+    {
+      "phaseId": "deposit-settlement-rules",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-26T08:56:50+02:00",
+      "baseRef": "774dd6bd1e0531b6c0ee83e631135c533ee49ca0",
+      "baseDirty": true,
+      "notes": "Dirty at start: docs/roadmaps/rentbook/decisions.md, docs/roadmaps/rentbook/discoveries.md, docs/roadmaps/rentbook/state.md, docs/roadmaps/rentbook/horizons/horizon-37-deposit-settlement-roadmap.json, docs/roadmaps/rentbook/horizons/horizon-37-deposit-settlement-roadmap.md | Changed: GLOSSARY.md, the spec, billing/application/deposit_account.rs, billing/domain/{deposit_account,errors,mod}.rs, new billing/domain/deposit_settlement_tests.rs, core tests/deposit_account_properties.rs, store src/deposit_repository.rs and tests/deposit_repository.rs, src-tauri commands/billing.rs, error.rs and tests/deposit_commands.rs (mapping test). Adds DeductionKind, Deduction, Refund and their reversals; record_deduction, record_refund, reverse_settlement; undoable() is the one check behind every undo and can_be_undone; restore checks Held after every entry; Still to come uses unreversed Holds. InconsistentDepositParts variants renamed to kind-neutral names. The store refuses the new entries. | Compensation: revert the code; no command creates these entries and the store refuses them.",
+      "unplannedFiles": [
+        "src-tauri/tests/deposit_commands.rs"
+      ],
+      "completedAt": "2026-12-26T09:09:34+02:00",
+      "gateRun": "pins: pass; core-deps: pass; fmt: pass; clippy: pass; test: pass; ui-typecheck: pass; ui-test: pass; ui-build: pass",
+      "gradeResult": {
+        "phaseId": "deposit-settlement-rules",
+        "dimensionScores": [
+          {
+            "dimensionId": "held-and-still-to-come-boundaries",
+            "score": 9,
+            "pass": true,
+            "evidence": "deposit_settlement_tests.rs:131-150 accepts exactly Held, refuses Held+1 for both kinds, account unchanged; :158 Hold undo refused then allowed; :175 Still to come 0 and a Hold of 1 refused; property test compares with AGREED minus unreversed Holds; GLOSSARY.md reworded."
+          },
+          {
+            "dimensionId": "undo-hits-only-its-own-kind",
+            "score": 9,
+            "pass": true,
+            "evidence": "undoable() (deposit_account.rs:407) backs reverse_hold, reverse_settlement and can_be_undone; tests :264, :284, :300 and the property test cover wrong kinds, repeats, unknown ids and agreement; :246 checks originals stay and reversals come last."
+          },
+          {
+            "dimensionId": "restore-checks-without-locking-out",
+            "score": 9,
+            "pass": true,
+            "evidence": "restore (deposit_account.rs:170) checks Held after every entry and takes only DepositAccountParts; comment lists recording-only rules; tests :324-:394 reject the broken histories, :408 opens Holds above the cap plus a Refund."
+          },
+          {
+            "dimensionId": "pair-reference-in-the-type",
+            "score": 9,
+            "pass": true,
+            "evidence": "DeductionKind::UnpaidRent holds a LedgerEntryId directly (deposit_account.rs:42), no Option and no runtime pairing check; imports are std, time, shared and own errors only."
+          },
+          {
+            "dimensionId": "store-refuses-whole-save",
+            "score": 9,
+            "pass": true,
+            "evidence": "Store test runs 5 cases including a new Hold then a Refund, expects Storage and unchanged rows; SettlementNotStorable inside the savepoint; command mapping has no catch-all and a test pins all six kind texts."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "reverse_settlement (deposit_account.rs:367) undoes an UnpaidRent Deduction without signalling that its paired Deposit Transfer must be reversed too. The use-cases phase must do it, or Held and the rent ledger will disagree.",
+        "answers": {
+          "rightProblem": "Yes. Held, Still to come and undo rules sit in DepositAccount itself (deposit_account.rs:256, 407, 433), so later use cases cannot take Held below zero.",
+          "simplest": "Yes. No new port, trait or file beyond one test file; the reversal structs follow the existing DepositHoldReversal.",
+          "reliable": "Refusals happen before any push; a second undo is refused; a refused save rolls back through the savepoint. Old Hold-only accounts cannot be locked out by the new restore check.",
+          "fitsRepo": "Yes. Reuses the Parts/restore pattern, in_savepoint, the exhaustive deposit_refusal match and a separate test module like credit_entry_tests.rs."
+        },
+        "sizeChecks": [
+          {
+            "what": "DepositAccount entries for one lease, in memory and as billing_deposit_entry rows",
+            "math": "~4 KB per entry with a full note x ~50 entries (estimate) = ~210 KB",
+            "limit": "SQLite default 1 GB per row and app memory; one account loaded at a time",
+            "ok": true
+          }
+        ],
+        "lessonsApplied": [
+          "L1"
+        ],
+        "simplerPath": "",
+        "evidence": [
+          "crates/rentbook-core/src/billing/domain/deposit_account.rs",
+          "crates/rentbook-core/src/billing/domain/deposit_settlement_tests.rs",
+          "crates/rentbook-store/src/deposit_repository.rs:80-260",
+          "cargo test --workspace --locked: exit 0"
+        ]
+      }
+    },
+    {
+      "phaseId": "deposit-settlement-use-cases",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-26T09:12:11+02:00",
+      "baseRef": "774dd6bd1e0531b6c0ee83e631135c533ee49ca0",
+      "baseDirty": true,
+      "notes": "Dirty at start (phase 1 of this horizon, uncommitted): GLOSSARY.md;crates/rentbook-core/src/billing/application/deposit_account.rs;crates/rentbook-core/src/billing/domain/deposit_account.rs;crates/rentbook-core/src/billing/domain/errors.rs;crates/rentbook-core/src/billing/domain/mod.rs;crates/rentbook-core/tests/deposit_account_properties.rs;crates/rentbook-store/src/deposit_repository.rs;crates/rentbook-store/tests/deposit_repository.rs;\"docs/Rentbook \\342\\200\\224 Personal Lease & Rent Manager.md\";docs/roadmaps/rentbook/decisions.md;docs/roadmaps/rentbook/discoveries.md;docs/roadmaps/rentbook/state.md;src-tauri/src/commands/billing.rs;src-tauri/src/error.rs;src-tauri/tests/deposit_commands.rs;crates/rentbook-core/src/billing/domain/deposit_settlement_tests.rs;docs/roadmaps/rentbook/horizons/horizon-37-deposit-settlement-roadmap.json;docs/roadmaps/rentbook/horizons/horizon-37-deposit-settlement-roadmap.md;docs/roadmaps/rentbook/horizons/horizon-37-deposit-settlement-roadmap.status.json;docs/roadmaps/rentbook/horizons/horizon-37-deposit-settlement-roadmap.status.last_good.json; | Start-state snapshot of tracked files: git stash object db077cae404d85ca9de59cd13615534cadcadf1c (diff against it isolates this phase). | Changed: new core billing/application/deposit_settlement.rs (record_deduction, record_refund, reverse_settlement over SettlementStores) with deposit_settlement_tests.rs and the settled_lease.rs fixture; new application/document_removal.rs (delete_stored_document, delete_stored_documents); lease_terms_query.rs (SettlementStart on DepositTerms); ports.rs (five evidence methods); deposit_account.rs view (can_settle, can_undo, evidence, today); unit_of_work.rs in core and store (deposit_settlement accessor, in-memory evidence); broken_storage.rs; domain errors.rs; store deposit_repository.rs refuses evidence calls; callers in commands/billing.rs and deposit_migration.rs; error.rs messages; spec INV-B7, B8, B26, B27, B28 and Annual Report; GLOSSARY Deduction and Evidence. Unplanned: check_settlement_amount made pub, note limit and document_on visibility widened, a store test that evidence calls are refused, and new fields in the DepositLine literals of src-tauri/tests/deposit_commands.rs (inputs only, no assertion changed). lease_account.rs needed no change. | Compensation: revert the code; no command calls the new use cases.",
+      "unplannedFiles": [
+        "crates/rentbook-core/src/application/contract.rs",
+        "crates/rentbook-core/src/billing/application/ledger_adjustment.rs",
+        "crates/rentbook-core/src/billing/domain/deposit_account.rs",
+        "crates/rentbook-core/src/billing/application/deposit_settlement_tests.rs",
+        "crates/rentbook-core/src/billing/application/settled_lease.rs",
+        "crates/rentbook-store/tests/deposit_repository.rs",
+        "src-tauri/tests/deposit_commands.rs"
+      ],
+      "completedAt": "2026-12-26T09:26:51+02:00",
+      "gradeResult": {
+        "phaseId": "deposit-settlement-use-cases",
+        "dimensionScores": [
+          {
+            "dimensionId": "settlement-window-and-dates",
+            "score": 9,
+            "pass": true,
+            "evidence": "check_settlement (deposit_settlement.rs) serves both record_deduction and record_refund. The inv_b26_ tests run both on Draft, Signed, Active, holdover, Renewed, Cancelled and move-out tomorrow/today/yesterday. The inv_b27_ tests cover both limits, the day outside each, a Cancelled lease (2020 date accepted, tomorrow refused) and a December date entered in January. settle_both_ways compares deposit, ledger, tracking, evidence and documents after each refusal. Not a 10: the use-case tests only end leases before their term end; a move-out after term end is checked only in lease_terms_query.rs."
+          },
+          {
+            "dimensionId": "unpaid-rent-pair-is-atomic",
+            "score": 9,
+            "pass": true,
+            "evidence": "record_deduction uses open_ledger and post_deposit_transfer(amount, on) and keeps the returned id. inv_b8_ tests check one DepositTransfer with the typed date and id, oldest charge paid first, and a Pending opening balance written first with its tracking removed. They refuse above Outstanding (with and without Pending), no open charge, a date before the opening balance, a Cancelled lease and supplied evidence, each with stored state unchanged. The failing second save leaves no ledger and the balance still Pending. Damage, Cleaning and Other leave ledger and Arrears equal. Not a 10: proven only on the in-memory unit of work so far."
+          },
+          {
+            "dimensionId": "undo-after-other-corrections",
+            "score": 9,
+            "pass": true,
+            "evidence": "paired_transfer finds the ledger entry by the id kept on the Deduction. Tests assert exact owed months, Credit and Held after a payment was undone and after a rent charge was undone, including money that had become Credit. Two equal Deductions: only entry 2's transfer is reversed. Second undo, a Hold, reversals and an unknown id are refused with stored state unchanged. Both reversals are dated TODAY, a failing save leaves neither, and can_be_undone is false for DepositTransfer. Not a 10: no undo test where a Pending opening balance was written by the Deduction itself."
+          },
+          {
+            "dimensionId": "evidence-checked-as-a-set",
+            "score": 9,
+            "pass": true,
+            "evidence": "delete_keeping_evidence (document_removal.rs) deletes all, drops all evidence, then checks each affected Deduction not undone. inv_b7_ tests refuse all three kinds with no Document and with one stored plus one missing (DocumentNotFound); a repeated id counts once. inv_b28_ tests: either of two can go alone, both together refused, a mixed request deletes nothing, and a Document proving two Deductions goes only after both are undone. Not a 10: single and bulk are not yet run on SQLite."
+          },
+          {
+            "dimensionId": "contexts-stay-apart",
+            "score": 8,
+            "pass": true,
+            "evidence": "grep EndReason in core/src/billing and grep billing in core/src/documents both print nothing. SettlementStart is mapped in lease_terms_query.rs. document_removal.rs is in core/src/application. deposit_commands passes; its diff only adds can_undo and evidence inputs. No trait method has a default body, and a store test checks that all five SQLite evidence calls return Storage. Not higher: deposit_settlement.rs:9 is Billing's first import of Documents and takes the whole DocumentRepository for one existence check."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "An UnpaidRent Deduction on a Cancelled lease returns LeaseNotBilledYet, shown as 'the ledger can be changed once the lease has started' (error.rs:394-397). That lease never starts. The commands phase plans to reword only NoOpenCharge.",
+        "answers": {
+          "rightProblem": "Yes. record_deduction, record_refund and reverse_settlement change the deposit, ledger and evidence in one run, and deletion is checked on what remains after the request. This is the phase goal, not a workaround.",
+          "simplest": "Mostly. SettlementStores (deposit_settlement.rs) repeats the DepositSettlement tuple (unit_of_work.rs) with leases swapped for LeaseTermsQuery; one could go, but it gives the five stores names. No other extra layer found.",
+          "reliable": "Refusals and a failing second save roll back (tests in deposit_settlement_tests.rs). A second undo is refused. Errors surface, and SQLite evidence calls fail loudly. Tested in memory only; the storage phase plans shared contract cases.",
+          "fitsRepo": "Reuses open_ledger (lease_account.rs), the 2000-character note limit (ledger_adjustment.rs:11) and the expense_removal.rs pattern for a cross-context delete. New: Billing imports DocumentRepository directly."
+        },
+        "sizeChecks": [
+          {
+            "what": "Evidence keys (lease, entry, document), in memory now and in a SQLite table next phase",
+            "math": "24 bytes (three u64 ids) × 5,000 (estimate: 500 ended leases × 5 Deductions × 2 Documents; no real data read) = about 120 KB",
+            "limit": "SQLite database file, far above 1 GB; in-memory store is used by tests",
+            "ok": true
+          },
+          {
+            "what": "Deposit entries with notes, whole account loaded per lease",
+            "math": "up to 8 KB (2,000 characters × 4 bytes) × 50 entries (estimate for one lease) = about 400 KB",
+            "limit": "process memory; SQLite default maximum of 1 GB per value",
+            "ok": true
+          }
+        ],
+        "lessonsApplied": [
+          "L1"
+        ],
+        "simplerPath": "",
+        "evidence": [
+          "crates/rentbook-core/src/billing/application/deposit_settlement.rs",
+          "crates/rentbook-core/src/application/document_removal.rs",
+          "crates/rentbook-core/src/billing/application/deposit_settlement_tests.rs",
+          "crates/rentbook-core/src/billing/application/settled_lease.rs",
+          "crates/rentbook-core/src/billing/application/lease_account.rs (open_ledger)",
+          "crates/rentbook-core/src/application/unit_of_work.rs",
+          "src-tauri/src/error.rs:394-413",
+          "docs/roadmaps/rentbook/decisions.md:254-266",
+          "roadmap fields: changes of deposit-settlement-storage and deposit-settlement-commands",
+          "docs/roadmaps/LESSONS.md"
+        ]
+      },
+      "gateRun": "compile: pass; pins: pass; core-deps: pass; fmt: pass; clippy: pass; test-core: pass; test-vault: pass; test-store: pass; test-app: pass; ui-typecheck: pass; ui-test: pass; ui-build: pass"
+    },
+    {
+      "phaseId": "deposit-settlement-storage",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-26T07:45:53Z",
+      "baseRef": "774dd6bd1e0531b6c0ee83e631135c533ee49ca0",
+      "baseDirty": true,
+      "notes": "Dirty at start (phases 1-2 of this horizon, uncommitted): GLOSSARY.md;crates/rentbook-core/src/application/broken_storage.rs;crates/rentbook-core/src/application/contract.rs;crates/rentbook-core/src/application/mod.rs;crates/rentbook-core/src/application/unit_of_work.rs;crates/rentbook-core/src/billing/application/deposit_account.rs;crates/rentbook-core/src/billing/application/ledger_adjustment.rs;crates/rentbook-core/src/billing/application/mod.rs;crates/rentbook-core/src/billing/application/ports.rs;crates/rentbook-core/src/billing/domain/deposit_account.rs;crates/rentbook-core/src/billing/domain/errors.rs;crates/rentbook-core/src/billing/domain/mod.rs;crates/rentbook-core/src/leasing/application/lease_terms_query.rs;crates/rentbook-core/src/leasing/application/mod.rs;crates/rentbook-core/tests/deposit_account_properties.rs;crates/rentbook-store/src/deposit_repository.rs;crates/rentbook-store/src/unit_of_work.rs;crates/rentbook-store/tests/deposit_migration.rs;crates/rentbook-store/tests/deposit_repository.rs;\"docs/Rentbook \\342\\200\\224 Personal Lease & Rent Manager.md\";docs/roadmaps/rentbook/decisions.md;docs/roadmaps/rentbook/discoveries.md;docs/roadmaps/rentbook/state.md;src-tauri/src/commands/billing.rs;src-tauri/src/error.rs;src-tauri/tests/deposit_commands.rs;crates/rentbook-core/src/application/document_removal.rs;crates/rentbook-core/src/billing/application/deposit_settlement.rs;crates/rentbook-core/src/billing/application/deposit_settlement_tests.rs;crates/rentbook-core/src/billing/application/settled_lease.rs;crates/rentbook-core/src/billing/domain/deposit_settlement_tests.rs;docs/roadmaps/rentbook/horizons/horizon-37-deposit-settlement-roadmap.json;docs/roadmaps/rentbook/horizons/horizon-37-deposit-settlement-roadmap.md;docs/roadmaps/rentbook/horizons/horizon-37-deposit-settlement-roadmap.status.json;docs/roadmaps/rentbook/horizons/horizon-37-deposit-settlement-roadmap.status.last_good.json | Start-state snapshot of tracked files: git stash object 19b7cc5745cc3d9c26e48a88b2f43bece01a3b15 (diff against it isolates this phase). | Changed: new migration 0017_billing_deposit_settlement.sql (deduction_kind, note, ledger_entry_id columns; billing_deduction_evidence table keyed by lease, entry, document, indexed by document) and migrations/mod.rs; store deposit_repository.rs reads and writes all six entry kinds, refuses rows whose columns do not fit their kind, and implements the five evidence methods in the caller's transaction (live_evidence is one SQL join matched on lease_id and entry_id); mapping/billing.rs and mapping/mod.rs fixed texts; new core application/contract_deposit_settlement.rs with 12 cases listed in contract.rs and exported in mod.rs, run by both stores; new store tests/deposit_settlement_migration.rs (schema 16 upgrade); tests/deposit_repository.rs row-shape, relock, diverged and evidence tests replace the two tests of the temporary refusals; version pins 16 to 17 in seven test files, notice_days_migration.rs now separates NOTICE_VERSION from LATEST_VERSION. No file outside the plan. | Compensation: before a real vault is opened with this version, revert the code; afterwards restore a copy of the vault folder that the user made before the first unlock.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-26T08:03:46Z",
+      "gateRun": "pins: pass; core-deps: pass; fmt: pass; clippy: pass; test (second full run; first run exited 101, see payloadNote): pass; ui-typecheck: pass; ui-test: pass; ui-build: pass",
+      "gradeResult": {
+        "phaseId": "deposit-settlement-storage",
+        "dimensionScores": [
+          {
+            "dimensionId": "schema-16-upgrade-loses-nothing",
+            "score": 9,
+            "pass": true,
+            "evidence": "deposit_settlement_migration.rs builds the vault with migrations()[..15], asserts version 16, then seeds by raw SQL: live and reversed Holds, ledger entries with APPLIED/RELEASED allocations, Documents with and without Links. After relock it compares six full old-column row sets, checks version 17, NULL new columns and an empty evidence table. A second test adds a Deduction with evidence and relocks. In migrations/ only mod.rs changed and 0017 is new."
+          },
+          {
+            "dimensionId": "row-shape-round-trip",
+            "score": 9,
+            "pass": true,
+            "evidence": "deposit_repository.rs entry() matches all six columns without a per-column wildcard. Tests relock and compare a whole account with all four Deduction kinds, Refunds with and without a note, and both reversals; 17 malformed raw rows are refused, including every one the rubric names; 4 well-formed rows load. Mapping tests list each text literally in both directions. Re-saving adds no row; a changed note, removed note or changed paired id is refused."
+          },
+          {
+            "dimensionId": "both-stores-run-one-contract",
+            "score": 9,
+            "pass": true,
+            "evidence": "All 12 pub fn cases in contract_deposit_settlement.rs are in unit_of_work_contract!, and each shows as ok exactly twice in the test log. Two rollback cases compare accounts, ledgers, tracking, evidence and documents before and after. UnpaidRent record and undo are checked in separate runs for Held and open charges. Typed dates (Dec 2-6) differ from today (Dec 10) and read back. The file has no SQL and no rusqlite."
+          },
+          {
+            "dimensionId": "live-evidence-query-is-lease-scoped",
+            "score": 9,
+            "pass": true,
+            "evidence": "proof_of_live_deductions is one SELECT DISTINCT joining on lease_id and entry_id, with NOT EXISTS using lease_id and reverses_entry_id; no account is loaded. The two-lease case undoes entry 2 in each direction. The shared-Document case covers listed once, kept while one is live, dropped after both undos. Same-run staged evidence is covered. The primary key and document_id index are asserted through pragma queries."
+          },
+          {
+            "dimensionId": "evidence-rows-follow-the-document",
+            "score": 9,
+            "pass": true,
+            "evidence": "Contract cases on both stores: Document 4 is deleted, next_id returns 4 again, and the new Document proves nothing on either lease. Single and bulk unlink leave evidence intact with no Links left. Refused single and bulk deletes compare the whole stored state, evidence and Documents included. After the undo the delete clears the evidence and the account keeps all 3 entries."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "The app's delete commands still call the unchecked deletes (src-tauri/src/commands/documents.rs:805, 823), so evidence is not guarded there yet. Harmless until Deductions can be recorded; phase deposit-settlement-commands must switch both.",
+        "answers": {
+          "rightProblem": "Yes. The temporary save and evidence refusals in deposit_repository.rs are replaced by real storage, and a schema 16 vault upgrades with its old rows equal (deposit_settlement_migration.rs).",
+          "simplest": "Yes. Three nullable columns, one table, one index, no new port. NewRow in deposit_repository.rs is the only new helper struct, and it keeps the insert to one statement for six entry kinds.",
+          "reliable": "Yes. Writes sit in the caller's transaction with savepoints; repeat saves add no rows; repeat evidence is ON CONFLICT DO NOTHING; malformed rows give errors. Rollback cases pass on both stores.",
+          "fitsRepo": "Yes. ADD COLUMN as in 0016_lease_notice_days.sql, fixed match strings in mapping/billing.rs, the existing in_savepoint, and a contract file beside contract_deposits.rs."
+        },
+        "sizeChecks": [
+          {
+            "what": "billing_deduction_evidence rows in the SQLCipher vault",
+            "math": "about 60 bytes per row with its index × 1,000 rows (100 ended leases × 5 Deductions × 2 Documents) = about 60 KB. All figures are estimates; no real data was read",
+            "limit": "SQLite database size limit, about 281 TB at the largest page size; the live-evidence list also fits easily in memory",
+            "ok": true
+          },
+          {
+            "what": "new rows and columns in billing_deposit_entry",
+            "math": "about 200 bytes per entry × 1,000 entries (100 leases × 10 entries) = about 200 KB. Estimates; no real data was read",
+            "limit": "SQLite database size limit, about 281 TB at the largest page size",
+            "ok": true
+          }
+        ],
+        "lessonsApplied": [
+          "L1"
+        ],
+        "simplerPath": "",
+        "evidence": [
+          "crates/rentbook-store/src/deposit_repository.rs (phase diff)",
+          "crates/rentbook-store/src/migrations/0017_billing_deposit_settlement.sql",
+          "crates/rentbook-store/tests/deposit_settlement_migration.rs",
+          "crates/rentbook-store/tests/deposit_repository.rs (phase diff)",
+          "crates/rentbook-core/src/application/contract_deposit_settlement.rs",
+          "crates/rentbook-core/src/application/document_removal.rs",
+          "crates/rentbook-core/src/application/unit_of_work.rs:621-706 (in-memory store)",
+          "src-tauri/src/commands/documents.rs:805 and 823 (grep)",
+          "roadmap field phases[deposit-settlement-commands].changes"
+        ]
+      },
+      "failures": [
+        {
+          "at": "2026-12-26T08:03:46Z",
+          "attempt": 1,
+          "by": "execute",
+          "kind": "gate",
+          "gate": "cargo test --workspace --locked",
+          "detail": "4 tests in rentbook-vault tests/database.rs failed (3 inv_s4_*, 1 inv_s5_*): An error occurred with PRAGMA key or rekey",
+          "resolvedBy": "retry",
+          "resolution": "No code change; vault crate untouched. The binary passed 60 reruns and the second full run was green. Root cause not found."
+        }
+      ]
+    },
+    {
+      "phaseId": "deposit-settlement-commands",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-26T14:47:44Z",
+      "baseRef": "774dd6bd1e0531b6c0ee83e631135c533ee49ca0",
+      "baseDirty": true,
+      "notes": "Dirty at start (phases 1-3 of this horizon, uncommitted): GLOSSARY.md;crates/rentbook-core/src/application/broken_storage.rs;crates/rentbook-core/src/application/contract.rs;crates/rentbook-core/src/application/mod.rs;crates/rentbook-core/src/application/unit_of_work.rs;crates/rentbook-core/src/billing/application/deposit_account.rs;crates/rentbook-core/src/billing/application/ledger_adjustment.rs;crates/rentbook-core/src/billing/application/mod.rs;crates/rentbook-core/src/billing/application/ports.rs;crates/rentbook-core/src/billing/domain/deposit_account.rs;crates/rentbook-core/src/billing/domain/errors.rs;crates/rentbook-core/src/billing/domain/mod.rs;crates/rentbook-core/src/leasing/application/lease_terms_query.rs;crates/rentbook-core/src/leasing/application/mod.rs;crates/rentbook-core/tests/deposit_account_properties.rs;crates/rentbook-store/src/deposit_repository.rs;crates/rentbook-store/src/mapping/billing.rs;crates/rentbook-store/src/mapping/mod.rs;crates/rentbook-store/src/migrations/mod.rs;crates/rentbook-store/src/unit_of_work.rs;crates/rentbook-store/tests/category_migration.rs;crates/rentbook-store/tests/deposit_migration.rs;crates/rentbook-store/tests/deposit_repository.rs;crates/rentbook-store/tests/expense_migration.rs;crates/rentbook-store/tests/lease_repository.rs;crates/rentbook-store/tests/ledger_repository.rs;crates/rentbook-store/tests/notice_days_migration.rs;crates/rentbook-store/tests/vendor_migration.rs;\"docs/Rentbook \\342\\200\\224 Personal Lease & Rent Manager.md\";docs/roadmaps/rentbook/decisions.md;docs/roadmaps/rentbook/discoveries.md;docs/roadmaps/rentbook/state.md;src-tauri/src/commands/billing.rs;src-tauri/src/error.rs;src-tauri/tests/deposit_commands.rs;crates/rentbook-core/src/application/contract_deposit_settlement.rs;crates/rentbook-core/src/application/document_removal.rs;crates/rentbook-core/src/billing/application/deposit_settlement.rs;crates/rentbook-core/src/billing/application/deposit_settlement_tests.rs;crates/rentbook-core/src/billing/application/settled_lease.rs;crates/rentbook-core/src/billing/domain/deposit_settlement_tests.rs;crates/rentbook-store/src/migrations/0017_billing_deposit_settlement.sql;crates/rentbook-store/tests/deposit_settlement_migration.rs;docs/roadmaps/rentbook/horizons/horizon-37-deposit-settlement-roadmap.json;docs/roadmaps/rentbook/horizons/horizon-37-deposit-settlement-roadmap.md;docs/roadmaps/rentbook/horizons/horizon-37-deposit-settlement-roadmap.status.json;docs/roadmaps/rentbook/horizons/horizon-37-deposit-settlement-roadmap.status.last_good.json | Start-state snapshot of tracked files: git stash object b563b67114350e55b2d977b2dc9ce2345a404a15 (diff against it isolates this phase). | Changed: src-tauri commands/billing.rs adds record_deposit_deduction, record_deposit_refund and reverse_deposit_settlement, canSettle on the view, and deductionKind, note, evidence (id, current name) and canUndo on each entry; all six deposit commands now share on_deposit, which reads evidence names in the same run. commands/documents.rs deletes through delete_stored_document(s); documents/application/mod.rs makes the unchecked deletes pub(crate). error.rs rewords NoOpenCharge; the Deduction command maps LeaseNotBilledYet to NoOpenCharge, since a lease that can be settled but was never billed was cancelled before it started. Registered in lib.rs, build.rs, capabilities and three generated permission files; pins 76 to 79. contract.ts and contract.test.ts mirror and check the DTOs; fixtures updated. New tests/deposit_settlement_commands.rs (15 tests). RecordDepositForm.test.tsx needed no change. No file outside the plan. | Compensation: revert the code and return the pins to 76; no screen calls the commands. | After grading: one overlong doc comment in documents.rs rewrapped, no code change.",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-26T14:56:16Z",
+      "gateRun": "check-pins: pass; fmt: pass; clippy: pass; test: pass; core-deps: pass; ui-typecheck: pass; ui-test: pass; ui-build: pass",
+      "gradeResult": {
+        "phaseId": "deposit-settlement-commands",
+        "overallPass": true,
+        "dimensionScores": [
+          {
+            "dimensionId": "evidence-refusal-keeps-files",
+            "score": 9,
+            "pass": true,
+            "evidence": "deposit_settlement_commands.rs deleting_the_last_evidence_... runs single and bulk (unrelated + proof): both rows, 2 blobs and the readable bytes are kept; after the undo the delete succeeds and the files go. The exact message has no digit or name. documents.rs uses delete_stored_document(s); the unchecked deletes are pub(crate) and the rubric grep finds nothing."
+          },
+          {
+            "dimensionId": "typed-input-boundaries",
+            "score": 9,
+            "pass": true,
+            "evidence": "Tests cover empty, malformed, future and pre-move-out dates for Damage, UnpaidRent and Refund with exact text and unchanged view and rent figures; 2000/2001 Hebrew characters, padded and blank notes; '', 'damage', 'UNPAID_RENT', 'Refund' and 'Other ' refused as Validation. The _in functions only parse, trim and pass today on; limits stay in core check_settlement."
+          },
+          {
+            "dimensionId": "settlement-round-trip",
+            "score": 9,
+            "pass": true,
+            "evidence": "Four kinds plus a partial Refund compared as full literals, then equal after relock. The DepositTransfer has the typed date, amount and can_undo false. Damage, Cleaning, Other and Refund leave ledger, arrears and overview equal; every undo restores Held; the UnpaidRent undo restores arrears. Cross-kind undo is refused both ways. Not a 10: only one UnpaidRent Deduction is ever posted when transfers are counted."
+          },
+          {
+            "dimensionId": "view-carries-rust-decisions",
+            "score": 9,
+            "pass": true,
+            "evidence": "can_settle is tested on Active, before move-out, on move-out day, Renewed and Cancelled. can_undo comes from the core line, and the settled Hold is false until the undo. Evidence id and current name are checked by JSON after a rename. contract.test.ts reads the Rust structs for the view, entry and evidence DTOs, and satisfies ties the lists to the TS types."
+          },
+          {
+            "dimensionId": "refusal-wording-fits-both-uses",
+            "score": 8,
+            "pass": true,
+            "evidence": "error.rs now says 'this lease has no unpaid charge' with kind NoOpenCharge; write_off_commands.rs is updated and ArrearsScreen.tsx:20 keeps its own text. All listed refusals are pinned by exact text. A Cancelled lease gets NoOpenCharge through nothing_owed_when_never_billed. ERROR_KINDS is unchanged."
+          }
+        ]
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "billing.rs:920 nothing_owed_when_never_billed puts a domain inference (settleable but never billed means cancelled) in the command layer. It holds today (settlement_start, is_postable), but only one command test guards it, and core still returns LeaseNotBilledYet.",
+        "answers": {
+          "rightProblem": "Yes. Three commands cover deduct, refund and undo, and both delete commands (documents.rs delete_document_in, delete_documents_in) now go through the evidence check, so the first command that creates evidence ships with its protection.",
+          "simplest": "Mostly. on_deposit replaces repeated store.run blocks in all six deposit commands, and settle serves three. Nothing must go. The fallback name 'A document no longer on file' looks unreachable, since deletion drops the evidence rows; it is harmless.",
+          "reliable": "Each command is one unit-of-work run, so a refusal rolls back; blobs are removed only after commit (existing best-effort policy). A second undo is refused. Recording twice makes two entries, bounded by Held, as with Holds. Names are read in the same run.",
+          "fitsRepo": "Follows record_deposit_hold_in, parse_date, installation_money and the Expense DTO field check in contract.test.ts. Nit: the doc comment above delete_documents_in in documents.rs is one overlong line."
+        },
+        "sizeChecks": [
+          {
+            "what": "Deposit entries with notes and evidence links per lease, stored in SQLite by earlier phases and returned whole in DepositViewDto",
+            "math": "about 8 KB per entry (2000-character note cap, MAX_NOTE_CHARS, at up to 4 bytes) x 50 entries (estimate, no real data) = about 400 KB",
+            "limit": "SQLite default 1 GB per value and far larger per database; the view is a local in-process IPC reply with no fixed limit checked",
+            "ok": true
+          }
+        ],
+        "lessonsApplied": [
+          "L1"
+        ],
+        "simplerPath": "",
+        "evidence": [
+          "git diff b563b67114350e55b2d977b2dc9ce2345a404a15 (15 tracked files)",
+          "src-tauri/src/commands/billing.rs",
+          "src-tauri/src/commands/documents.rs",
+          "src-tauri/src/error.rs:387-500",
+          "src-tauri/tests/deposit_settlement_commands.rs",
+          "crates/rentbook-core/src/application/document_removal.rs",
+          "crates/rentbook-core/src/billing/application/deposit_settlement.rs",
+          "crates/rentbook-core/src/billing/application/lease_account.rs:170-195",
+          "crates/rentbook-core/src/leasing/application/lease_terms_query.rs:94-112",
+          "ui/src/ipc/contract.test.ts:82-109",
+          "docs/roadmaps/LESSONS.md"
+        ]
+      }
+    },
+    {
+      "phaseId": "document-evidence-browse",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-26T15:30:51Z",
+      "baseRef": "774dd6bd1e0531b6c0ee83e631135c533ee49ca0",
+      "baseDirty": true,
+      "notes": "Dirty at start: GLOSSARY.md, crates/rentbook-core/src/application/broken_storage.rs, crates/rentbook-core/src/application/contract.rs, crates/rentbook-core/src/application/contract_deposit_settlement.rs, crates/rentbook-core/src/application/document_removal.rs, crates/rentbook-core/src/application/mod.rs, crates/rentbook-core/src/application/unit_of_work.rs, crates/rentbook-core/src/billing/application/deposit_account.rs, crates/rentbook-core/src/billing/application/deposit_settlement.rs, crates/rentbook-core/src/billing/application/deposit_settlement_tests.rs, crates/rentbook-core/src/billing/application/ledger_adjustment.rs, crates/rentbook-core/src/billing/application/mod.rs, crates/rentbook-core/src/billing/application/ports.rs, crates/rentbook-core/src/billing/application/settled_lease.rs, crates/rentbook-core/src/billing/domain/deposit_account.rs, crates/rentbook-core/src/billing/domain/deposit_settlement_tests.rs, crates/rentbook-core/src/billing/domain/errors.rs, crates/rentbook-core/src/billing/domain/mod.rs, crates/rentbook-core/src/documents/application/mod.rs, crates/rentbook-core/src/leasing/application/lease_terms_query.rs, crates/rentbook-core/src/leasing/application/mod.rs, crates/rentbook-core/tests/deposit_account_properties.rs, crates/rentbook-store/src/deposit_repository.rs, crates/rentbook-store/src/mapping/billing.rs, crates/rentbook-store/src/mapping/mod.rs, crates/rentbook-store/src/migrations/0017_billing_deposit_settlement.sql, crates/rentbook-store/src/migrations/mod.rs, crates/rentbook-store/src/unit_of_work.rs, crates/rentbook-store/tests/category_migration.rs, crates/rentbook-store/tests/deposit_migration.rs, crates/rentbook-store/tests/deposit_repository.rs, crates/rentbook-store/tests/deposit_settlement_migration.rs, crates/rentbook-store/tests/expense_migration.rs, crates/rentbook-store/tests/lease_repository.rs, crates/rentbook-store/tests/ledger_repository.rs, crates/rentbook-store/tests/notice_days_migration.rs, crates/rentbook-store/tests/vendor_migration.rs, docs/Rentbook — Personal Lease & Rent Manager.md, docs/roadmaps/rentbook/decisions.md, docs/roadmaps/rentbook/discoveries.md, docs/roadmaps/rentbook/horizons/horizon-37-deposit-settlement-roadmap.json, docs/roadmaps/rentbook/horizons/horizon-37-deposit-settlement-roadmap.md, docs/roadmaps/rentbook/horizons/horizon-37-deposit-settlement-roadmap.status.json, docs/roadmaps/rentbook/horizons/horizon-37-deposit-settlement-roadmap.status.last_good.json, docs/roadmaps/rentbook/state.md, src-tauri/build.rs, src-tauri/capabilities/default.json, src-tauri/permissions/autogenerated/record_deposit_deduction.toml, src-tauri/permissions/autogenerated/record_deposit_refund.toml, src-tauri/permissions/autogenerated/reverse_deposit_settlement.toml, src-tauri/src/commands/billing.rs, src-tauri/src/commands/documents.rs, src-tauri/src/error.rs, src-tauri/src/lib.rs, src-tauri/tests/commands.rs, src-tauri/tests/deposit_commands.rs, src-tauri/tests/deposit_settlement_commands.rs, src-tauri/tests/no_path_commands.rs, src-tauri/tests/write_off_commands.rs, ui/src/ipc/contract.test.ts, ui/src/ipc/contract.ts, ui/src/screens/DepositPanel.test.tsx, ui/src/screens/leaseFixture.ts | Changed: new application/document_browse.rs; application/mod.rs, contract.rs, contract_deposit_settlement.rs; src-tauri commands/documents.rs, tests/documents_commands.rs, tests/deposit_settlement_commands.rs; ui contract.ts and the six screen test fixtures; GLOSSARY.md. browse_stored_documents reads live evidence, runs the unchanged browse_documents, moves evidence without Links from Unlinked to Linked, lowers the Unlinked count by it and returns the listed evidence ids; browse_documents_in sends them as evidenceIds. Snapshot of tracked files before this phase: a4c0d85487fac5a173bad3ceaa4d35b0d15b81a4 (git stash create). | Compensation known, not needed: revert the code; nothing is stored. Not run: cargo deny, npm audit, gitleaks (CI only).",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-26T15:36:00Z",
+      "gateRun": "pins: pass, core-deps (g5): pass, fmt: pass, clippy: pass, test: pass, ui-typecheck: pass, ui-test: pass, ui-build: pass",
+      "gradeResult": {
+        "phaseId": "document-evidence-browse",
+        "dimensionScores": [
+          {
+            "dimensionId": "every-document-in-one-group",
+            "score": 9,
+            "pass": true,
+            "evidence": "All criteria met. The four-Document inv_d23_ case checks exact ordered lists for All, Linked and Unlinked on both stores; a second covers search, type, a ticked lease and the UnlinkedWithRecord refusal. Not a 10: the glossary sentence is hard to read."
+          },
+          {
+            "dimensionId": "unlinked-count-equals-list",
+            "score": 9,
+            "pass": true,
+            "evidence": "All criteria met. The whole DocumentCounts is compared with plain browse_documents over six queries, and count against list after each undo. Not a 10: an unguarded usize subtraction relies on evidence rows always naming a stored Document."
+          },
+          {
+            "dimensionId": "evidence-ids-follow-live-deductions",
+            "score": 9,
+            "pass": true,
+            "evidence": "All criteria met. Two command tests see the id appear, survive a relock, vanish after the undo and stay until both Deductions are undone; evidenceIds is in the pinned keys, DocumentDto is unchanged. Not a 10: nothing goes beyond the criteria."
+          }
+        ],
+        "overallPass": true
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "Until document-evidence-mark lands, DocumentTile.tsx:106 still prints 'Unlinked' on evidence with no Links, even under the Linked filter, contradicting the new count. The next phase plans the fix; don't ship this phase without it.",
+        "answers": {
+          "rightProblem": "Yes. The Unlinked list and count come from browse_documents, which cannot see Billing evidence; corrected in Rust, not in the UI (document_browse.rs:22-55).",
+          "simplest": "One 67-line file, one use case, one small result struct, one helper; no new port, SQL or command. all_links is read a second time, the price of leaving the documents code unchanged.",
+          "reliable": "Read-only: nothing accumulates. The count subtraction has no FK behind it (migration 0017), but recording checks the Document exists and both delete use cases remove its evidence.",
+          "fitsRepo": "Follows application/document_removal.rs and expense_removal.rs; the shared contract cases run on both stores."
+        },
+        "sizeChecks": [],
+        "lessonsApplied": [
+          "L1"
+        ],
+        "simplerPath": "",
+        "evidence": [
+          "crates/rentbook-core/src/application/document_browse.rs",
+          "crates/rentbook-core/src/documents/application/use_cases.rs:160-235",
+          "crates/rentbook-store/src/deposit_repository.rs:393-408",
+          "src-tauri/src/commands/documents.rs:389-418",
+          "ui/src/screens/DocumentTile.tsx:104-108"
+        ]
+      }
+    },
+    {
+      "phaseId": "document-evidence-mark",
+      "status": "done",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-26T15:39:44Z",
+      "baseRef": "774dd6bd1e0531b6c0ee83e631135c533ee49ca0",
+      "baseDirty": true,
+      "notes": "Dirty at start: GLOSSARY.md, crates/rentbook-core/src/application/broken_storage.rs, crates/rentbook-core/src/application/contract.rs, crates/rentbook-core/src/application/contract_deposit_settlement.rs, crates/rentbook-core/src/application/document_browse.rs, crates/rentbook-core/src/application/document_removal.rs, crates/rentbook-core/src/application/mod.rs, crates/rentbook-core/src/application/unit_of_work.rs, crates/rentbook-core/src/billing/application/deposit_account.rs, crates/rentbook-core/src/billing/application/deposit_settlement.rs, crates/rentbook-core/src/billing/application/deposit_settlement_tests.rs, crates/rentbook-core/src/billing/application/ledger_adjustment.rs, crates/rentbook-core/src/billing/application/mod.rs, crates/rentbook-core/src/billing/application/ports.rs, crates/rentbook-core/src/billing/application/settled_lease.rs, crates/rentbook-core/src/billing/domain/deposit_account.rs, crates/rentbook-core/src/billing/domain/deposit_settlement_tests.rs, crates/rentbook-core/src/billing/domain/errors.rs, crates/rentbook-core/src/billing/domain/mod.rs, crates/rentbook-core/src/documents/application/mod.rs, crates/rentbook-core/src/leasing/application/lease_terms_query.rs, crates/rentbook-core/src/leasing/application/mod.rs, crates/rentbook-core/tests/deposit_account_properties.rs, crates/rentbook-store/src/deposit_repository.rs, crates/rentbook-store/src/mapping/billing.rs, crates/rentbook-store/src/mapping/mod.rs, crates/rentbook-store/src/migrations/0017_billing_deposit_settlement.sql, crates/rentbook-store/src/migrations/mod.rs, crates/rentbook-store/src/unit_of_work.rs, crates/rentbook-store/tests/category_migration.rs, crates/rentbook-store/tests/deposit_migration.rs, crates/rentbook-store/tests/deposit_repository.rs, crates/rentbook-store/tests/deposit_settlement_migration.rs, crates/rentbook-store/tests/expense_migration.rs, crates/rentbook-store/tests/lease_repository.rs, crates/rentbook-store/tests/ledger_repository.rs, crates/rentbook-store/tests/notice_days_migration.rs, crates/rentbook-store/tests/vendor_migration.rs, docs/Rentbook — Personal Lease & Rent Manager.md, docs/roadmaps/rentbook/decisions.md, docs/roadmaps/rentbook/discoveries.md, docs/roadmaps/rentbook/horizons/horizon-37-deposit-settlement-roadmap.json, docs/roadmaps/rentbook/horizons/horizon-37-deposit-settlement-roadmap.md, docs/roadmaps/rentbook/horizons/horizon-37-deposit-settlement-roadmap.status.json, docs/roadmaps/rentbook/horizons/horizon-37-deposit-settlement-roadmap.status.last_good.json, docs/roadmaps/rentbook/state.md, src-tauri/build.rs, src-tauri/capabilities/default.json, src-tauri/permissions/autogenerated/record_deposit_deduction.toml, src-tauri/permissions/autogenerated/record_deposit_refund.toml, src-tauri/permissions/autogenerated/reverse_deposit_settlement.toml, src-tauri/src/commands/billing.rs, src-tauri/src/commands/documents.rs, src-tauri/src/error.rs, src-tauri/src/lib.rs, src-tauri/tests/commands.rs, src-tauri/tests/deposit_commands.rs, src-tauri/tests/deposit_settlement_commands.rs, src-tauri/tests/documents_commands.rs, src-tauri/tests/no_path_commands.rs, src-tauri/tests/write_off_commands.rs, ui/src/ipc/contract.test.ts, ui/src/ipc/contract.ts, ui/src/screens/DepositPanel.test.tsx, ui/src/screens/DocumentsPanel.test.tsx, ui/src/screens/DocumentsScreen.selection.test.tsx, ui/src/screens/DocumentsScreen.test.tsx, ui/src/screens/DocumentsScreen.upload.test.tsx, ui/src/screens/PreviewWindow.test.tsx, ui/src/screens/ShellScreen.test.tsx, ui/src/screens/leaseFixture.ts | Snapshot of tracked files before this phase: 60a27c2b9187189d9d863b6add97256e970bd835 (git stash create). | Changed: ui DocumentTile.tsx, DocumentsScreen.tsx, PreviewWindow.tsx, documents.css, preview-window.css, DocumentsScreen.test.tsx, PreviewWindow.test.tsx; src-tauri/src/error.rs (LastEvidence text only), src-tauri/tests/deposit_settlement_commands.rs (untracked; pinned text only); GLOSSARY.md (Evidence entry). The tile and the preview show an Evidence mark when the Document's id is in evidenceIds of the current browse result, replacing the unlinked wording or standing beside the Links; the refusal to delete the last evidence points to the mark. | Compensation known, not needed: revert the code; nothing is stored. Not run: npm ci (existing node_modules used), cargo deny, npm audit, gitleaks (CI only).",
+      "unplannedFiles": [],
+      "completedAt": "2026-12-26T15:42:46Z",
+      "gateRun": "pins: pass, core-deps (g5): pass, fmt: pass, clippy: pass, test: pass, ui-typecheck: pass, ui-test: pass, ui-build: pass",
+      "gradeResult": {
+        "phaseId": "document-evidence-mark",
+        "overallPass": true,
+        "dimensionScores": [
+          {
+            "dimensionId": "mark-beside-links-and-in-preview",
+            "score": 8,
+            "pass": true,
+            "evidence": "DocumentTile.tsx:108-114 renders the mark outside the links branch; PreviewWindow.tsx:272-276 shows it as a chip without a button. Tests cover all four cases in tile and preview, including the unlink buttons. It is visible text styled by className. Not higher: the tile button's aria-label 'Open <name>' overrides its content, so a screen reader does not get the mark there (Link labels already had the same gap)."
+          },
+          {
+            "dimensionId": "mark-stays-current",
+            "score": 9,
+            "pass": true,
+            "evidence": "Both places derive the mark on each render from browsed.evidenceIds (DocumentsScreen.tsx:272 and 308, PreviewWindow.tsx:130), with no copied state and no inference from links, names or kinds. Tests cover flipping with Next (appears, then disappears), unlinking the last Link with tile and preview both checked after the reload, a reload without the id clearing the tile, and a preview reload clearing its mark."
+          },
+          {
+            "dimensionId": "delete-refusal-points-to-the-mark",
+            "score": 8,
+            "pass": true,
+            "evidence": "deposit_settlement_commands.rs pins one exact text for single and bulk deletion, the bulk case mixing an ordinary and an evidence Document. The text has Evidence, no digit and no name, does not say 'this document', and says to undo the deduction, not unlink. The GLOSSARY.md Evidence entry describes the mark. Not higher: the message is one long sentence with three clauses."
+          }
+        ]
+      },
+      "candidReview": {
+        "verdict": "go",
+        "biggestWorry": "The tile's mark is not exposed to screen readers: the button's aria-label 'Open <name>' (DocumentTile.tsx, doc-tile-open) replaces its content. Link labels already had this gap, but the refusal text now sends the landlord to look for the mark.",
+        "answers": {
+          "rightProblem": "Yes. The mark shows which Documents are proof, and the refusal at error.rs:499-500 points to it. The mark can also show on a Document whose deletion is allowed (a Deduction with several proofs), so 'which documents to check' is accurate.",
+          "simplest": "Yes. One boolean prop, one array prop, two conditional renders and two small CSS rules. No new file, state, helper or command. Nothing needs to go.",
+          "reliable": "Nothing is stored or accumulated, so no size check applies. The mark comes from the same browse answer as the Documents, so they cannot disagree. The refusal test confirms rows and files are kept, and the refusal is surfaced.",
+          "fitsRepo": "Yes. It follows the local chip styles (.doc-tile-link, .preview-window-chip) and the --warn/--warn-soft tokens, as .pill-vacant does in pill.css. The shared .pill class was not reused, but neighbouring Link chips do not use it either."
+        },
+        "sizeChecks": [],
+        "lessonsApplied": [
+          "L1"
+        ],
+        "simplerPath": "",
+        "evidence": [
+          "git diff 60a27c2b9187189d9d863b6add97256e970bd835 (9 files, read in full)",
+          "diff of settlement_before.rs against src-tauri/tests/deposit_settlement_commands.rs (one pinned text changed)",
+          "ui/src/screens/DocumentTile.tsx:84-118",
+          "ui/src/screens/PreviewWindow.tsx:130,269-276",
+          "ui/src/screens/DocumentsScreen.tsx:195-310",
+          "src-tauri/src/error.rs:499-501",
+          "ui/src/styles/components/pill.css",
+          "docs/design-guide.md:27-42",
+          "docs/roadmaps/rentbook/decisions.md:259-260",
+          "docs/roadmaps/LESSONS.md"
+        ]
+      }
+    },
+    {
+      "phaseId": "deposit-settlement-screens",
+      "status": "awaiting-verification",
+      "attempts": 1,
+      "compensationInvoked": false,
+      "startedAt": "2026-12-26T15:44:06Z",
+      "baseRef": "774dd6bd1e0531b6c0ee83e631135c533ee49ca0",
+      "baseDirty": true,
+      "notes": "Changed: ui/src/screens/{RecordDeductionForm,RecordRefundForm}.tsx and .test.tsx (new), DepositPanel.tsx, DepositPanel.test.tsx, DocumentPicker.tsx, LeaseDetail.tsx, LeasesScreen.tsx, LedgerPanel.tsx, LedgerPanel.test.tsx, DocumentsScreen.selection.test.tsx, ui/src/styles/screens/deposit.css, CLAUDE.md, docs/design-guide.md. Adds the deduction and refund slide-overs, one label per deposit entry kind, undo by Rust's canUndo routed by kind, and a Ledger reload after a deposit undo. | Already dirty at start (earlier phases of this horizon, uncommitted): GLOSSARY.md, crates/rentbook-core/src/application/broken_storage.rs, crates/rentbook-core/src/application/contract.rs, crates/rentbook-core/src/application/mod.rs, crates/rentbook-core/src/application/unit_of_work.rs, crates/rentbook-core/src/billing/application/deposit_account.rs, crates/rentbook-core/src/billing/application/ledger_adjustment.rs, crates/rentbook-core/src/billing/application/mod.rs, crates/rentbook-core/src/billing/application/ports.rs, crates/rentbook-core/src/billing/domain/deposit_account.rs, crates/rentbook-core/src/billing/domain/errors.rs, crates/rentbook-core/src/billing/domain/mod.rs, crates/rentbook-core/src/documents/application/mod.rs, crates/rentbook-core/src/leasing/application/lease_terms_query.rs, crates/rentbook-core/src/leasing/application/mod.rs, crates/rentbook-core/tests/deposit_account_properties.rs, crates/rentbook-store/src/deposit_repository.rs, crates/rentbook-store/src/mapping/billing.rs, crates/rentbook-store/src/mapping/mod.rs, crates/rentbook-store/src/migrations/mod.rs, crates/rentbook-store/src/unit_of_work.rs, crates/rentbook-store/tests/category_migration.rs, crates/rentbook-store/tests/deposit_migration.rs, crates/rentbook-store/tests/deposit_repository.rs, crates/rentbook-store/tests/expense_migration.rs, crates/rentbook-store/tests/lease_repository.rs, crates/rentbook-store/tests/ledger_repository.rs, crates/rentbook-store/tests/notice_days_migration.rs, crates/rentbook-store/tests/vendor_migration.rs, \"docs/Rentbook \\342\\200\\224 Personal Lease & Rent Manager.md\", docs/roadmaps/rentbook/decisions.md, docs/roadmaps/rentbook/discoveries.md, docs/roadmaps/rentbook/state.md, src-tauri/build.rs, src-tauri/capabilities/default.json, src-tauri/src/commands/billing.rs, src-tauri/src/commands/documents.rs, src-tauri/src/error.rs, src-tauri/src/lib.rs, src-tauri/tests/commands.rs, src-tauri/tests/deposit_commands.rs, src-tauri/tests/documents_commands.rs, src-tauri/tests/no_path_commands.rs, src-tauri/tests/write_off_commands.rs, ui/src/ipc/contract.test.ts, ui/src/ipc/contract.ts, ui/src/screens/DepositPanel.test.tsx, ui/src/screens/DocumentTile.tsx, ui/src/screens/DocumentsPanel.test.tsx, ui/src/screens/DocumentsScreen.selection.test.tsx, ui/src/screens/DocumentsScreen.test.tsx, ui/src/screens/DocumentsScreen.tsx, ui/src/screens/DocumentsScreen.upload.test.tsx, ui/src/screens/PreviewWindow.test.tsx, ui/src/screens/PreviewWindow.tsx, ui/src/screens/ShellScreen.test.tsx, ui/src/screens/leaseFixture.ts, ui/src/styles/components/preview-window.css, ui/src/styles/screens/documents.css, crates/rentbook-core/src/application/contract_deposit_settlement.rs, crates/rentbook-core/src/application/document_browse.rs, crates/rentbook-core/src/application/document_removal.rs, crates/rentbook-core/src/billing/application/deposit_settlement.rs, crates/rentbook-core/src/billing/application/deposit_settlement_tests.rs, crates/rentbook-core/src/billing/application/settled_lease.rs, crates/rentbook-core/src/billing/domain/deposit_settlement_tests.rs, crates/rentbook-store/src/migrations/0017_billing_deposit_settlement.sql, crates/rentbook-store/tests/deposit_settlement_migration.rs, docs/roadmaps/rentbook/horizons/horizon-37-deposit-settlement-roadmap.json, docs/roadmaps/rentbook/horizons/horizon-37-deposit-settlement-roadmap.md, docs/roadmaps/rentbook/horizons/horizon-37-deposit-settlement-roadmap.status.json, docs/roadmaps/rentbook/horizons/horizon-37-deposit-settlement-roadmap.status.last_good.json, src-tauri/permissions/autogenerated/record_deposit_deduction.toml, src-tauri/permissions/autogenerated/record_deposit_refund.toml, src-tauri/permissions/autogenerated/reverse_deposit_settlement.toml, src-tauri/tests/deposit_settlement_commands.rs"
+    }
+  ]
+}

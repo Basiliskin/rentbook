@@ -75,16 +75,24 @@ A record that deposit money for a lease arrived, in full or in part, on the date
 _Avoid_: Deposit payment, deposit received (as the record name)
 
 **Hold reversal**:
-The undo of a Hold recorded by mistake. The Hold stays listed; a Hold is reversed only once, and a reversal is never reversed.
+The undo of a Hold recorded by mistake. The Hold stays listed; a Hold is reversed only once, and a reversal is never reversed. A Hold whose money was already kept or refunded cannot be reversed until that Deduction or Refund is undone.
 _Avoid_: Delete deposit, refund (a refund gives money back; a reversal corrects a mistake)
 
 **Held (deposit)**:
-The deposit money held for a lease now: its Holds minus the Holds reversed. It is unrelated to a Held lease, which is a lease not billed until its tracking start is set.
+The deposit money held for a lease now: its Holds minus its Deductions and Refunds, leaving out every record that was undone. It is never below zero. It is unrelated to a Held lease, which is a lease not billed until its tracking start is set.
 _Avoid_: Deposit balance, Held (without saying deposit)
 
 **Still to come**:
-The part of the Agreed deposit not received yet: Agreed deposit minus Held.
+The part of the Agreed deposit never received: Agreed deposit minus the Holds not reversed. Money kept or refunded was received, so it is not still to come.
 _Avoid_: Deposit owed, deposit outstanding
+
+**Refund**:
+A record that held deposit money was paid back to the tenant, in full or in part, on the date it was paid. It can never be more than what is Held.
+_Avoid_: Deposit return, payout, reversal (which corrects a mistake)
+
+**Deduction reversal, Refund reversal**:
+The undo of a Deduction or a Refund recorded by mistake; its money counts as Held again. The original stays listed; each is undone only once, and a reversal is never undone. The button word is Undo.
+_Avoid_: Delete deduction, cancel refund
 
 **Guarantee**:
 A bank guarantee or promissory note a tenant gives as security instead of money. It has an amount and an expiry date, and is not money held.
@@ -127,8 +135,12 @@ What a lease already owed, or had in credit, on the day the landlord started tra
 _Avoid_: Carried balance, starting debt, migration balance
 
 **Deduction**:
-Part of a deposit the landlord keeps at move-out, either for unpaid rent or for damage or cleaning, which must be backed by evidence.
+Part of a deposit the landlord keeps after move-out, on the date the landlord enters. One for unpaid rent also makes a Deposit Transfer in the lease's ledger; one for damage, cleaning or another reason must have Evidence and never touches the ledger.
 _Avoid_: Penalty, charge (when meaning a deduction)
+
+**Evidence**:
+A stored Document that proves a Deduction for damage, cleaning or another reason. It is not a link, so unlinking a Document never removes it. The last Evidence of a Deduction cannot be deleted until that Deduction is undone. On the Documents page and in its preview, every Document that is Evidence shows an Evidence mark, beside its links if it has any, until each Deduction it proves is undone.
+_Avoid_: Proof, attachment, receipt (when meaning evidence)
 
 ### Reporting
 
@@ -191,7 +203,7 @@ A connection between a document and one property, unit, lease or tenant. A docum
 _Avoid_: Attachment, tag, assignment
 
 **Unlinked document**:
-A document that has no links yet, waiting to be linked to a record.
+A document that has no links and is not Evidence for a Deduction, unless that Deduction was undone, waiting to be linked to a record.
 _Avoid_: Orphan, loose file
 
 **Left-out document**:

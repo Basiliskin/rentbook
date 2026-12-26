@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use time::Date;
 
@@ -6,7 +6,7 @@ use crate::billing::application::{
     DepositAccountRepository, DepositAccountRepositoryError, LeaseLedgerRepository,
     LeaseTrackingRepository, LeaseTrackingRepositoryError, LedgerRepositoryError,
 };
-use crate::billing::domain::{DepositAccount, LeaseLedger, LeaseTracking};
+use crate::billing::domain::{DepositAccount, DepositEntryId, LeaseLedger, LeaseTracking};
 use crate::documents::application::{DocumentFilter, DocumentRepository, DocumentRepositoryError};
 use crate::documents::domain::{BlobAddress, Document, DocumentLink, EntityKind};
 use crate::expenses::application::{
@@ -119,6 +119,11 @@ pub trait UnitOfWorkTransaction:
     /// The deposit store for writing beside the lease store for reading, so recording a Hold can
     /// check the lease's agreed deposit and status.
     fn deposits(&mut self) -> (&mut dyn DepositAccountRepository, &dyn LeaseRepository);
+
+    /// The deposit, ledger and tracking stores for writing beside the lease and document stores
+    /// for reading, so a Deduction, its Deposit Transfer and its evidence change together
+    /// (INV-B7, INV-B8).
+    fn deposit_settlement(&mut self) -> DepositSettlement<'_>;
 }
 
 /// What [`UnitOfWorkTransaction::expenses`] lends out.
@@ -139,6 +144,18 @@ pub type DocumentLinking<'a> = (
     &'a dyn VendorRepository,
 );
 
+/// What [`UnitOfWorkTransaction::deposit_settlement`] lends out.
+pub type DepositSettlement<'a> = (
+    &'a mut dyn DepositAccountRepository,
+    &'a mut dyn LeaseLedgerRepository,
+    &'a mut dyn LeaseTrackingRepository,
+    &'a dyn LeaseRepository,
+    &'a dyn DocumentRepository,
+);
+
+/// One Document proving one Deduction.
+type EvidenceKey = (LeaseId, DepositEntryId, DocumentId);
+
 /// Holds the committed stores. Each `run` stages changes on top of them and swaps them in only
 /// when the command and every handler succeed, so it maps onto one database transaction.
 #[derive(Debug, Default)]
@@ -153,6 +170,7 @@ pub struct InMemoryUnitOfWork {
     vendors: BTreeMap<VendorId, Vendor>,
     expense_categories: SeededCategories,
     deposits: BTreeMap<LeaseId, DepositAccount>,
+    deposit_evidence: BTreeMap<EvidenceKey, ()>,
 }
 
 /// The categories, starting with the ones a new vault is seeded with.
@@ -193,7 +211,10 @@ impl InMemoryUnitOfWork {
             expenses: Stage::over(&self.expenses),
             vendors: Stage::over(&self.vendors),
             expense_categories: Stage::over(&self.expense_categories.0),
-            deposits: Stage::over(&self.deposits),
+            deposits: DepositStage {
+                accounts: Stage::over(&self.deposits),
+                evidence: Stage::over(&self.deposit_evidence),
+            },
         };
         let (value, events) = command(&mut transaction)?;
         for event in &events {
@@ -210,7 +231,8 @@ impl InMemoryUnitOfWork {
         let expenses = transaction.expenses.changes;
         let vendors = transaction.vendors.changes;
         let expense_categories = transaction.expense_categories.changes;
-        let deposits = transaction.deposits.changes;
+        let deposits = transaction.deposits.accounts.changes;
+        let deposit_evidence = transaction.deposits.evidence.changes;
         apply(&mut self.leases, leases);
         apply(&mut self.ledgers, ledgers);
         apply(&mut self.tracking, tracking);
@@ -221,6 +243,7 @@ impl InMemoryUnitOfWork {
         apply(&mut self.vendors, vendors);
         apply(&mut self.expense_categories.0, expense_categories);
         apply(&mut self.deposits, deposits);
+        apply(&mut self.deposit_evidence, deposit_evidence);
         Ok(value)
     }
 
@@ -254,7 +277,7 @@ pub struct Transaction<'a> {
     expenses: Stage<'a, ExpenseId, Expense>,
     vendors: Stage<'a, VendorId, Vendor>,
     expense_categories: Stage<'a, ExpenseCategoryId, ExpenseCategory>,
-    deposits: Stage<'a, LeaseId, DepositAccount>,
+    deposits: DepositStage<'a>,
 }
 
 impl Transaction<'_> {
@@ -354,6 +377,16 @@ impl UnitOfWorkTransaction for Transaction<'_> {
 
     fn deposits(&mut self) -> (&mut dyn DepositAccountRepository, &dyn LeaseRepository) {
         (&mut self.deposits, &self.leases)
+    }
+
+    fn deposit_settlement(&mut self) -> DepositSettlement<'_> {
+        (
+            &mut self.deposits,
+            &mut self.ledgers,
+            &mut self.tracking,
+            &self.leases,
+            &self.documents,
+        )
     }
 }
 
@@ -572,18 +605,29 @@ impl LeaseLedgerRepository for Stage<'_, LeaseId, LeaseLedger> {
     }
 }
 
+struct DepositStage<'a> {
+    accounts: Stage<'a, LeaseId, DepositAccount>,
+    evidence: Stage<'a, EvidenceKey, ()>,
+}
+
+impl DepositStage<'_> {
+    fn evidence_keys(&self) -> impl Iterator<Item = EvidenceKey> + '_ {
+        self.evidence.merged().into_keys()
+    }
+}
+
 /// Refuses a save whose entries do not start with the ones already staged or committed, as the
 /// SQLite store does, so the contract suite holds both to append-only saves.
-impl DepositAccountRepository for Stage<'_, LeaseId, DepositAccount> {
+impl DepositAccountRepository for DepositStage<'_> {
     fn get(
         &self,
         lease_id: LeaseId,
     ) -> Result<Option<DepositAccount>, DepositAccountRepositoryError> {
-        Ok(Stage::get(self, lease_id))
+        Ok(self.accounts.get(lease_id))
     }
 
     fn save(&mut self, account: DepositAccount) -> Result<(), DepositAccountRepositoryError> {
-        if let Some(stored) = Stage::get(self, account.lease_id()) {
+        if let Some(stored) = self.accounts.get(account.lease_id()) {
             if stored.currency() != account.currency()
                 || !account.entries().starts_with(stored.entries())
             {
@@ -593,7 +637,69 @@ impl DepositAccountRepository for Stage<'_, LeaseId, DepositAccount> {
             }
         }
         if !account.entries().is_empty() {
-            self.put(account.lease_id(), account);
+            self.accounts.put(account.lease_id(), account);
+        }
+        Ok(())
+    }
+
+    fn add_evidence(
+        &mut self,
+        lease_id: LeaseId,
+        deduction: DepositEntryId,
+        documents: &[DocumentId],
+    ) -> Result<(), DepositAccountRepositoryError> {
+        for &document in documents {
+            self.evidence.put((lease_id, deduction, document), ());
+        }
+        Ok(())
+    }
+
+    fn evidence_of(
+        &self,
+        lease_id: LeaseId,
+        deduction: DepositEntryId,
+    ) -> Result<Vec<DocumentId>, DepositAccountRepositoryError> {
+        Ok(self
+            .evidence_keys()
+            .filter(|(lease, entry, _)| (*lease, *entry) == (lease_id, deduction))
+            .map(|(_, _, document)| document)
+            .collect())
+    }
+
+    fn deductions_proved_by(
+        &self,
+        document: DocumentId,
+    ) -> Result<Vec<(LeaseId, DepositEntryId)>, DepositAccountRepositoryError> {
+        Ok(self
+            .evidence_keys()
+            .filter(|(_, _, proof)| *proof == document)
+            .map(|(lease, entry, _)| (lease, entry))
+            .collect())
+    }
+
+    fn live_evidence(&self) -> Result<Vec<DocumentId>, DepositAccountRepositoryError> {
+        let live: BTreeSet<DocumentId> = self
+            .evidence_keys()
+            .filter(|(lease, entry, _)| {
+                self.accounts
+                    .get(*lease)
+                    .is_some_and(|account| !account.is_reversed(*entry))
+            })
+            .map(|(_, _, document)| document)
+            .collect();
+        Ok(live.into_iter().collect())
+    }
+
+    fn remove_evidence(
+        &mut self,
+        document: DocumentId,
+    ) -> Result<(), DepositAccountRepositoryError> {
+        let gone: Vec<EvidenceKey> = self
+            .evidence_keys()
+            .filter(|(_, _, proof)| *proof == document)
+            .collect();
+        for key in gone {
+            self.evidence.changes.insert(key, None);
         }
         Ok(())
     }

@@ -1,7 +1,7 @@
 use time::Date;
 
 use crate::application::AppError;
-use crate::leasing::domain::{Lease, LeaseStatus};
+use crate::leasing::domain::{EndReason, Lease, LeaseStatus};
 use crate::shared::{Currency, LeaseId, Money, RentPeriod};
 
 use super::ports::LeaseRepository;
@@ -24,13 +24,25 @@ pub struct LeaseStanding {
     pub ended: bool,
 }
 
-/// What deposit records need to know about one lease: the deposit agreed in its terms and
-/// whether it is still a Draft.
+/// From when a lease's deposit may be settled with Deductions and Refunds (INV-B26).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettlementStart {
+    /// Not ended, or renewed: the deposit is still needed.
+    Never,
+    /// Ended without anyone moving in, so there is no move-out date to wait for.
+    AtOnce,
+    /// From the day the tenant moved out, which can still be ahead.
+    MoveOut(Date),
+}
+
+/// What deposit records need to know about one lease: the deposit agreed in its terms, whether
+/// it is still a Draft and from when the deposit may be settled.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DepositTerms {
     pub lease_id: LeaseId,
     pub agreed: Money,
     pub draft: bool,
+    pub settlement: SettlementStart,
 }
 
 /// Read-only view of lease terms for other modules; no Lease crosses it.
@@ -74,7 +86,20 @@ impl LeaseTermsQuery for RepositoryLeaseTerms<'_> {
             lease_id,
             agreed: lease.deposit(),
             draft: lease.status() == LeaseStatus::Draft,
+            settlement: settlement_start(&lease),
         }))
+    }
+}
+
+fn settlement_start(lease: &Lease) -> SettlementStart {
+    match (lease.end_reason(), lease.actual_end()) {
+        (Some(EndReason::Cancelled), _) => SettlementStart::AtOnce,
+        (Some(EndReason::MovedOut | EndReason::Terminated), Some(move_out)) => {
+            SettlementStart::MoveOut(move_out)
+        }
+        (Some(EndReason::MovedOut | EndReason::Terminated), None)
+        | (Some(EndReason::Renewed), _)
+        | (None, _) => SettlementStart::Never,
     }
 }
 
@@ -105,7 +130,7 @@ mod tests {
     use super::*;
     use crate::application::broken_storage::{storage_fault, BrokenLeases};
     use crate::leasing::application::LeaseRepositoryError;
-    use crate::leasing::domain::{EndReason, NewLease};
+    use crate::leasing::domain::NewLease;
     use crate::shared::{DateRange, TenantId, UnitId};
     use time::macros::date;
 
@@ -502,6 +527,7 @@ mod tests {
                 lease_id: LeaseId::from_raw(3),
                 agreed: shekels(900_000),
                 draft: true,
+                settlement: SettlementStart::Never,
             }
         );
     }
@@ -535,6 +561,45 @@ mod tests {
             let terms = deposit_terms_of(lease);
             assert!(!terms.draft, "{:?}", terms.lease_id);
             assert_eq!(terms.agreed, shekels(900_000));
+        }
+    }
+
+    #[test]
+    fn inv_b26_settlement_starts_at_move_out_or_at_once_when_cancelled_and_never_otherwise() {
+        let (start, end) = (date!(2026 - 03 - 15), date!(2026 - 11 - 30));
+        let mut renewed = active(5, start, end);
+        let renewal = Lease::draft_renewal(
+            &renewed,
+            NewLease {
+                unit_id: renewed.unit_id(),
+                ..new_lease(6, date!(2026 - 12 - 01), date!(2027 - 11 - 30))
+            },
+        )
+        .unwrap();
+        renewed.end_for_renewal(&renewal).unwrap();
+        let (left_early, left_late) = (date!(2026 - 06 - 17), date!(2027 - 01 - 05));
+        let cases = [
+            (draft(1, start, end), SettlementStart::Never),
+            (signed(2, start, end), SettlementStart::Never),
+            (active(3, start, end), SettlementStart::Never),
+            (renewed, SettlementStart::Never),
+            (
+                cancelled(4, date!(2027 - 01 - 01), date!(2027 - 12 - 31)),
+                SettlementStart::AtOnce,
+            ),
+            (
+                ended(7, start, end, left_early),
+                SettlementStart::MoveOut(left_early),
+            ),
+            (
+                ended(8, start, end, left_late),
+                SettlementStart::MoveOut(left_late),
+            ),
+        ];
+
+        for (lease, settlement) in cases {
+            let id = lease.id();
+            assert_eq!(deposit_terms_of(lease).settlement, settlement, "{id:?}");
         }
     }
 

@@ -68,6 +68,70 @@
   letter-spacing: 0.04em;
 }
 
+.deposit-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.deposit-entry-detail {
+  display: block;
+  margin-top: 0.2rem;
+  color: var(--ink-2);
+  font-size: 0.82rem;
+  overflow-wrap: anywhere;
+}
+
 .deposit-table .bulk-delete-confirm {
   justify-content: flex-end;
+}
+
+.deposit-table .bulk-delete-confirm span {
+  flex-basis: 100%;
+  white-space: normal;
+}
+
+.deduction-evidence {
+  display: grid;
+  justify-items: start;
+  gap: 0.6rem;
+  padding: 0 1.5rem 1.25rem;
+}
+
+.deduction-evidence h3 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 0.88rem;
+}
+
+.deduction-evidence .document-picker {
+  box-sizing: border-box;
+  width: 100%;
+}
+
+.deduction-evidence-list {
+  display: grid;
+  gap: 0.3rem;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.deduction-evidence-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  font-size: 0.88rem;
+}
+
+.deduction-evidence-list span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.deduction-actions {
+  padding: 0 1.5rem 1.25rem;
 }

@@ -109,6 +109,34 @@ pub enum DepositError {
     DepositHoldAlreadyReversed,
     #[error("undoing a deposit cannot itself be undone")]
     CannotReverseDepositReversal,
+    #[error("undoing this deposit would leave less than zero held")]
+    HoldAlreadySettled,
+    #[error("this entry is not a deposit received")]
+    NotADepositHold,
+    #[error("a deduction or refund must be greater than zero")]
+    NonPositiveSettlement,
+    #[error("a deduction or refund must be in the currency of the deposit")]
+    SettlementInOtherCurrency,
+    #[error("a deduction or refund cannot be more than the deposit money held")]
+    SettlementExceedsHeld,
+    #[error("this deduction or refund has already been undone")]
+    SettlementAlreadyReversed,
+    #[error("this entry is not a deduction or a refund")]
+    NotADeductionOrRefund,
+    #[error("a deposit can be settled only on an ended lease, from its move-out date")]
+    SettlementNotAllowedYet,
+    #[error("a deduction or refund cannot be dated after today")]
+    SettlementInFuture,
+    #[error("a deduction or refund cannot be dated before the move-out date")]
+    SettlementBeforeMoveOut,
+    #[error("a deduction or refund note can be at most 2000 characters")]
+    SettlementNoteTooLong,
+    #[error("a deduction for damage, cleaning or another reason needs a document as evidence")]
+    MissingEvidence,
+    #[error("a deduction for unpaid rent takes no evidence")]
+    EvidenceOnUnpaidRent,
+    #[error("a deduction would be left without evidence")]
+    LastEvidence,
     #[error("stored deposit entries are inconsistent: {0}")]
     InconsistentParts(InconsistentDepositParts),
 }
@@ -118,12 +146,14 @@ pub enum DepositError {
 pub enum InconsistentDepositParts {
     #[error("deposit entry at position {position} is out of sequence")]
     EntryIdOutOfSequence { position: usize },
-    #[error("deposit at position {position} is not greater than zero")]
-    NonPositiveHold { position: usize },
-    #[error("deposit at position {position} is in another currency than the account")]
-    HoldInOtherCurrency { position: usize },
-    #[error("deposit reversal at position {position} names no earlier deposit")]
-    ReversalOfNoEarlierHold { position: usize },
-    #[error("deposit reversal at position {position} undoes a deposit already undone")]
-    HoldReversedTwice { position: usize },
+    #[error("amount of deposit entry at position {position} is not greater than zero")]
+    NonPositiveAmount { position: usize },
+    #[error("deposit entry at position {position} is in another currency than the account")]
+    AmountInOtherCurrency { position: usize },
+    #[error("deposit reversal at position {position} names no earlier entry of its kind")]
+    ReversalOfNoMatchingEntry { position: usize },
+    #[error("deposit reversal at position {position} undoes an entry already undone")]
+    EntryReversedTwice { position: usize },
+    #[error("deposit entry at position {position} takes the money held below zero")]
+    HeldBelowZero { position: usize },
 }

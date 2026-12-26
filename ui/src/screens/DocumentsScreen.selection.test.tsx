@@ -29,6 +29,7 @@ function browsed(documents: DocumentDto[]): BrowseDocumentsDto {
   return {
     documents,
     records: [],
+    evidenceIds: [],
     unlinkedCount: documents.length,
     totalCount: 99,
     typeCounts: { image: 0, pdf: documents.length, other: 0 },
@@ -246,6 +247,24 @@ test("a refused bulk delete is shown as an alert and keeps the Selection", async
   expect(within(tray()!).getByText("2 selected")).not.toBeNull();
   expect(ticked()).toEqual(["gas-cert.pdf", "inventory.ods"]);
   expect(callsOf(call, "browse_documents")).toHaveLength(1);
+});
+
+test("a bulk delete refused for a Deduction's last evidence shows Rust's message and deletes nothing", async () => {
+  const message = "a deduction would be left without evidence; undo that deduction first";
+  const call = renderScreen([browsed(DOCS)], { delete_documents: () => Promise.reject({ kind: "Domain", message }) });
+  await shown();
+  fireEvent.click(tickBox("meter-photo.pdf"));
+  fireEvent.click(tickBox("notice.pdf"));
+
+  fireEvent.click(within(tray()!).getByRole("button", { name: "Delete" }));
+  await act(async () => {
+    fireEvent.click(within(confirmBox(tray()!)).getByRole("button", { name: "Yes" }));
+  });
+
+  expect((await screen.findByRole("alert")).textContent).toBe(message);
+  expect(callsOf(call, "delete_documents")).toHaveLength(1);
+  expect(card("meter-photo.pdf")).not.toBeNull();
+  expect(ticked()).toEqual(["meter-photo.pdf", "notice.pdf"]);
 });
 
 test("deleting the Selection from the preview footer closes the preview on a deleted Document", async () => {

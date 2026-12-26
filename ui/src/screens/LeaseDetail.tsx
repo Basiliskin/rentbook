@@ -15,6 +15,8 @@ export type LeasePanelKind =
   | "addAdjustment"
   | "setTrackingStart"
   | "depositReceived"
+  | "recordDeduction"
+  | "recordRefund"
   | "setNoticePeriod";
 
 const RENT_CHANGEABLE: ReadonlySet<LeaseDisplayStatus> = new Set(["Draft", "Signed", "Active"]);
@@ -66,6 +68,7 @@ export function LeaseDetail({
 }: LeaseDetailProps) {
   const [tab, setTab] = useState<"ledger" | "documents">("ledger");
   const [refusal, setRefusal] = useState<string | null>(null);
+  const [depositUndos, setDepositUndos] = useState(0);
   const onRefusal = useCallback((message: string | null) => setRefusal(message), []);
   const status = lease.displayStatus;
   const id = lease.id;
@@ -91,6 +94,11 @@ export function LeaseDetail({
     if (name === tab) return;
     setTab(name);
     setRefusal(null);
+  };
+
+  const reloadLedger = () => {
+    setDepositUndos((count) => count + 1);
+    if (tab === "ledger") setRefusal(null);
   };
 
   return (
@@ -270,6 +278,9 @@ export function LeaseDetail({
         canRecord={status !== "Draft"}
         busy={busy}
         onRecord={() => onOpen("depositReceived")}
+        onDeduct={() => onOpen("recordDeduction")}
+        onRefund={() => onOpen("recordRefund")}
+        onUndone={reloadLedger}
       />
 
       <div className="lease-tabs" role="tablist" aria-label="Lease records">
@@ -287,7 +298,13 @@ export function LeaseDetail({
           </p>
         )}
         {tab === "ledger" ? (
-          <LedgerPanel key={version} call={call} leaseId={id} currency={lease.currency} onRefusal={onRefusal} />
+          <LedgerPanel
+            key={`${version}-${depositUndos}`}
+            call={call}
+            leaseId={id}
+            currency={lease.currency}
+            onRefusal={onRefusal}
+          />
         ) : (
           <DocumentsPanel call={call} callRaw={callRaw} entityKind="lease" entityId={id} onRefusal={onRefusal} />
         )}

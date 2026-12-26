@@ -315,7 +315,7 @@ test("the rent charge question names the line and carries its three warnings", a
   expect(text).toMatch(/permanent/);
   expect(text).toMatch(/rent will not be charged again automatically/);
   expect(text).toMatch(/an adjustment can add it back/);
-  expect(text).toMatch(/covered the charge, including a write-off, pays other charges or becomes credit/);
+  expect(text).toMatch(/covered the charge, including a write-off or deposit money, pays other charges or becomes credit/);
   expect(text).not.toMatch(/delete|remove/i);
 });
 
@@ -332,7 +332,7 @@ test.each([
 
   expect(text).toContain(name);
   expect(text).toMatch(/permanent/);
-  expect(text).not.toMatch(/charged again|add it back|write-off|credit|delete|remove/i);
+  expect(text).not.toMatch(/charged again|add it back|write-off|deposit|credit|delete|remove/i);
 });
 
 test("a slow undo is sent once, ignores Cancel, and keeps the old table until the new lines arrive", async () => {

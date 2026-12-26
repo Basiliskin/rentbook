@@ -670,7 +670,7 @@ fn registered_declared_and_permitted_commands_are_the_same_list() {
     expected.sort_unstable();
     permitted.sort_unstable();
 
-    assert_eq!(declared.len(), 76);
+    assert_eq!(declared.len(), 79);
     assert_eq!(registered, declared);
     assert_eq!(permitted, expected);
 }
@@ -711,7 +711,7 @@ fn command_functions() -> Vec<String> {
 fn every_command_waits_for_the_vault_off_the_window_thread() {
     let functions = command_functions();
 
-    assert_eq!(functions.len(), 76);
+    assert_eq!(functions.len(), 79);
     for function in functions {
         assert!(function.starts_with("pub async fn "), "{function}");
         assert!(function.contains("spawn_blocking(move ||"), "{function}");

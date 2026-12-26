@@ -3,9 +3,13 @@ import libRs from "../../../src-tauri/src/lib.rs?raw";
 import errorRs from "../../../src-tauri/src/error.rs?raw";
 import sessionRs from "../../../src-tauri/src/session.rs?raw";
 import countriesRs from "../../../src-tauri/src/countries.rs?raw";
+import billingRs from "../../../src-tauri/src/commands/billing.rs?raw";
 import expensesRs from "../../../src-tauri/src/commands/expenses.rs?raw";
 import {
   COMMAND_ARG_KEYS,
+  DEPOSIT_ENTRY_FIELDS,
+  DEPOSIT_EVIDENCE_FIELDS,
+  DEPOSIT_VIEW_FIELDS,
   ERROR_KINDS,
   EXPENSE_CATEGORY_ROW_FIELDS,
   EXPENSE_INPUT_FIELDS,
@@ -91,4 +95,15 @@ test("the expense category and expense DTOs match their Rust structs in commands
     expect(Object.keys(fields), struct).toEqual(rustFields(expensesRs, struct));
   }
   expect(rustFields(expensesRs, "ExpenseInput")).toContain("categoryId");
+});
+
+test("the deposit DTOs match their Rust structs in commands/billing.rs", () => {
+  const mirrors: [string, Record<string, true>][] = [
+    ["DepositViewDto", DEPOSIT_VIEW_FIELDS],
+    ["DepositEntryDto", DEPOSIT_ENTRY_FIELDS],
+    ["DepositEvidenceDto", DEPOSIT_EVIDENCE_FIELDS],
+  ];
+  for (const [struct, fields] of mirrors) {
+    expect(Object.keys(fields), struct).toEqual(rustFields(billingRs, struct));
+  }
 });

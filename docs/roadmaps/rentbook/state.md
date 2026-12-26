@@ -74,3 +74,5 @@
 - 2026-12-25 | horizon 35 | completed | 3 phases; lease date maths moved from the UI to Rust: term remaining on LeaseRowDto, suggest_draft_term (command 74), draft form renders its answers
 - 2026-12-25 | horizon 36 | planned | Ledger corrections (undo a payment, charge or adjustment; add an adjustment; commands 75 and 76): 3 phases, gate pass (0 blockers, 0 majors, 4 minors fixed)
 - 2026-12-25 | horizon 36 | completed | 3 phases; ledger corrections: Undo a Payment, RentCharge or Adjustment line and add an Adjustment (INV-B21 to B23, commands 75 and 76)
+- 2026-12-26 | horizon 37 | planned | Deposit settlement (deductions, refunds, undo, evidence mark; migration 0017, 3 new commands): 7 phases, gate pass (0 blockers, 2 majors and 4 minors fixed)
+- 2026-12-26 | horizon 37 | completed | 7 phases; deposit settlement: Deductions with Evidence, Refunds and their undo on an ended lease (INV-B7, B24 to B28, D23; migration 0017, 3 new commands)

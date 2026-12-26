@@ -243,25 +243,46 @@ export interface LedgerViewDto {
   closingBalance: number;
 }
 
-export type DepositEntryKind = "Hold" | "HoldReversal";
+export type DepositEntryKind =
+  | "Hold"
+  | "HoldReversal"
+  | "Deduction"
+  | "DeductionReversal"
+  | "Refund"
+  | "RefundReversal";
 
-// A Hold has an amount and may be reversed; a HoldReversal has no amount and names the Hold it
-// reverses. date is the ISO date received (Hold) or undone (HoldReversal).
+export type DeductionKind = "UnpaidRent" | "Damage" | "Cleaning" | "Other";
+
+// A Document that proves a Deduction, under its current stored name.
+export interface DepositEvidenceDto {
+  id: number;
+  name: string;
+}
+
+// A Hold, Deduction or Refund has an amount and may be reversed; a reversal has no amount and
+// names the entry it reverses. date is the ISO date received, deducted, paid back or undone. Only
+// a Deduction has a deductionKind and evidence. canUndo is decided in Rust.
 export interface DepositEntryDto {
   id: number;
   kind: DepositEntryKind;
+  deductionKind: DeductionKind | null;
   amount: number | null;
   date: string;
+  note: string | null;
+  evidence: DepositEvidenceDto[];
   reversed: boolean;
+  canUndo: boolean;
   reverses: number | null;
 }
 
-// Minor units in `currency`, all computed in Rust.
+// Minor units in `currency`, all computed in Rust. canSettle says whether the lease allows a
+// Deduction or Refund today, whatever is held.
 export interface DepositViewDto {
   currency: string;
   agreed: number;
   held: number;
   stillToCome: number;
+  canSettle: boolean;
   entries: DepositEntryDto[];
 }
 
@@ -337,8 +358,11 @@ export interface TypeCountsDto {
   other: number;
 }
 
+// evidenceIds names the listed documents that are evidence for a deduction not undone. Such a
+// document is never listed or counted as unlinked, even with no links.
 export interface BrowseDocumentsDto {
   documents: DocumentDto[];
+  evidenceIds: number[];
   records: RecordRowDto[];
   unlinkedCount: number;
   totalCount: number;
@@ -505,6 +529,30 @@ export const EXPENSE_INPUT_FIELDS = {
   note: true,
   vendorId: true,
 } satisfies Record<keyof ExpenseInput, true>;
+export const DEPOSIT_VIEW_FIELDS = {
+  currency: true,
+  agreed: true,
+  held: true,
+  stillToCome: true,
+  canSettle: true,
+  entries: true,
+} satisfies Record<keyof DepositViewDto, true>;
+export const DEPOSIT_ENTRY_FIELDS = {
+  id: true,
+  kind: true,
+  deductionKind: true,
+  amount: true,
+  date: true,
+  note: true,
+  evidence: true,
+  reversed: true,
+  canUndo: true,
+  reverses: true,
+} satisfies Record<keyof DepositEntryDto, true>;
+export const DEPOSIT_EVIDENCE_FIELDS = {
+  id: true,
+  name: true,
+} satisfies Record<keyof DepositEvidenceDto, true>;
 
 // deletable is false while an Expense names the Vendor (INV-E3); then it can only be hidden.
 export interface VendorRowDto {
@@ -608,6 +656,27 @@ export interface Commands {
     result: DepositViewDto;
   };
   reverse_deposit_hold: {
+    args: { leaseId: number; entryId: number };
+    result: DepositViewDto;
+  };
+  // deductedOn and paidOn are required (YYYY-MM-DD). documentIds are the evidence: at least one,
+  // except for UnpaidRent, which takes none.
+  record_deposit_deduction: {
+    args: {
+      leaseId: number;
+      kind: DeductionKind;
+      amount: number;
+      deductedOn: string;
+      note: string | null;
+      documentIds: number[];
+    };
+    result: DepositViewDto;
+  };
+  record_deposit_refund: {
+    args: { leaseId: number; amount: number; paidOn: string; note: string | null };
+    result: DepositViewDto;
+  };
+  reverse_deposit_settlement: {
     args: { leaseId: number; entryId: number };
     result: DepositViewDto;
   };
@@ -722,6 +791,9 @@ export const COMMAND_ARG_KEYS: {
   get_lease_deposit: ["leaseId"],
   record_deposit_hold: ["leaseId", "amount", "receivedOn"],
   reverse_deposit_hold: ["leaseId", "entryId"],
+  record_deposit_deduction: ["leaseId", "kind", "amount", "deductedOn", "note", "documentIds"],
+  record_deposit_refund: ["leaseId", "amount", "paidOn", "note"],
+  reverse_deposit_settlement: ["leaseId", "entryId"],
   attach_document: [],
   list_documents: ["kind", "entityId"],
   browse_documents: ["filter"],

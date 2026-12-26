@@ -1,22 +1,52 @@
 use time::Date;
 
 use crate::application::AppError;
-use crate::billing::domain::{DepositAccount, DepositEntry, DepositEntryId};
-use crate::leasing::application::{DepositTerms, LeaseTermsQuery};
-use crate::shared::{LeaseId, Money};
+use crate::billing::domain::{DeductionKind, DepositAccount, DepositEntry, DepositEntryId};
+use crate::leasing::application::{DepositTerms, LeaseTermsQuery, SettlementStart};
+use crate::shared::{DocumentId, LeaseId, Money};
 
 use super::ports::DepositAccountRepository;
 
-/// One entry of a lease's deposit account, in the order it was recorded.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// One entry of a lease's deposit account, in the order it was recorded. A reversal can never be
+/// undone, so only the other lines say whether they can.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DepositLine {
     Hold {
         entry_id: DepositEntryId,
         amount: Money,
         received_on: Date,
         reversed: bool,
+        can_undo: bool,
     },
     HoldReversal {
+        entry_id: DepositEntryId,
+        reverses: DepositEntryId,
+        on: Date,
+    },
+    Deduction {
+        entry_id: DepositEntryId,
+        kind: DeductionKind,
+        amount: Money,
+        on: Date,
+        note: Option<String>,
+        evidence: Vec<DocumentId>,
+        reversed: bool,
+        can_undo: bool,
+    },
+    Refund {
+        entry_id: DepositEntryId,
+        amount: Money,
+        paid_on: Date,
+        note: Option<String>,
+        reversed: bool,
+        can_undo: bool,
+    },
+    DeductionReversal {
+        entry_id: DepositEntryId,
+        reverses: DepositEntryId,
+        on: Date,
+    },
+    RefundReversal {
         entry_id: DepositEntryId,
         reverses: DepositEntryId,
         on: Date,
@@ -24,23 +54,27 @@ pub enum DepositLine {
 }
 
 /// The deposit agreed for a lease, how much of it is held and how much is still to come.
+/// `can_settle` says whether the lease allows a Deduction or Refund today (INV-B26), whatever
+/// is held.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DepositView {
     pub agreed: Money,
     pub held: Money,
     pub still_to_come: Money,
+    pub can_settle: bool,
     pub lines: Vec<DepositLine>,
 }
 
 /// A lease's deposit account as it stands; a lease with no deposit received yet reads as empty
-/// (INV-B20: writes nothing).
+/// (INV-B20: writes nothing). `today` comes from the caller's Clock.
 pub fn deposit_view(
     terms: &dyn LeaseTermsQuery,
     deposits: &dyn DepositAccountRepository,
     lease_id: LeaseId,
+    today: Date,
 ) -> Result<DepositView, AppError> {
     let (terms, account) = open_account(terms, deposits, lease_id)?;
-    view(&terms, &account)
+    view(&terms, deposits, &account, today)
 }
 
 /// Records deposit money received for a lease (INV-B15 to INV-B17, INV-B19). `today` comes from
@@ -56,7 +90,7 @@ pub fn record_deposit_hold(
     let (terms, mut account) = open_account(terms, &*deposits, lease_id)?;
     account.record_hold(terms.agreed, terms.draft, amount, received_on, today)?;
     deposits.save(account.clone())?;
-    view(&terms, &account)
+    view(&terms, &*deposits, &account, today)
 }
 
 /// Undoes a Hold recorded by mistake by appending its reversal, dated `today` (INV-B18).
@@ -70,10 +104,10 @@ pub fn reverse_deposit_hold(
     let (terms, mut account) = open_account(terms, &*deposits, lease_id)?;
     account.reverse_hold(entry_id, today)?;
     deposits.save(account.clone())?;
-    view(&terms, &account)
+    view(&terms, &*deposits, &account, today)
 }
 
-fn open_account(
+pub(super) fn open_account(
     terms: &dyn LeaseTermsQuery,
     deposits: &dyn DepositAccountRepository,
     lease_id: LeaseId,
@@ -87,28 +121,84 @@ fn open_account(
     Ok((terms, account))
 }
 
-fn view(terms: &DepositTerms, account: &DepositAccount) -> Result<DepositView, AppError> {
+/// Whether the deposit may be settled on `today` (INV-B26).
+pub(super) fn settlement_allowed(start: SettlementStart, today: Date) -> bool {
+    match start {
+        SettlementStart::Never => false,
+        SettlementStart::AtOnce => true,
+        SettlementStart::MoveOut(move_out) => move_out <= today,
+    }
+}
+
+/// Reads evidence for Deductions only, so an account without one never asks for any.
+pub(super) fn view(
+    terms: &DepositTerms,
+    deposits: &dyn DepositAccountRepository,
+    account: &DepositAccount,
+    today: Date,
+) -> Result<DepositView, AppError> {
     Ok(DepositView {
         agreed: terms.agreed,
         held: account.held()?,
         still_to_come: account.still_to_come(terms.agreed)?,
+        can_settle: settlement_allowed(terms.settlement, today),
         lines: account
             .entries()
             .iter()
-            .map(|entry| match entry {
-                DepositEntry::DepositHold(hold) => DepositLine::Hold {
-                    entry_id: hold.id,
-                    amount: hold.amount,
-                    received_on: hold.received_on,
-                    reversed: account.is_reversed(hold.id),
-                },
-                DepositEntry::DepositHoldReversal(reversal) => DepositLine::HoldReversal {
-                    entry_id: reversal.id,
-                    reverses: reversal.reverses,
-                    on: reversal.on,
-                },
-            })
-            .collect(),
+            .map(|entry| line(deposits, account, entry))
+            .collect::<Result<_, _>>()?,
+    })
+}
+
+fn line(
+    deposits: &dyn DepositAccountRepository,
+    account: &DepositAccount,
+    entry: &DepositEntry,
+) -> Result<DepositLine, AppError> {
+    let entry_id = entry.id();
+    let reversed = account.is_reversed(entry_id);
+    let can_undo = account.can_be_undone(entry_id);
+    Ok(match entry {
+        DepositEntry::DepositHold(hold) => DepositLine::Hold {
+            entry_id,
+            amount: hold.amount,
+            received_on: hold.received_on,
+            reversed,
+            can_undo,
+        },
+        DepositEntry::DepositHoldReversal(reversal) => DepositLine::HoldReversal {
+            entry_id,
+            reverses: reversal.reverses,
+            on: reversal.on,
+        },
+        DepositEntry::Deduction(deduction) => DepositLine::Deduction {
+            entry_id,
+            kind: deduction.kind,
+            amount: deduction.amount,
+            on: deduction.on,
+            note: deduction.note.clone(),
+            evidence: deposits.evidence_of(account.lease_id(), entry_id)?,
+            reversed,
+            can_undo,
+        },
+        DepositEntry::Refund(refund) => DepositLine::Refund {
+            entry_id,
+            amount: refund.amount,
+            paid_on: refund.paid_on,
+            note: refund.note.clone(),
+            reversed,
+            can_undo,
+        },
+        DepositEntry::DeductionReversal(reversal) => DepositLine::DeductionReversal {
+            entry_id,
+            reverses: reversal.reverses,
+            on: reversal.on,
+        },
+        DepositEntry::RefundReversal(reversal) => DepositLine::RefundReversal {
+            entry_id,
+            reverses: reversal.reverses,
+            on: reversal.on,
+        },
     })
 }
 
@@ -153,6 +243,7 @@ mod tests {
                 lease_id: lease(1),
                 agreed: shekels(AGREED),
                 draft: false,
+                settlement: SettlementStart::Never,
             }])
         }
 
@@ -161,6 +252,7 @@ mod tests {
                 lease_id: lease(1),
                 agreed: shekels(AGREED),
                 draft: true,
+                settlement: SettlementStart::Never,
             }])
         }
     }
@@ -183,6 +275,11 @@ mod tests {
         }
     }
 
+    /// These tests record only Holds, so asking for evidence is itself a failure.
+    fn no_deductions_here() -> DepositAccountRepositoryError {
+        DepositAccountRepositoryError::Storage("evidence was asked for".into())
+    }
+
     #[derive(Default)]
     struct Deposits {
         stored: BTreeMap<LeaseId, DepositAccount>,
@@ -201,6 +298,38 @@ mod tests {
             self.saves += 1;
             self.stored.insert(account.lease_id(), account);
             Ok(())
+        }
+
+        fn add_evidence(
+            &mut self,
+            _: LeaseId,
+            _: DepositEntryId,
+            _: &[DocumentId],
+        ) -> Result<(), DepositAccountRepositoryError> {
+            Err(no_deductions_here())
+        }
+
+        fn evidence_of(
+            &self,
+            _: LeaseId,
+            _: DepositEntryId,
+        ) -> Result<Vec<DocumentId>, DepositAccountRepositoryError> {
+            Err(no_deductions_here())
+        }
+
+        fn deductions_proved_by(
+            &self,
+            _: DocumentId,
+        ) -> Result<Vec<(LeaseId, DepositEntryId)>, DepositAccountRepositoryError> {
+            Err(no_deductions_here())
+        }
+
+        fn live_evidence(&self) -> Result<Vec<DocumentId>, DepositAccountRepositoryError> {
+            Err(no_deductions_here())
+        }
+
+        fn remove_evidence(&mut self, _: DocumentId) -> Result<(), DepositAccountRepositoryError> {
+            Err(no_deductions_here())
         }
     }
 
@@ -226,7 +355,7 @@ mod tests {
 
     #[test]
     fn a_fresh_lease_holds_nothing_and_the_whole_agreed_deposit_is_still_to_come() {
-        let view = deposit_view(&Terms::signed(), &Deposits::default(), lease(1)).unwrap();
+        let view = deposit_view(&Terms::signed(), &Deposits::default(), lease(1), TODAY).unwrap();
 
         assert_eq!(
             view,
@@ -234,6 +363,7 @@ mod tests {
                 agreed: shekels(AGREED),
                 held: shekels(0),
                 still_to_come: shekels(AGREED),
+                can_settle: false,
                 lines: Vec::new(),
             }
         );
@@ -245,7 +375,7 @@ mod tests {
         let mut deposits = Deposits::default();
 
         let recorded = record(&terms, &mut deposits, 300_000, date!(2026 - 12 - 01)).unwrap();
-        let read = deposit_view(&terms, &deposits, lease(1)).unwrap();
+        let read = deposit_view(&terms, &deposits, lease(1), TODAY).unwrap();
 
         assert_eq!(recorded, read);
         assert_eq!(deposits.saves, 1);
@@ -258,6 +388,7 @@ mod tests {
                 amount: shekels(300_000),
                 received_on: date!(2026 - 12 - 01),
                 reversed: false,
+                can_undo: true,
             }]
         );
     }
@@ -282,6 +413,7 @@ mod tests {
                     amount: shekels(400_000),
                     received_on: TODAY,
                     reversed: true,
+                    can_undo: false,
                 },
                 DepositLine::HoldReversal {
                     entry_id: entry(2),
@@ -293,6 +425,7 @@ mod tests {
                     amount: shekels(AGREED),
                     received_on: TODAY,
                     reversed: false,
+                    can_undo: true,
                 },
             ]
         );
@@ -328,7 +461,9 @@ mod tests {
         }
         assert_eq!(deposits.saves, 1);
         assert_eq!(
-            deposit_view(&signed, &deposits, lease(1)).unwrap().held,
+            deposit_view(&signed, &deposits, lease(1), TODAY)
+                .unwrap()
+                .held,
             shekels(500_000)
         );
     }
@@ -359,7 +494,7 @@ mod tests {
         let mut deposits = Deposits::default();
         let missing = Err(AppError::LeaseNotFound(lease(42)));
 
-        assert_eq!(deposit_view(&terms, &deposits, lease(42)), missing);
+        assert_eq!(deposit_view(&terms, &deposits, lease(42), TODAY), missing);
         assert_eq!(
             record_deposit_hold(&terms, &mut deposits, lease(42), shekels(1), TODAY, TODAY),
             missing
@@ -378,8 +513,8 @@ mod tests {
         record(&terms, &mut deposits, 300_000, TODAY).unwrap();
         let stored = deposits.stored.clone();
 
-        let first = deposit_view(&terms, &deposits, lease(1)).unwrap();
-        let second = deposit_view(&terms, &deposits, lease(1)).unwrap();
+        let first = deposit_view(&terms, &deposits, lease(1), TODAY).unwrap();
+        let second = deposit_view(&terms, &deposits, lease(1), TODAY).unwrap();
 
         assert_eq!(first, second);
         assert_eq!(deposits.saves, 1);
@@ -390,7 +525,7 @@ mod tests {
     fn inv_b20_viewing_a_lease_with_no_deposit_creates_no_account() {
         let deposits = Deposits::default();
 
-        deposit_view(&Terms::signed(), &deposits, lease(1)).unwrap();
+        deposit_view(&Terms::signed(), &deposits, lease(1), TODAY).unwrap();
 
         assert!(deposits.stored.is_empty());
         assert_eq!(deposits.saves, 0);
@@ -401,7 +536,7 @@ mod tests {
         let terms = Terms::signed();
 
         assert_eq!(
-            deposit_view(&terms, &BrokenDeposits, lease(1)),
+            deposit_view(&terms, &BrokenDeposits, lease(1), TODAY),
             Err(storage_fault())
         );
         assert_eq!(

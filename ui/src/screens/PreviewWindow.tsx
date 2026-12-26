@@ -43,6 +43,8 @@ interface PreviewWindowProps {
   call: Call;
   /** The shown Documents, in the order browse_documents returned them. */
   documents: DocumentDto[];
+  /** The shown Documents that are Evidence, from the same browse_documents answer. */
+  evidenceIds: number[];
   startId: number;
   records: RecordRowDto[];
   selected: Selection;
@@ -56,6 +58,7 @@ interface PreviewWindowProps {
 export function PreviewWindow({
   call,
   documents,
+  evidenceIds,
   startId,
   records,
   selected,
@@ -124,6 +127,7 @@ export function PreviewWindow({
   if (!current) return null;
 
   const isSelected = selected.has(current.id);
+  const isEvidence = evidenceIds.includes(current.id);
   const selectedDocuments = documents.filter((document) => selected.has(document.id));
 
   const closeOnBackdrop = (event: MouseEvent) => {
@@ -265,10 +269,11 @@ export function PreviewWindow({
           <aside className="preview-window-side" aria-label="Details">
             <PreviewDocumentFields key={current.id} call={call} document={current} onReload={onReload} onRefusal={setRefusal} />
             <h3>Linked to</h3>
-            {current.links.length === 0 ? (
+            {current.links.length === 0 && !isEvidence ? (
               <p className="preview-window-muted">Not linked to any record.</p>
             ) : (
               <ul className="preview-window-chips">
+                {isEvidence && <li className="preview-window-evidence">Evidence</li>}
                 {current.links.map((link) => (
                   <li key={`${link.kind}:${link.id}`} className="preview-window-chip">
                     <span>{link.label}</span>

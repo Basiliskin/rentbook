@@ -48,6 +48,7 @@ function tileClass(highlighted: boolean, selected: boolean): string {
 interface TileProps {
   call: Call;
   document: DocumentDto;
+  isEvidence: boolean;
   limiter: LoadLimiter;
   highlighted: boolean;
   selected: boolean;
@@ -59,6 +60,7 @@ interface TileProps {
 export function DocumentTile({
   call,
   document,
+  isEvidence,
   limiter,
   highlighted,
   selected,
@@ -103,15 +105,13 @@ export function DocumentTile({
         </span>
         <span className="doc-tile-name">{document.originalName}</span>
         <span className="doc-tile-links">
-          {document.links.length === 0 ? (
-            <span className="doc-tile-unlinked">Unlinked</span>
-          ) : (
-            document.links.map((link) => (
-              <span key={`${link.kind}:${link.id}`} className="doc-tile-link">
-                {link.label}
-              </span>
-            ))
-          )}
+          {isEvidence && <span className="doc-tile-evidence">Evidence</span>}
+          {document.links.length === 0 && !isEvidence && <span className="doc-tile-unlinked">Unlinked</span>}
+          {document.links.map((link) => (
+            <span key={`${link.kind}:${link.id}`} className="doc-tile-link">
+              {link.label}
+            </span>
+          ))}
         </span>
       </button>
     </li>

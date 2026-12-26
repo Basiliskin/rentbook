@@ -12,6 +12,7 @@ use tempfile::TempDir;
 const PASSWORD: &str = "invented-password-for-tests";
 const BEFORE_NOTICE_MIGRATION: usize = 14;
 const NOTICE_VERSION: i64 = 16;
+const LATEST_VERSION: i64 = 17;
 const ENDED_LEASE: i64 = 1;
 const RENEWAL: i64 = 2;
 const ACTIVE_LEASE: i64 = 3;
@@ -144,7 +145,7 @@ fn a_vault_at_schema_15_upgrades_and_its_leases_have_no_notice_period() {
     let vault = unlock_with_password_with(old.lock().dir(), PASSWORD, migrations()).unwrap();
     let conn = vault.connection();
 
-    assert_eq!(last_version(conn), NOTICE_VERSION);
+    assert_eq!(last_version(conn), LATEST_VERSION);
     let stored: Vec<Option<i64>> = conn
         .prepare("SELECT notice_days FROM leasing_lease ORDER BY id")
         .unwrap()

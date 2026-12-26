@@ -1,5 +1,5 @@
 use proptest::prelude::*;
-use rentbook_core::billing::domain::{DepositAccount, DepositEntry, DepositEntryId};
+use rentbook_core::billing::domain::{DeductionKind, DepositAccount, DepositEntry, DepositEntryId};
 use rentbook_core::shared::{Currency, LeaseId, Money};
 use time::macros::date;
 use time::{Date, Duration};
@@ -13,6 +13,9 @@ enum Op {
     Reverse { pick: usize },
     ReverseLastReversal,
     ReverseTwice { pick: usize },
+    Deduct { percent_of_held: i64 },
+    Refund { percent_of_held: i64 },
+    UndoSettlement { pick: usize },
 }
 
 fn op() -> impl Strategy<Value = Op> {
@@ -22,6 +25,9 @@ fn op() -> impl Strategy<Value = Op> {
         2 => any::<usize>().prop_map(|pick| Op::Reverse { pick }),
         1 => Just(Op::ReverseLastReversal),
         1 => any::<usize>().prop_map(|pick| Op::ReverseTwice { pick }),
+        3 => (0i64..=120).prop_map(|percent_of_held| Op::Deduct { percent_of_held }),
+        3 => (0i64..=120).prop_map(|percent_of_held| Op::Refund { percent_of_held }),
+        3 => any::<usize>().prop_map(|pick| Op::UndoSettlement { pick }),
     ]
 }
 
@@ -36,6 +42,32 @@ fn shekels(minor: i64) -> Money {
 fn pick_entry(account: &DepositAccount, pick: usize) -> Option<DepositEntryId> {
     let entries = account.entries();
     (!entries.is_empty()).then(|| entries[pick % entries.len()].id())
+}
+
+/// Records `percent_of_held` of the money held and checks it is accepted exactly when it is a
+/// positive amount within Held.
+fn settle(
+    account: &mut DepositAccount,
+    percent_of_held: i64,
+    record: impl FnOnce(&mut DepositAccount, Money) -> bool,
+) {
+    let held = account.held().unwrap().minor();
+    let amount = held * percent_of_held / 100;
+    let accepted = record(account, shekels(amount));
+    assert_eq!(accepted, amount > 0 && amount <= held);
+}
+
+fn unreversed_holds(account: &DepositAccount) -> i64 {
+    account
+        .entries()
+        .iter()
+        .filter_map(|entry| match entry {
+            DepositEntry::DepositHold(hold) if !account.is_reversed(hold.id) => {
+                Some(hold.amount.minor())
+            }
+            _ => None,
+        })
+        .sum()
 }
 
 fn apply(account: &mut DepositAccount, op: &Op) {
@@ -55,14 +87,26 @@ fn apply(account: &mut DepositAccount, op: &Op) {
                 .entries()
                 .iter()
                 .rev()
-                .find_map(|entry| match entry {
-                    DepositEntry::DepositHoldReversal(reversal) => Some(reversal.id),
-                    DepositEntry::DepositHold(_) => None,
-                });
+                .find(|entry| entry.reverses().is_some())
+                .map(DepositEntry::id);
             if let Some(id) = last_reversal {
                 let before = account.entries().len();
                 assert!(account.reverse_hold(id, TODAY).is_err());
+                assert!(account.reverse_settlement(id, TODAY).is_err());
                 assert_eq!(account.entries().len(), before);
+            }
+        }
+        Op::Deduct { percent_of_held } => settle(account, percent_of_held, |account, amount| {
+            account
+                .record_deduction(DeductionKind::Damage, amount, TODAY, None)
+                .is_ok()
+        }),
+        Op::Refund { percent_of_held } => settle(account, percent_of_held, |account, amount| {
+            account.record_refund(amount, TODAY, None).is_ok()
+        }),
+        Op::UndoSettlement { pick } => {
+            if let Some(id) = pick_entry(account, pick) {
+                let _ = account.reverse_settlement(id, TODAY);
             }
         }
         Op::ReverseTwice { pick } => {
@@ -90,7 +134,16 @@ proptest! {
             let held = account.held().unwrap().minor();
             prop_assert!(held >= 0, "held {} below zero", held);
             prop_assert!(held <= AGREED, "held {} above agreed", held);
-            prop_assert_eq!(account.still_to_come(shekels(AGREED)).unwrap().minor(), AGREED - held);
+            prop_assert_eq!(
+                account.still_to_come(shekels(AGREED)).unwrap().minor(),
+                AGREED - unreversed_holds(&account)
+            );
+            for entry in account.entries() {
+                let id = entry.id();
+                let undone = account.clone().reverse_hold(id, TODAY).is_ok()
+                    || account.clone().reverse_settlement(id, TODAY).is_ok();
+                prop_assert_eq!(account.can_be_undone(id), undone);
+            }
 
             prop_assert_eq!(DepositAccount::restore(account.to_parts()), Ok(account.clone()));
         }

@@ -9,8 +9,9 @@ use thiserror::Error;
 use time::{Date, Month};
 
 pub(crate) use billing::{
-    allocation_kind_from_text, allocation_kind_text, deposit_kind_from_text, deposit_kind_text,
-    entry_kind_from_text, entry_kind_text, StoredAllocationKind, StoredDepositKind,
+    allocation_kind_from_text, allocation_kind_text, deduction_kind_from_text, deduction_kind_text,
+    deposit_kind_from_text, deposit_kind_text, entry_kind_from_text, entry_kind_text,
+    StoredAllocationKind, StoredDeductionKind, StoredDepositKind,
 };
 pub(crate) use expenses::{seed_key_from_text, seed_key_text};
 pub(crate) use leasing::{end_reason_from_text, end_reason_text, status_from_text, status_text};
@@ -41,6 +42,8 @@ pub(crate) enum MappingError {
     UnknownAllocationKind(String),
     #[error("unknown deposit entry kind {0:?}")]
     UnknownDepositKind(String),
+    #[error("unknown deduction kind {0:?}")]
+    UnknownDeductionKind(String),
     #[error("unknown expense category key {0:?}")]
     UnknownCategory(String),
     #[error("stored expense has no category")]

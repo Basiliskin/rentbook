@@ -269,6 +269,7 @@ export function DocumentsScreen({ call, callRaw }: DocumentsScreenProps) {
               key={document.id}
               call={call}
               document={document}
+              isEvidence={browsed.evidenceIds.includes(document.id)}
               limiter={limiter}
               highlighted={highlighted === document.id}
               selected={selected.has(document.id)}
@@ -304,6 +305,7 @@ export function DocumentsScreen({ call, callRaw }: DocumentsScreenProps) {
         <PreviewWindow
           call={call}
           documents={browsed.documents}
+          evidenceIds={browsed.evidenceIds}
           startId={previewId}
           records={browsed.records}
           selected={selected}

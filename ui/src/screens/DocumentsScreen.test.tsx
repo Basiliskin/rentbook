@@ -16,6 +16,7 @@ const BROWSED: BrowseDocumentsDto = {
     { kind: "lease", id: 3, label: "Flat B · Robin Ash", depth: 2, count: 1, parentLabel: "Flat B", hidden: false },
     { kind: "tenant", id: 4, label: "Robin Ash", depth: 0, count: 2, parentLabel: null, hidden: false },
   ],
+  evidenceIds: [],
   unlinkedCount: 6,
   totalCount: 42,
   typeCounts: { image: 1, pdf: 1, other: 1 },
@@ -537,4 +538,62 @@ test("a tile shows its type, name and links, or Unlinked, and has no Link… or 
     expect(within(tile).queryByRole("button", { name: /Link…|Delete/ })).toBeNull();
     expect(within(tile).getAllByRole("button")).toHaveLength(1);
   }
+});
+
+test("a tile shows Evidence instead of Unlinked, and beside its links when it has any", async () => {
+  const linkedContract = { ...CONTRACT, links: [ELM] };
+  const linkedSheet = { ...SHEET, links: [ROBIN] };
+  const loose = { ...SHEET, id: 14, originalName: "loose.ods" };
+  const documents = [SCAN, linkedContract, linkedSheet, loose];
+  renderScreen(fakeCall({ browse_documents: () => Promise.resolve({ ...BROWSED, documents, evidenceIds: [SCAN.id, CONTRACT.id] }) }));
+  await tileOf("boiler-scan.png");
+
+  const labels = async (name: string) =>
+    Array.from((await tileOf(name)).querySelectorAll(".doc-tile-links > span")).map((label) => label.textContent);
+
+  expect(await labels("boiler-scan.png")).toEqual(["Evidence"]);
+  expect(await labels("contract.pdf")).toEqual(["Evidence", ELM.label]);
+  expect(await labels("inventory.ods")).toEqual([ROBIN.label]);
+  expect(await labels("loose.ods")).toEqual(["Unlinked"]);
+});
+
+test("unlinking the last link of an Evidence document leaves Evidence on the tile and in the preview", async () => {
+  const linked = { ...SCAN, links: [ELM] };
+  let documents: DocumentDto[] = [linked];
+  const call = fakeCall({
+    browse_documents: () => Promise.resolve({ ...BROWSED, documents, evidenceIds: [SCAN.id] }),
+    unlink_document: () => {
+      documents = [SCAN];
+      return Promise.resolve(SCAN);
+    },
+  });
+  renderScreen(call);
+  fireEvent.click(await screen.findByRole("button", { name: "Open boiler-scan.png" }));
+  const preview = await screen.findByRole("dialog", { name: "boiler-scan.png" });
+
+  await act(async () => fireEvent.click(within(preview).getByRole("button", { name: `Unlink from ${ELM.label}` })));
+
+  expect(callsOf(call, "browse_documents")).toHaveLength(2);
+  const tile = await tileOf("boiler-scan.png");
+  for (const place of [tile, preview]) {
+    expect(within(place).getByText("Evidence")).not.toBeNull();
+    expect(within(place).queryByText(ELM.label)).toBeNull();
+  }
+  expect(within(tile).queryByText("Unlinked")).toBeNull();
+  expect(within(preview).queryByText("Not linked to any record.")).toBeNull();
+});
+
+test("a reload after the deduction was undone takes the Evidence mark off the tile", async () => {
+  let evidenceIds = [SCAN.id];
+  const call = fakeCall({ browse_documents: () => Promise.resolve({ ...BROWSED, documents: [SCAN], evidenceIds }) });
+  renderScreen(call);
+  expect(within(await tileOf("boiler-scan.png")).getByText("Evidence")).not.toBeNull();
+
+  evidenceIds = [];
+  tick("Type", /^Images/);
+  await vi.waitFor(() => expect(callsOf(call, "browse_documents")).toHaveLength(2));
+
+  const tile = await tileOf("boiler-scan.png");
+  expect(await within(tile).findByText("Unlinked")).not.toBeNull();
+  expect(within(tile).queryByText("Evidence")).toBeNull();
 });

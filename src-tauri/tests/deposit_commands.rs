@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
 
@@ -16,8 +17,10 @@ use rentbook_app_lib::commands::properties::{
 use rentbook_app_lib::commands::tenants::add_tenant_in;
 use rentbook_app_lib::error::{CommandError, ErrorKind};
 use rentbook_app_lib::session::Session;
+use rentbook_core::billing::application::DepositLine;
+use rentbook_core::billing::domain::{DeductionKind, DepositEntryId};
 use rentbook_core::leasing::domain::TenantDetails;
-use rentbook_core::shared::FixedClock;
+use rentbook_core::shared::{Currency, FixedClock, Money};
 use rentbook_vault::Argon2Params;
 use tempfile::TempDir;
 use time::{Date, Month};
@@ -115,9 +118,13 @@ fn hold(id: u64, amount: i64, date: &str, reversed: bool) -> DepositEntryDto {
     DepositEntryDto {
         id,
         kind: "Hold".into(),
+        deduction_kind: None,
         amount: Some(amount),
         date: date.into(),
+        note: None,
+        evidence: Vec::new(),
         reversed,
+        can_undo: !reversed,
         reverses: None,
     }
 }
@@ -126,19 +133,25 @@ fn reversal(id: u64, reverses: u64, date: &str) -> DepositEntryDto {
     DepositEntryDto {
         id,
         kind: "HoldReversal".into(),
+        deduction_kind: None,
         amount: None,
         date: date.into(),
+        note: None,
+        evidence: Vec::new(),
         reversed: false,
+        can_undo: false,
         reverses: Some(reverses),
     }
 }
 
+/// The view of a lease that has not ended, so it cannot be settled.
 fn view(held: i64, entries: Vec<DepositEntryDto>) -> DepositViewDto {
     DepositViewDto {
         currency: "ILS".into(),
         agreed: AGREED,
         held,
         still_to_come: AGREED - held,
+        can_settle: false,
         entries,
     }
 }
@@ -170,7 +183,7 @@ fn a_lease_with_no_deposit_received_shows_the_whole_agreed_deposit_still_to_come
     assert_eq!(shown, view(0, Vec::new()));
     assert_eq!(
         serde_json::to_string(&shown).unwrap(),
-        r#"{"currency":"ILS","agreed":900000,"held":0,"stillToCome":900000,"entries":[]}"#
+        r#"{"currency":"ILS","agreed":900000,"held":0,"stillToCome":900000,"canSettle":false,"entries":[]}"#
     );
 }
 
@@ -186,7 +199,10 @@ fn holds_are_accepted_on_signed_active_and_cancelled_leases_and_kept_after_reloc
         let recorded = record_deposit_hold_in(&session, id, 300_000, "2026-05-01").unwrap();
         assert_eq!(
             recorded,
-            view(300_000, vec![hold(1, 300_000, "2026-05-01", false)])
+            DepositViewDto {
+                can_settle: id == cancelled,
+                ..view(300_000, vec![hold(1, 300_000, "2026-05-01", false)])
+            }
         );
     }
     relock(&session);
@@ -374,5 +390,82 @@ fn deposit_commands_refuse_while_locked() {
     assert_eq!(
         reverse_deposit_hold_in(&session, id, 1).unwrap_err().kind,
         ErrorKind::Locked
+    );
+}
+
+#[test]
+fn every_kind_of_deposit_line_is_shown_under_its_own_name() {
+    let ils = Currency::new("ILS").unwrap();
+    let amount = Money::new(100, ils, ils).unwrap();
+    let entry_id = DepositEntryId::from_raw(2);
+    let reverses = DepositEntryId::from_raw(1);
+    let on = today();
+    let lines = [
+        DepositLine::Hold {
+            entry_id,
+            amount,
+            received_on: on,
+            reversed: true,
+            can_undo: false,
+        },
+        DepositLine::Deduction {
+            entry_id,
+            kind: DeductionKind::Damage,
+            amount,
+            on,
+            note: None,
+            evidence: Vec::new(),
+            reversed: true,
+            can_undo: false,
+        },
+        DepositLine::Refund {
+            entry_id,
+            amount,
+            paid_on: on,
+            note: None,
+            reversed: true,
+            can_undo: false,
+        },
+        DepositLine::HoldReversal {
+            entry_id,
+            reverses,
+            on,
+        },
+        DepositLine::DeductionReversal {
+            entry_id,
+            reverses,
+            on,
+        },
+        DepositLine::RefundReversal {
+            entry_id,
+            reverses,
+            on,
+        },
+    ];
+
+    let shown = lines.map(|line| DepositEntryDto::new(line, &BTreeMap::new()));
+
+    let row = |kind: &str, amount, reversed, reverses| DepositEntryDto {
+        id: 2,
+        kind: kind.to_owned(),
+        deduction_kind: (kind == "Deduction").then_some("Damage"),
+        amount,
+        date: TODAY.to_owned(),
+        note: None,
+        evidence: Vec::new(),
+        reversed,
+        can_undo: false,
+        reverses,
+    };
+    assert_eq!(
+        shown,
+        [
+            row("Hold", Some(100), true, None),
+            row("Deduction", Some(100), true, None),
+            row("Refund", Some(100), true, None),
+            row("HoldReversal", None, false, Some(1)),
+            row("DeductionReversal", None, false, Some(1)),
+            row("RefundReversal", None, false, Some(1)),
+        ]
     );
 }

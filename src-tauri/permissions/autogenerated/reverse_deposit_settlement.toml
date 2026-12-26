@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-reverse-deposit-settlement"
+description = "Enables the reverse_deposit_settlement command without any pre-configured scope."
+commands.allow = ["reverse_deposit_settlement"]
+
+[[permission]]
+identifier = "deny-reverse-deposit-settlement"
+description = "Denies the reverse_deposit_settlement command without any pre-configured scope."
+commands.deny = ["reverse_deposit_settlement"]

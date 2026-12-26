@@ -1,5 +1,6 @@
 use rentbook_core::application::{
-    AppError, DocumentLinking, EventHandler, ExpenseStores, UnitOfWorkTransaction,
+    AppError, DepositSettlement, DocumentLinking, EventHandler, ExpenseStores,
+    UnitOfWorkTransaction,
 };
 use rentbook_core::billing::application::{
     DepositAccountRepository, LeaseLedgerRepository, LeaseTrackingRepository, LedgerRepositoryError,
@@ -184,6 +185,16 @@ impl UnitOfWorkTransaction for SqliteTransaction<'_> {
 
     fn deposits(&mut self) -> (&mut dyn DepositAccountRepository, &dyn LeaseRepository) {
         (&mut self.deposits, &self.leases)
+    }
+
+    fn deposit_settlement(&mut self) -> DepositSettlement<'_> {
+        (
+            &mut self.deposits,
+            &mut self.ledgers,
+            &mut self.tracking,
+            &self.leases,
+            &self.documents,
+        )
     }
 }
 

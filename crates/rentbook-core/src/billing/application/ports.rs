@@ -1,8 +1,8 @@
 use thiserror::Error;
 use time::Date;
 
-use crate::billing::domain::{DepositAccount, LeaseLedger, LeaseTracking};
-use crate::shared::{LeaseId, Money};
+use crate::billing::domain::{DepositAccount, DepositEntryId, LeaseLedger, LeaseTracking};
+use crate::shared::{DocumentId, LeaseId, Money};
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum LedgerRepositoryError {
@@ -55,4 +55,32 @@ pub trait DepositAccountRepository {
         lease_id: LeaseId,
     ) -> Result<Option<DepositAccount>, DepositAccountRepositoryError>;
     fn save(&mut self, account: DepositAccount) -> Result<(), DepositAccountRepositoryError>;
+    /// Stores the Documents that prove a Deduction, beside its append-only entry. Adding one
+    /// again changes nothing.
+    fn add_evidence(
+        &mut self,
+        lease_id: LeaseId,
+        deduction: DepositEntryId,
+        documents: &[DocumentId],
+    ) -> Result<(), DepositAccountRepositoryError>;
+    /// The Documents that prove one Deduction, ordered by `DocumentId`.
+    fn evidence_of(
+        &self,
+        lease_id: LeaseId,
+        deduction: DepositEntryId,
+    ) -> Result<Vec<DocumentId>, DepositAccountRepositoryError>;
+    /// Every Deduction the Document proves, on any lease, undone ones included.
+    fn deductions_proved_by(
+        &self,
+        document: DocumentId,
+    ) -> Result<Vec<(LeaseId, DepositEntryId)>, DepositAccountRepositoryError>;
+    /// Every Document that proves at least one Deduction not undone, on any lease, each once and
+    /// ordered by `DocumentId`.
+    fn live_evidence(&self) -> Result<Vec<DocumentId>, DepositAccountRepositoryError>;
+    /// Forgets a deleted Document as evidence of every Deduction, so a later Document reusing its
+    /// id proves nothing.
+    fn remove_evidence(
+        &mut self,
+        document: DocumentId,
+    ) -> Result<(), DepositAccountRepositoryError>;
 }

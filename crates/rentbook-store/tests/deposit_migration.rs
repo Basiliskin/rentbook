@@ -19,7 +19,7 @@ use time::macros::date;
 const PASSWORD: &str = "invented-password-for-tests";
 const BEFORE_DEPOSITS_MIGRATION: usize = 12;
 const DEPOSITS_VERSION: i64 = 14;
-const LATEST_VERSION: i64 = 16;
+const LATEST_VERSION: i64 = 17;
 
 fn ils() -> Currency {
     Currency::new("ILS").unwrap()
@@ -165,7 +165,13 @@ fn a_vault_at_migration_13_upgrades_with_every_lease_on_an_empty_deposit_account
     let deposits = SqliteDepositAccountRepository::new(conn, ils());
     for lease in &leases {
         assert_eq!(deposits.get(lease.id()).unwrap(), None);
-        let view = deposit_view(&RepositoryLeaseTerms(&lease_repo), &deposits, lease.id()).unwrap();
+        let view = deposit_view(
+            &RepositoryLeaseTerms(&lease_repo),
+            &deposits,
+            lease.id(),
+            date!(2026 - 04 - 10),
+        )
+        .unwrap();
         assert_eq!(view.held, shekels(0));
         assert_eq!(view.still_to_come, lease.deposit());
         assert!(view.lines.is_empty());

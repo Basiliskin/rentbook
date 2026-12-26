@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use time::Date;
 
-use crate::shared::{Currency, LeaseId, Money};
+use crate::shared::{Currency, LeaseId, LedgerEntryId, Money};
 
 use super::errors::{DepositError, InconsistentDepositParts};
 
@@ -36,10 +36,59 @@ pub struct DepositHoldReversal {
     pub on: Date,
 }
 
+/// Why the landlord keeps part of a deposit. Only unpaid rent is paired with an entry in the
+/// lease's ledger: the Deposit Transfer that pays the rent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeductionKind {
+    UnpaidRent { deposit_transfer: LedgerEntryId },
+    Damage,
+    Cleaning,
+    Other,
+}
+
+/// Part of the held deposit the landlord keeps.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Deduction {
+    pub id: DepositEntryId,
+    pub kind: DeductionKind,
+    pub amount: Money,
+    pub on: Date,
+    pub note: Option<String>,
+}
+
+/// Held deposit money paid back to the tenant, in full or in part.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refund {
+    pub id: DepositEntryId,
+    pub amount: Money,
+    pub paid_on: Date,
+    pub note: Option<String>,
+}
+
+/// Undoes a Deduction recorded by mistake. The Deduction itself stays in the account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DeductionReversal {
+    pub id: DepositEntryId,
+    pub reverses: DepositEntryId,
+    pub on: Date,
+}
+
+/// Undoes a Refund recorded by mistake. The Refund itself stays in the account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RefundReversal {
+    pub id: DepositEntryId,
+    pub reverses: DepositEntryId,
+    pub on: Date,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DepositEntry {
     DepositHold(DepositHold),
     DepositHoldReversal(DepositHoldReversal),
+    Deduction(Deduction),
+    Refund(Refund),
+    DeductionReversal(DeductionReversal),
+    RefundReversal(RefundReversal),
 }
 
 impl DepositEntry {
@@ -47,7 +96,42 @@ impl DepositEntry {
         match self {
             Self::DepositHold(hold) => hold.id,
             Self::DepositHoldReversal(reversal) => reversal.id,
+            Self::Deduction(deduction) => deduction.id,
+            Self::Refund(refund) => refund.id,
+            Self::DeductionReversal(reversal) => reversal.id,
+            Self::RefundReversal(reversal) => reversal.id,
         }
+    }
+
+    /// The entry this one undoes, when it is a reversal.
+    pub fn reverses(&self) -> Option<DepositEntryId> {
+        match self {
+            Self::DepositHoldReversal(reversal) => Some(reversal.reverses),
+            Self::DeductionReversal(reversal) => Some(reversal.reverses),
+            Self::RefundReversal(reversal) => Some(reversal.reverses),
+            Self::DepositHold(_) | Self::Deduction(_) | Self::Refund(_) => None,
+        }
+    }
+
+    /// The money the entry moved, when it is not a reversal.
+    fn amount(&self) -> Option<Money> {
+        match self {
+            Self::DepositHold(hold) => Some(hold.amount),
+            Self::Deduction(deduction) => Some(deduction.amount),
+            Self::Refund(refund) => Some(refund.amount),
+            Self::DepositHoldReversal(_) | Self::DeductionReversal(_) | Self::RefundReversal(_) => {
+                None
+            }
+        }
+    }
+
+    fn undoes_kind_of(&self, target: &DepositEntry) -> bool {
+        matches!(
+            (self, target),
+            (Self::DepositHoldReversal(_), Self::DepositHold(_))
+                | (Self::DeductionReversal(_), Self::Deduction(_))
+                | (Self::RefundReversal(_), Self::Refund(_))
+        )
     }
 }
 
@@ -59,8 +143,9 @@ pub struct DepositAccountParts {
     pub entries: Vec<DepositEntry>,
 }
 
-/// The append-only record of the deposit money held for one lease. It is never rent income
-/// and never touches the lease's ledger. A mistake is undone by appending a reversal.
+/// The append-only record of the deposit money held for one lease, what was kept of it and what
+/// was paid back. It never changes the lease's ledger itself. A mistake is undone by appending a
+/// reversal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DepositAccount {
     lease_id: LeaseId,
@@ -77,53 +162,56 @@ impl DepositAccount {
         }
     }
 
-    /// Rebuilds a stored account, re-checking only the account's own rules. The agreed-deposit
-    /// cap is not re-checked here: it is enforced when a Hold is recorded, and a stored account
-    /// must always open so a mistaken Hold can still be undone.
+    /// Rebuilds a stored account, re-checking only the account's own rules: ids, amounts, what
+    /// each reversal undoes, and that Held never went below 0 after any entry. The agreed-deposit
+    /// cap, the dates against today, the lease's status and a Deduction's evidence are checked
+    /// only when an entry is recorded, so a stored account always opens and a mistake can still
+    /// be undone.
     pub fn restore(parts: DepositAccountParts) -> Result<Self, DepositError> {
-        let mut holds = HashSet::new();
+        let mut account = Self::new(parts.lease_id, parts.currency);
         let mut reversed = HashSet::new();
-        for (position, entry) in parts.entries.iter().enumerate() {
-            let expected = DepositEntryId::from_raw(position as u64 + 1);
-            if entry.id() != expected {
+        let mut held = Money::zero(parts.currency);
+        for (position, entry) in parts.entries.into_iter().enumerate() {
+            if entry.id() != account.next_id() {
                 return Err(inconsistent(
                     InconsistentDepositParts::EntryIdOutOfSequence { position },
                 ));
             }
-            match entry {
-                DepositEntry::DepositHold(hold) => {
-                    if hold.amount.currency() != parts.currency {
-                        return Err(inconsistent(
-                            InconsistentDepositParts::HoldInOtherCurrency { position },
-                        ));
-                    }
-                    if !hold.amount.is_positive() {
-                        return Err(inconsistent(InconsistentDepositParts::NonPositiveHold {
-                            position,
-                        }));
-                    }
-                    holds.insert(hold.id);
+            if let Some(amount) = entry.amount() {
+                if amount.currency() != parts.currency {
+                    return Err(inconsistent(
+                        InconsistentDepositParts::AmountInOtherCurrency { position },
+                    ));
                 }
-                DepositEntry::DepositHoldReversal(reversal) => {
-                    if !holds.contains(&reversal.reverses) {
-                        return Err(inconsistent(
-                            InconsistentDepositParts::ReversalOfNoEarlierHold { position },
-                        ));
-                    }
-                    if !reversed.insert(reversal.reverses) {
-                        return Err(inconsistent(InconsistentDepositParts::HoldReversedTwice {
-                            position,
-                        }));
-                    }
+                if !amount.is_positive() {
+                    return Err(inconsistent(InconsistentDepositParts::NonPositiveAmount {
+                        position,
+                    }));
                 }
             }
+            if let Some(target_id) = entry.reverses() {
+                if !account
+                    .entry(target_id)
+                    .is_some_and(|target| entry.undoes_kind_of(target))
+                {
+                    return Err(inconsistent(
+                        InconsistentDepositParts::ReversalOfNoMatchingEntry { position },
+                    ));
+                }
+                if !reversed.insert(target_id) {
+                    return Err(inconsistent(InconsistentDepositParts::EntryReversedTwice {
+                        position,
+                    }));
+                }
+            }
+            held = account.held_after(held, &entry)?;
+            if held.is_negative() {
+                return Err(inconsistent(InconsistentDepositParts::HeldBelowZero {
+                    position,
+                }));
+            }
+            account.entries.push(entry);
         }
-        let account = Self {
-            lease_id: parts.lease_id,
-            currency: parts.currency,
-            entries: parts.entries,
-        };
-        account.held()?;
         Ok(account)
     }
 
@@ -147,27 +235,39 @@ impl DepositAccount {
         &self.entries
     }
 
-    pub fn is_reversed(&self, hold_id: DepositEntryId) -> bool {
-        self.entries.iter().any(|entry| {
-            matches!(entry, DepositEntry::DepositHoldReversal(reversal) if reversal.reverses == hold_id)
-        })
+    pub fn is_reversed(&self, entry_id: DepositEntryId) -> bool {
+        self.entries
+            .iter()
+            .any(|entry| entry.reverses() == Some(entry_id))
     }
 
-    /// The deposit money held now: every Hold that has not been reversed (INV-B6: never below 0).
+    /// The deposit money held now: Holds minus Deductions minus Refunds, leaving out every entry
+    /// that was undone (INV-B6: never below 0).
     pub fn held(&self) -> Result<Money, DepositError> {
         self.entries
+            .iter()
+            .try_fold(Money::zero(self.currency), |held, entry| {
+                self.held_after(held, entry)
+            })
+    }
+
+    /// The part of the agreed deposit never received: money kept or refunded was received, so it
+    /// does not count as still to come.
+    pub fn still_to_come(&self, agreed: Money) -> Result<Money, DepositError> {
+        let received = self
+            .entries
             .iter()
             .filter_map(|entry| match entry {
                 DepositEntry::DepositHold(hold) if !self.is_reversed(hold.id) => Some(hold.amount),
                 _ => None,
             })
-            .try_fold(Money::zero(self.currency), Money::checked_add)
-            .map_err(DepositError::from)
+            .try_fold(Money::zero(self.currency), Money::checked_add)?;
+        Ok(agreed.checked_sub(received)?)
     }
 
-    /// The part of the agreed deposit not received yet.
-    pub fn still_to_come(&self, agreed: Money) -> Result<Money, DepositError> {
-        Ok(agreed.checked_sub(self.held()?)?)
+    /// Whether undoing this entry would be accepted now.
+    pub fn can_be_undone(&self, entry_id: DepositEntryId) -> bool {
+        self.undoable(entry_id).is_ok()
     }
 
     /// Records deposit money received. `draft` says whether the lease is still a Draft, and
@@ -204,23 +304,15 @@ impl DepositAccount {
         Ok(id)
     }
 
-    /// Undoes a mistaken Hold by appending its reversal. A Hold is reversed at most once and a
-    /// reversal is never reversed.
+    /// Undoes a mistaken Hold by appending its reversal. A Hold is reversed at most once, a
+    /// reversal is never reversed, and a Hold whose money was already kept or refunded stays.
     pub fn reverse_hold(
         &mut self,
         hold_id: DepositEntryId,
         on: Date,
     ) -> Result<DepositEntryId, DepositError> {
-        let target = self
-            .entries
-            .iter()
-            .find(|entry| entry.id() == hold_id)
-            .ok_or(DepositError::UnknownDepositEntry)?;
-        if matches!(target, DepositEntry::DepositHoldReversal(_)) {
-            return Err(DepositError::CannotReverseDepositReversal);
-        }
-        if self.is_reversed(hold_id) {
-            return Err(DepositError::DepositHoldAlreadyReversed);
+        if !matches!(self.undoable(hold_id)?, DepositEntry::DepositHold(_)) {
+            return Err(DepositError::NotADepositHold);
         }
         let id = self.next_id();
         self.entries
@@ -230,6 +322,134 @@ impl DepositAccount {
                 on,
             }));
         Ok(id)
+    }
+
+    /// Keeps part of the held deposit.
+    pub fn record_deduction(
+        &mut self,
+        kind: DeductionKind,
+        amount: Money,
+        on: Date,
+        note: Option<String>,
+    ) -> Result<DepositEntryId, DepositError> {
+        self.check_settlement_amount(amount)?;
+        let id = self.next_id();
+        self.entries.push(DepositEntry::Deduction(Deduction {
+            id,
+            kind,
+            amount,
+            on,
+            note,
+        }));
+        Ok(id)
+    }
+
+    /// Records held deposit money paid back to the tenant.
+    pub fn record_refund(
+        &mut self,
+        amount: Money,
+        paid_on: Date,
+        note: Option<String>,
+    ) -> Result<DepositEntryId, DepositError> {
+        self.check_settlement_amount(amount)?;
+        let id = self.next_id();
+        self.entries.push(DepositEntry::Refund(Refund {
+            id,
+            amount,
+            paid_on,
+            note,
+        }));
+        Ok(id)
+    }
+
+    /// Undoes a mistaken Deduction or Refund by appending its reversal, so its money counts as
+    /// held again. Each is undone at most once and a reversal is never undone.
+    pub fn reverse_settlement(
+        &mut self,
+        entry_id: DepositEntryId,
+        on: Date,
+    ) -> Result<DepositEntryId, DepositError> {
+        if matches!(self.entry(entry_id), Some(DepositEntry::DepositHold(_))) {
+            return Err(DepositError::NotADeductionOrRefund);
+        }
+        let id = self.next_id();
+        let reversal = match self.undoable(entry_id)? {
+            DepositEntry::Deduction(_) => DepositEntry::DeductionReversal(DeductionReversal {
+                id,
+                reverses: entry_id,
+                on,
+            }),
+            DepositEntry::Refund(_) => DepositEntry::RefundReversal(RefundReversal {
+                id,
+                reverses: entry_id,
+                on,
+            }),
+            _ => return Err(DepositError::NotADeductionOrRefund),
+        };
+        self.entries.push(reversal);
+        Ok(id)
+    }
+
+    /// Whether a Deduction or Refund of `amount` could be recorded now, so a use case can refuse
+    /// it before it touches the lease's ledger.
+    pub fn check_settlement_amount(&self, amount: Money) -> Result<(), DepositError> {
+        if !amount.is_positive() {
+            return Err(DepositError::NonPositiveSettlement);
+        }
+        if amount.currency() != self.currency {
+            return Err(DepositError::SettlementInOtherCurrency);
+        }
+        if amount.minor() > self.held()?.minor() {
+            return Err(DepositError::SettlementExceedsHeld);
+        }
+        Ok(())
+    }
+
+    /// The entry, if it can be undone now. Every undo and `can_be_undone` go through here.
+    fn undoable(&self, entry_id: DepositEntryId) -> Result<&DepositEntry, DepositError> {
+        let target = self
+            .entry(entry_id)
+            .ok_or(DepositError::UnknownDepositEntry)?;
+        let amount = target
+            .amount()
+            .ok_or(DepositError::CannotReverseDepositReversal)?;
+        let is_hold = matches!(target, DepositEntry::DepositHold(_));
+        if self.is_reversed(entry_id) {
+            return Err(if is_hold {
+                DepositError::DepositHoldAlreadyReversed
+            } else {
+                DepositError::SettlementAlreadyReversed
+            });
+        }
+        if is_hold && amount.minor() > self.held()?.minor() {
+            return Err(DepositError::HoldAlreadySettled);
+        }
+        Ok(target)
+    }
+
+    fn entry(&self, entry_id: DepositEntryId) -> Option<&DepositEntry> {
+        self.entries.iter().find(|entry| entry.id() == entry_id)
+    }
+
+    /// `held` once `entry` is added; a reversal gives back what its target moved.
+    fn held_after(&self, held: Money, entry: &DepositEntry) -> Result<Money, DepositError> {
+        let (moved, undo) = match entry.reverses() {
+            Some(target_id) => (
+                self.entry(target_id)
+                    .ok_or(DepositError::UnknownDepositEntry)?,
+                true,
+            ),
+            None => (entry, false),
+        };
+        let Some(amount) = moved.amount() else {
+            return Ok(held);
+        };
+        let adds = matches!(moved, DepositEntry::DepositHold(_)) != undo;
+        Ok(if adds {
+            held.checked_add(amount)?
+        } else {
+            held.checked_sub(amount)?
+        })
     }
 
     fn next_id(&self) -> DepositEntryId {
@@ -454,7 +674,7 @@ mod tests {
     fn inv_b18_reversing_a_hold_appends_a_reversal_and_keeps_the_hold() {
         let mut account = account();
         let first = hold(&mut account, 500_000, 200_000);
-        let original = account.entries()[0];
+        let original = account.entries()[0].clone();
 
         assert_eq!(account.reverse_hold(first, TODAY), Ok(id(2)));
 
@@ -537,7 +757,7 @@ mod tests {
         assert_eq!(
             restore(vec![stored_hold(1, 100), stored_hold(2, -100)]),
             Err(DepositError::InconsistentParts(
-                InconsistentDepositParts::NonPositiveHold { position: 1 }
+                InconsistentDepositParts::NonPositiveAmount { position: 1 }
             ))
         );
     }
@@ -566,7 +786,7 @@ mod tests {
         assert_eq!(
             restore(vec![stored_hold(1, 100), stored_reversal(2, 5)]),
             Err(DepositError::InconsistentParts(
-                InconsistentDepositParts::ReversalOfNoEarlierHold { position: 1 }
+                InconsistentDepositParts::ReversalOfNoMatchingEntry { position: 1 }
             ))
         );
     }
@@ -580,7 +800,7 @@ mod tests {
                 stored_reversal(3, 2)
             ]),
             Err(DepositError::InconsistentParts(
-                InconsistentDepositParts::ReversalOfNoEarlierHold { position: 2 }
+                InconsistentDepositParts::ReversalOfNoMatchingEntry { position: 2 }
             ))
         );
     }
@@ -594,7 +814,7 @@ mod tests {
                 stored_reversal(3, 1)
             ]),
             Err(DepositError::InconsistentParts(
-                InconsistentDepositParts::HoldReversedTwice { position: 2 }
+                InconsistentDepositParts::EntryReversedTwice { position: 2 }
             ))
         );
     }
@@ -619,7 +839,7 @@ mod tests {
         assert_eq!(
             restore(vec![stored]),
             Err(DepositError::InconsistentParts(
-                InconsistentDepositParts::HoldInOtherCurrency { position: 0 }
+                InconsistentDepositParts::AmountInOtherCurrency { position: 0 }
             ))
         );
     }

@@ -1632,6 +1632,7 @@ fn the_browse_result_has_the_keys_the_ui_reads() {
         keys(&found),
         [
             "documents",
+            "evidenceIds",
             "records",
             "totalCount",
             "typeCounts",

@@ -407,10 +407,9 @@ fn billing_refusal(error: BillingError) -> CommandError {
             ErrorKind::WriteOffExceedsOwed,
             "that is more than this lease still owes",
         ),
-        BillingError::NoOpenCharge => CommandError::new(
-            ErrorKind::NoOpenCharge,
-            "this lease has no unpaid charge to write off",
-        ),
+        BillingError::NoOpenCharge => {
+            CommandError::new(ErrorKind::NoOpenCharge, "this lease has no unpaid charge")
+        }
         BillingError::NonPositiveAdjustment(_) => {
             CommandError::validation("an adjustment must be more than zero")
         }
@@ -458,6 +457,48 @@ fn deposit_refusal(error: DepositError) -> CommandError {
         DepositError::CannotReverseDepositReversal => {
             CommandError::domain("undoing a deposit cannot itself be undone")
         }
+        DepositError::HoldAlreadySettled => CommandError::domain(
+            "part of this deposit was already kept or refunded; undo that deduction or refund first",
+        ),
+        DepositError::NotADepositHold => {
+            CommandError::domain("only a deposit received can be undone this way")
+        }
+        DepositError::NonPositiveSettlement => {
+            CommandError::validation("a deduction or refund must be more than zero")
+        }
+        DepositError::SettlementInOtherCurrency => {
+            CommandError::validation("a deduction or refund must be in the currency of the deposit")
+        }
+        DepositError::SettlementExceedsHeld => {
+            CommandError::domain("that is more than the deposit money still held")
+        }
+        DepositError::SettlementAlreadyReversed => {
+            CommandError::domain("this deduction or refund has already been undone")
+        }
+        DepositError::NotADeductionOrRefund => {
+            CommandError::domain("only a deduction or a refund can be undone this way")
+        }
+        DepositError::SettlementNotAllowedYet => CommandError::domain(
+            "a deduction or refund can be recorded once the lease has ended and the tenant has moved out",
+        ),
+        DepositError::SettlementInFuture => {
+            CommandError::validation("the date of a deduction or refund cannot be after today")
+        }
+        DepositError::SettlementBeforeMoveOut => CommandError::validation(
+            "the date of a deduction or refund cannot be before the move-out date",
+        ),
+        DepositError::SettlementNoteTooLong => CommandError::validation(
+            "a deduction or refund note can be at most two thousand characters",
+        ),
+        DepositError::MissingEvidence => CommandError::validation(
+            "choose at least one document as evidence for this deduction",
+        ),
+        DepositError::EvidenceOnUnpaidRent => {
+            CommandError::validation("a deduction for unpaid rent takes no evidence")
+        }
+        DepositError::LastEvidence => CommandError::domain(
+            "a deduction would be left without evidence; look for the Evidence mark on the Documents page to see which documents to check, and undo that deduction first",
+        ),
         DepositError::Money(_) | DepositError::InconsistentParts(_) => {
             CommandError::domain("the change breaks one of the rules for these records")
         }
@@ -664,9 +705,26 @@ mod tests {
                 DepositError::CannotReverseDepositReversal,
                 ErrorKind::Domain,
             ),
+            (DepositError::HoldAlreadySettled, ErrorKind::Domain),
+            (DepositError::NotADepositHold, ErrorKind::Domain),
+            (DepositError::NonPositiveSettlement, ErrorKind::Validation),
+            (
+                DepositError::SettlementInOtherCurrency,
+                ErrorKind::Validation,
+            ),
+            (DepositError::SettlementExceedsHeld, ErrorKind::Domain),
+            (DepositError::SettlementAlreadyReversed, ErrorKind::Domain),
+            (DepositError::NotADeductionOrRefund, ErrorKind::Domain),
+            (DepositError::SettlementNotAllowedYet, ErrorKind::Domain),
+            (DepositError::SettlementInFuture, ErrorKind::Validation),
+            (DepositError::SettlementBeforeMoveOut, ErrorKind::Validation),
+            (DepositError::SettlementNoteTooLong, ErrorKind::Validation),
+            (DepositError::MissingEvidence, ErrorKind::Validation),
+            (DepositError::EvidenceOnUnpaidRent, ErrorKind::Validation),
+            (DepositError::LastEvidence, ErrorKind::Domain),
             (DepositError::Money(MoneyError::Overflow), ErrorKind::Domain),
             (
-                DepositError::InconsistentParts(InconsistentDepositParts::HoldReversedTwice {
+                DepositError::InconsistentParts(InconsistentDepositParts::EntryReversedTwice {
                     position: 731,
                 }),
                 ErrorKind::Domain,

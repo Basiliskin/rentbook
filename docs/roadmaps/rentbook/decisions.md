@@ -251,3 +251,16 @@
 - 2026-12-25 | horizon 36 | Undoing a RentCharge a write-off had paid is allowed; the question warns that the month is not charged again and freed money pays other charges or becomes credit — user-confirmed
 - 2026-12-25 | horizon 36 | The INV-B21, B22 and B23 checks live in the use cases, never in LeaseLedger::reverse or add_adjustment — because those also run when a stored ledger is loaded
 - 2026-12-25 | horizon 36 | An Adjustment note holds at most 2000 characters, like Expense and Vendor notes; checked in the use case, not in add_adjustment — user-confirmed
+- 2026-12-26 | horizon 37 | Supersedes the h4 and h31 lines that left Deduction, INV-B7 and INV-B8 unbuilt; still in force: only a Deduction creates a DepositTransfer, capped at Outstanding
+- 2026-12-26 | horizon 37 | Only an UnpaidRent Deduction writes a DepositTransfer in the Ledger, same run (INV-B8 corrected); Damage, Cleaning and Other stay in the deposit account only — user-confirmed
+- 2026-12-26 | horizon 37 | An UnpaidRent Deduction adds a Ledger line and lowers Arrears; this extends h31's 'Arrears and Ledger stay rent-only' line, which was about deposits not yet received
+- 2026-12-26 | horizon 37 | INV-B7: a Damage, Cleaning or Other Deduction needs at least one stored Document as evidence when recorded; UnpaidRent needs none — user-confirmed
+- 2026-12-26 | horizon 37 | INV-B28: deleting a Document, singly or in bulk, is refused when a live Deduction would lose its last evidence; undo the Deduction first — user-confirmed
+- 2026-12-26 | horizon 37 | Evidence lives in a deposit-owned table, not as an EntityKind or Link; unlinking never removes it — because deposit entry ids repeat per lease and fewer paths need a guard
+- 2026-12-26 | horizon 37 | INV-D23: evidence for a live Deduction shows an Evidence mark on the Documents page and is never listed or counted as Unlinked; Linked includes it — mark user-confirmed
+- 2026-12-26 | horizon 37 | INV-B26: Deductions and Refunds only on an ended lease from its move-out date; Cancelled at once; Renewed, Active, Signed and Draft never — user-confirmed
+- 2026-12-26 | horizon 37 | INV-B27: the landlord types the date of a Deduction and a Refund: required, blank by default, not before move-out, not after today; the DepositTransfer takes that date — user-confirmed
+- 2026-12-26 | horizon 37 | A Deduction or Refund is undone once by an appended reversal dated today, with a simple in-page Yes / Cancel (BulkDeleteConfirm, 'Confirm undo'); undoing UnpaidRent reverses its DepositTransfer — user-confirmed
+- 2026-12-26 | horizon 37 | Still to come = agreed deposit minus Holds not reversed (was agreed minus Held); INV-B15 uses it; undoing a Hold is refused if Held would fall below 0 — user-confirmed
+- 2026-12-26 | horizon 37 | INV-B24 = a Deduction or Refund amount is positive, in the account's currency; INV-B25 = it is undone once, a reversal never; next free ids are INV-B29 and INV-D24
+- 2026-12-26 | horizon 37 | The Overview 'deposit to settle' reminder is left to a later horizon — user-confirmed

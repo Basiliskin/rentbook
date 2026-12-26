@@ -4,9 +4,10 @@ import type { Call } from "../ipc/invoke";
 
 interface DocumentPickerProps {
   call: Call;
-  alreadyHere: DocumentDto[];
+  label?: string;
+  alreadyHere: { id: number }[];
   /** Rejects when the document could not be linked; the picker then shows why and stays open. */
-  onPick: (documentId: number) => Promise<void>;
+  onPick: (documentId: number, name: string) => Promise<void>;
   onClose: () => void;
 }
 
@@ -17,7 +18,13 @@ interface Found {
 
 const SEARCH_DELAY_MS = 300;
 
-export function DocumentPicker({ call, alreadyHere, onPick, onClose }: DocumentPickerProps) {
+export function DocumentPicker({
+  call,
+  label = "Link an existing document",
+  alreadyHere,
+  onPick,
+  onClose,
+}: DocumentPickerProps) {
   const [searchText, setSearchText] = useState("");
   const [search, setSearch] = useState("");
   const [found, setFound] = useState<Found | null>(null);
@@ -48,12 +55,12 @@ export function DocumentPicker({ call, alreadyHere, onPick, onClose }: DocumentP
     );
   }, [call, search]);
 
-  const pick = async (documentId: number) => {
+  const pick = async (document: DocumentDto) => {
     if (linking.current) return;
     linking.current = true;
     setLinkError(null);
     try {
-      await onPick(documentId);
+      await onPick(document.id, document.originalName);
     } catch (failure) {
       setLinkError(errorMessage(failure));
     } finally {
@@ -69,7 +76,7 @@ export function DocumentPicker({ call, alreadyHere, onPick, onClose }: DocumentP
   };
 
   return (
-    <div className="document-picker" role="group" aria-label="Link an existing document" onKeyDown={closeOnEscape}>
+    <div className="document-picker" role="group" aria-label={label} onKeyDown={closeOnEscape}>
       <div className="document-picker-head">
         <input
           type="search"
@@ -103,7 +110,7 @@ export function DocumentPicker({ call, alreadyHere, onPick, onClose }: DocumentP
         <ul className="document-picker-results" aria-label="Stored documents">
           {found.documents.map((document) => (
             <li key={document.id}>
-              <button type="button" disabled={hereIds.has(document.id)} onClick={() => void pick(document.id)}>
+              <button type="button" disabled={hereIds.has(document.id)} onClick={() => void pick(document)}>
                 <span className="document-picker-name">{document.originalName}</span>
                 <small>
                   Added {document.addedAt}

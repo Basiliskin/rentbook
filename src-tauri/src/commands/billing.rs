@@ -1,17 +1,20 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use rentbook_core::application::AppError;
+use rentbook_core::application::{AppError, UnitOfWorkTransaction};
 use rentbook_core::billing::application::{
     self as use_cases, Adjustment, AdjustmentEffect, DepositLine, DepositView, LedgerLine,
-    LedgerView, Payment, PaymentSplit,
+    LedgerView, NewDeduction, NewDeductionKind, NewRefund, Payment, PaymentSplit, SettlementStores,
 };
-use rentbook_core::billing::domain::{DepositEntryId, EntryKind};
+use rentbook_core::billing::domain::{BillingError, DeductionKind, DepositEntryId, EntryKind};
 use rentbook_core::leasing::application::RepositoryLeaseTerms;
 use rentbook_core::leasing::domain::LeasingEvent;
-use rentbook_core::shared::{FixedClock, LeaseId, LedgerEntryId};
+use rentbook_core::shared::{DocumentId, FixedClock, LeaseId, LedgerEntryId, Money};
+use rentbook_store::SqliteUnitOfWork;
 use serde::Serialize;
 use tauri::async_runtime::spawn_blocking;
 use tauri::State;
+use time::Date;
 
 use super::join_failed;
 use super::leases::{installation_money, iso_date, parse_date};
@@ -108,6 +111,7 @@ impl From<LedgerLine> for LedgerLineDto {
 }
 
 /// Amounts are minor units in `currency`; `held` and `stillToCome` are computed in Rust.
+/// `can_settle` says whether the lease allows a Deduction or Refund today, whatever is held.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DepositViewDto {
@@ -115,63 +119,170 @@ pub struct DepositViewDto {
     pub agreed: i64,
     pub held: i64,
     pub still_to_come: i64,
+    pub can_settle: bool,
     pub entries: Vec<DepositEntryDto>,
 }
 
-/// A Hold has an amount and may be `reversed`; a HoldReversal has no amount and names the Hold
-/// it `reverses`.
+/// A Hold, Deduction or Refund has an amount and may be `reversed`; a reversal has no amount and
+/// names the entry it `reverses`. Only a Deduction has a `deduction_kind` and evidence.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DepositEntryDto {
     pub id: u64,
     pub kind: String,
+    pub deduction_kind: Option<&'static str>,
     pub amount: Option<i64>,
     pub date: String,
+    pub note: Option<String>,
+    pub evidence: Vec<DepositEvidenceDto>,
     pub reversed: bool,
+    pub can_undo: bool,
     pub reverses: Option<u64>,
 }
 
-impl From<DepositView> for DepositViewDto {
-    fn from(view: DepositView) -> Self {
+/// A Document that proves a Deduction, under its current stored name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DepositEvidenceDto {
+    pub id: u64,
+    pub name: String,
+}
+
+impl DepositViewDto {
+    fn new(view: DepositView, names: &BTreeMap<DocumentId, String>) -> Self {
         Self {
             currency: view.agreed.currency().as_str().to_owned(),
             agreed: view.agreed.minor(),
             held: view.held.minor(),
             still_to_come: view.still_to_come.minor(),
-            entries: view.lines.into_iter().map(DepositEntryDto::from).collect(),
+            can_settle: view.can_settle,
+            entries: view
+                .lines
+                .into_iter()
+                .map(|line| DepositEntryDto::new(line, names))
+                .collect(),
         }
     }
 }
 
-impl From<DepositLine> for DepositEntryDto {
-    fn from(line: DepositLine) -> Self {
+impl DepositEntryDto {
+    /// `names` holds the stored name of each evidence Document.
+    pub fn new(line: DepositLine, names: &BTreeMap<DocumentId, String>) -> Self {
         match line {
             DepositLine::Hold {
                 entry_id,
                 amount,
                 received_on,
                 reversed,
+                can_undo,
             } => Self {
-                id: entry_id.raw(),
-                kind: "Hold".to_owned(),
-                amount: Some(amount.minor()),
-                date: iso_date(received_on),
                 reversed,
-                reverses: None,
+                can_undo,
+                ..Self::money(entry_id, "Hold", amount, received_on)
             },
             DepositLine::HoldReversal {
                 entry_id,
                 reverses,
                 on,
+            } => Self::reversal(entry_id, "HoldReversal", reverses, on),
+            DepositLine::Deduction {
+                entry_id,
+                kind,
+                amount,
+                on,
+                note,
+                evidence,
+                reversed,
+                can_undo,
             } => Self {
-                id: entry_id.raw(),
-                kind: "HoldReversal".to_owned(),
-                amount: None,
-                date: iso_date(on),
-                reversed: false,
-                reverses: Some(reverses.raw()),
+                deduction_kind: Some(deduction_kind_name(kind)),
+                note,
+                evidence: evidence
+                    .into_iter()
+                    .map(|id| DepositEvidenceDto {
+                        id: id.raw(),
+                        name: names
+                            .get(&id)
+                            .cloned()
+                            .unwrap_or_else(|| "A document no longer on file".to_owned()),
+                    })
+                    .collect(),
+                reversed,
+                can_undo,
+                ..Self::money(entry_id, "Deduction", amount, on)
             },
+            DepositLine::Refund {
+                entry_id,
+                amount,
+                paid_on,
+                note,
+                reversed,
+                can_undo,
+            } => Self {
+                note,
+                reversed,
+                can_undo,
+                ..Self::money(entry_id, "Refund", amount, paid_on)
+            },
+            DepositLine::DeductionReversal {
+                entry_id,
+                reverses,
+                on,
+            } => Self::reversal(entry_id, "DeductionReversal", reverses, on),
+            DepositLine::RefundReversal {
+                entry_id,
+                reverses,
+                on,
+            } => Self::reversal(entry_id, "RefundReversal", reverses, on),
         }
+    }
+
+    fn plain(id: DepositEntryId, kind: &str, date: Date) -> Self {
+        Self {
+            id: id.raw(),
+            kind: kind.to_owned(),
+            deduction_kind: None,
+            amount: None,
+            date: iso_date(date),
+            note: None,
+            evidence: Vec::new(),
+            reversed: false,
+            can_undo: false,
+            reverses: None,
+        }
+    }
+
+    fn money(id: DepositEntryId, kind: &str, amount: Money, date: Date) -> Self {
+        Self {
+            amount: Some(amount.minor()),
+            ..Self::plain(id, kind, date)
+        }
+    }
+
+    fn reversal(id: DepositEntryId, kind: &str, reverses: DepositEntryId, date: Date) -> Self {
+        Self {
+            reverses: Some(reverses.raw()),
+            ..Self::plain(id, kind, date)
+        }
+    }
+}
+
+fn deduction_kind_name(kind: DeductionKind) -> &'static str {
+    match kind {
+        DeductionKind::UnpaidRent { .. } => "UnpaidRent",
+        DeductionKind::Damage => "Damage",
+        DeductionKind::Cleaning => "Cleaning",
+        DeductionKind::Other => "Other",
+    }
+}
+
+fn parse_deduction_kind(text: &str) -> Result<NewDeductionKind, CommandError> {
+    match text {
+        "UnpaidRent" => Ok(NewDeductionKind::UnpaidRent),
+        "Damage" => Ok(NewDeductionKind::Damage),
+        "Cleaning" => Ok(NewDeductionKind::Cleaning),
+        "Other" => Ok(NewDeductionKind::Other),
+        _ => Err(CommandError::validation("choose what the deduction is for")),
     }
 }
 
@@ -324,6 +435,60 @@ pub async fn reverse_deposit_hold(
 ) -> Result<DepositViewDto, CommandError> {
     let session = Arc::clone(&session);
     spawn_blocking(move || reverse_deposit_hold_in(&session, lease_id, entry_id))
+        .await
+        .map_err(join_failed)?
+}
+
+#[tauri::command]
+pub async fn record_deposit_deduction(
+    session: State<'_, Arc<Session>>,
+    lease_id: u64,
+    kind: String,
+    amount: i64,
+    deducted_on: String,
+    note: Option<String>,
+    document_ids: Vec<u64>,
+) -> Result<DepositViewDto, CommandError> {
+    let session = Arc::clone(&session);
+    spawn_blocking(move || {
+        record_deposit_deduction_in(
+            &session,
+            lease_id,
+            &kind,
+            amount,
+            &deducted_on,
+            note.as_deref(),
+            &document_ids,
+        )
+    })
+    .await
+    .map_err(join_failed)?
+}
+
+#[tauri::command]
+pub async fn record_deposit_refund(
+    session: State<'_, Arc<Session>>,
+    lease_id: u64,
+    amount: i64,
+    paid_on: String,
+    note: Option<String>,
+) -> Result<DepositViewDto, CommandError> {
+    let session = Arc::clone(&session);
+    spawn_blocking(move || {
+        record_deposit_refund_in(&session, lease_id, amount, &paid_on, note.as_deref())
+    })
+    .await
+    .map_err(join_failed)?
+}
+
+#[tauri::command]
+pub async fn reverse_deposit_settlement(
+    session: State<'_, Arc<Session>>,
+    lease_id: u64,
+    entry_id: u64,
+) -> Result<DepositViewDto, CommandError> {
+    let session = Arc::clone(&session);
+    spawn_blocking(move || reverse_deposit_settlement_in(&session, lease_id, entry_id))
         .await
         .map_err(join_failed)?
 }
@@ -596,17 +761,11 @@ pub fn get_lease_deposit_in(
     lease_id: u64,
 ) -> Result<DepositViewDto, CommandError> {
     let lease_id = LeaseId::from_raw(lease_id);
-    session.with_store(|store, _today| {
-        let view = store.run(
-            |tx| {
-                let (deposits, leases) = tx.deposits();
-                let view =
-                    use_cases::deposit_view(&RepositoryLeaseTerms(leases), &*deposits, lease_id)?;
-                Ok((view, Vec::<LeasingEvent>::new()))
-            },
-            &[],
-        )?;
-        Ok(view.into())
+    session.with_store(|store, today| {
+        on_deposit(store, |tx| {
+            let (deposits, leases) = tx.deposits();
+            use_cases::deposit_view(&RepositoryLeaseTerms(leases), &*deposits, lease_id, today)
+        })
     })
 }
 
@@ -622,22 +781,17 @@ pub fn record_deposit_hold_in(
     let lease_id = LeaseId::from_raw(lease_id);
     session.with_store(|store, today| {
         let amount = installation_money(amount, store.installation())?;
-        let view = store.run(
-            |tx| {
-                let (deposits, leases) = tx.deposits();
-                let view = use_cases::record_deposit_hold(
-                    &RepositoryLeaseTerms(leases),
-                    deposits,
-                    lease_id,
-                    amount,
-                    received_on,
-                    today,
-                )?;
-                Ok((view, Vec::<LeasingEvent>::new()))
-            },
-            &[],
-        )?;
-        Ok(view.into())
+        on_deposit(store, |tx| {
+            let (deposits, leases) = tx.deposits();
+            use_cases::record_deposit_hold(
+                &RepositoryLeaseTerms(leases),
+                deposits,
+                lease_id,
+                amount,
+                received_on,
+                today,
+            )
+        })
     })
 }
 
@@ -650,20 +804,159 @@ pub fn reverse_deposit_hold_in(
     let lease_id = LeaseId::from_raw(lease_id);
     let entry_id = DepositEntryId::from_raw(entry_id);
     session.with_store(|store, today| {
-        let view = store.run(
-            |tx| {
-                let (deposits, leases) = tx.deposits();
-                let view = use_cases::reverse_deposit_hold(
-                    &RepositoryLeaseTerms(leases),
-                    deposits,
-                    lease_id,
-                    entry_id,
-                    today,
-                )?;
-                Ok((view, Vec::<LeasingEvent>::new()))
-            },
-            &[],
-        )?;
-        Ok(view.into())
+        on_deposit(store, |tx| {
+            let (deposits, leases) = tx.deposits();
+            use_cases::reverse_deposit_hold(
+                &RepositoryLeaseTerms(leases),
+                deposits,
+                lease_id,
+                entry_id,
+                today,
+            )
+        })
     })
+}
+
+/// Keeps `amount` (minor units, installation currency) of the held deposit, dated `deducted_on`
+/// (required). `document_ids` are its evidence. A blank `note` is stored as no note.
+pub fn record_deposit_deduction_in(
+    session: &Session,
+    lease_id: u64,
+    kind: &str,
+    amount: i64,
+    deducted_on: &str,
+    note: Option<&str>,
+    document_ids: &[u64],
+) -> Result<DepositViewDto, CommandError> {
+    let kind = parse_deduction_kind(kind)?;
+    let on = parse_date(deducted_on)?;
+    let lease_id = LeaseId::from_raw(lease_id);
+    let evidence = document_ids
+        .iter()
+        .copied()
+        .map(DocumentId::from_raw)
+        .collect();
+    session.with_store(|store, today| {
+        let deduction = NewDeduction {
+            kind,
+            amount: installation_money(amount, store.installation())?,
+            on,
+            note: trimmed_note(note),
+            evidence,
+        };
+        on_deposit(store, |tx| {
+            settle(tx, |stores| {
+                use_cases::record_deduction(stores, lease_id, deduction, today)
+            })
+            .map_err(nothing_owed_when_never_billed)
+        })
+    })
+}
+
+/// Records `amount` (minor units, installation currency) of the held deposit paid back to the
+/// tenant on `paid_on` (required). A blank `note` is stored as no note.
+pub fn record_deposit_refund_in(
+    session: &Session,
+    lease_id: u64,
+    amount: i64,
+    paid_on: &str,
+    note: Option<&str>,
+) -> Result<DepositViewDto, CommandError> {
+    let paid_on = parse_date(paid_on)?;
+    let lease_id = LeaseId::from_raw(lease_id);
+    session.with_store(|store, today| {
+        let refund = NewRefund {
+            amount: installation_money(amount, store.installation())?,
+            paid_on,
+            note: trimmed_note(note),
+        };
+        on_deposit(store, |tx| {
+            settle(tx, |stores| {
+                use_cases::record_refund(stores, lease_id, refund, today)
+            })
+        })
+    })
+}
+
+/// Undoes a Deduction or Refund recorded by mistake, dated the session's today; it stays listed.
+pub fn reverse_deposit_settlement_in(
+    session: &Session,
+    lease_id: u64,
+    entry_id: u64,
+) -> Result<DepositViewDto, CommandError> {
+    let lease_id = LeaseId::from_raw(lease_id);
+    let entry_id = DepositEntryId::from_raw(entry_id);
+    session.with_store(|store, today| {
+        on_deposit(store, |tx| {
+            settle(tx, |stores| {
+                use_cases::reverse_settlement(stores, lease_id, entry_id, today)
+            })
+        })
+    })
+}
+
+fn settle(
+    tx: &mut dyn UnitOfWorkTransaction,
+    use_case: impl FnOnce(SettlementStores<'_>) -> Result<DepositView, AppError>,
+) -> Result<DepositView, AppError> {
+    let (deposits, ledgers, tracking, leases, documents) = tx.deposit_settlement();
+    use_case(SettlementStores {
+        terms: &RepositoryLeaseTerms(leases),
+        deposits,
+        ledgers,
+        tracking,
+        documents,
+    })
+}
+
+fn trimmed_note(note: Option<&str>) -> Option<String> {
+    note.map(str::trim)
+        .filter(|note| !note.is_empty())
+        .map(str::to_owned)
+}
+
+/// A lease that can be settled but was never billed was cancelled before it started, so waiting
+/// for it to start would be wrong advice: it simply owes nothing.
+fn nothing_owed_when_never_billed(error: AppError) -> AppError {
+    match error {
+        AppError::Billing(BillingError::LeaseNotBilledYet) => BillingError::NoOpenCharge.into(),
+        other => other,
+    }
+}
+
+/// Runs one deposit use case and reads the names of its evidence in the same run.
+fn on_deposit(
+    store: &mut SqliteUnitOfWork<'_>,
+    work: impl FnOnce(&mut dyn UnitOfWorkTransaction) -> Result<DepositView, AppError>,
+) -> Result<DepositViewDto, CommandError> {
+    let shown = store.run(
+        |tx| {
+            let view = work(tx)?;
+            let names = evidence_names(tx, &view)?;
+            Ok((
+                DepositViewDto::new(view, &names),
+                Vec::<LeasingEvent>::new(),
+            ))
+        },
+        &[],
+    )?;
+    Ok(shown)
+}
+
+fn evidence_names(
+    tx: &mut dyn UnitOfWorkTransaction,
+    view: &DepositView,
+) -> Result<BTreeMap<DocumentId, String>, AppError> {
+    let documents = tx.documents().0;
+    let mut names = BTreeMap::new();
+    for line in &view.lines {
+        if let DepositLine::Deduction { evidence, .. } = line {
+            for &id in evidence {
+                if let Some(document) = documents.get(id)? {
+                    names.insert(id, document.original_name().to_owned());
+                }
+            }
+        }
+    }
+    Ok(names)
 }

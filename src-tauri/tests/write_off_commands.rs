@@ -312,7 +312,7 @@ fn an_ended_lease_with_no_ledger_has_no_open_charge_and_nothing_changes() {
         100_000,
         REASON,
         ErrorKind::NoOpenCharge,
-        "this lease has no unpaid charge to write off",
+        "this lease has no unpaid charge",
     );
 }
 

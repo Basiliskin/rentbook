@@ -8,7 +8,7 @@ use crate::shared::{LeaseId, LedgerEntryId, Money};
 use super::lease_account::open_ledger;
 use super::ports::{LeaseLedgerRepository, LeaseTrackingRepository};
 
-const MAX_NOTE_CHARS: usize = 2000;
+pub(super) const MAX_NOTE_CHARS: usize = 2000;
 
 /// What an Adjustment does to what the tenant owes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

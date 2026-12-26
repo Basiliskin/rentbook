@@ -18,8 +18,10 @@ import { tenantNames, unitName } from "./leaseDisplay";
 import { LeaseDetail, leaseStatusLabel } from "./LeaseDetail";
 import { formatMinor } from "./money";
 import { PostRentButton } from "./PostRentButton";
+import { RecordDeductionForm } from "./RecordDeductionForm";
 import { RecordDepositForm } from "./RecordDepositForm";
 import { RecordPaymentForm, recordPaymentRefusal } from "./RecordPaymentForm";
+import { RecordRefundForm } from "./RecordRefundForm";
 import { RenewForm, renewLeaseRefusal } from "./RenewForm";
 import { SetNoticePeriodForm, setNoticePeriodRefusal } from "./SetNoticePeriodForm";
 import { SlideOver } from "./SlideOver";
@@ -68,6 +70,8 @@ type Panel =
   | { kind: "addAdjustment"; lease: LeaseRowDto }
   | { kind: "setTrackingStart"; lease: LeaseRowDto }
   | { kind: "depositReceived"; lease: LeaseRowDto }
+  | { kind: "recordDeduction"; lease: LeaseRowDto }
+  | { kind: "recordRefund"; lease: LeaseRowDto }
   | { kind: "setNoticePeriod"; lease: LeaseRowDto };
 
 const cancelWording = (leaseId: number): ConfirmationWording => ({
@@ -393,6 +397,38 @@ export function LeasesScreen({ call, callRaw, openRequest = 0, openLeaseId }: Le
             onCancel={closePanel}
             onSubmit={(received) =>
               submitPanel(() => call("record_deposit_hold", { leaseId: panel.lease.id, ...received }), errorMessage)
+            }
+          />
+        </SlideOver>
+      )}
+      {panel?.kind === "recordDeduction" && records && (
+        <SlideOver title="Record deduction" refusal={panelRefusal} onClose={closePanel}>
+          <RecordDeductionForm
+            call={call}
+            unit={unitName(records.properties, panel.lease.unitId)}
+            tenants={tenantNames(records.tenants, panel.lease.tenantIds)}
+            busy={busy}
+            onInvalid={setPanelRefusal}
+            onCancel={closePanel}
+            onSubmit={(deduction) =>
+              submitPanel(
+                () => call("record_deposit_deduction", { leaseId: panel.lease.id, ...deduction }),
+                errorMessage,
+              )
+            }
+          />
+        </SlideOver>
+      )}
+      {panel?.kind === "recordRefund" && records && (
+        <SlideOver title="Record refund" refusal={panelRefusal} onClose={closePanel}>
+          <RecordRefundForm
+            unit={unitName(records.properties, panel.lease.unitId)}
+            tenants={tenantNames(records.tenants, panel.lease.tenantIds)}
+            busy={busy}
+            onInvalid={setPanelRefusal}
+            onCancel={closePanel}
+            onSubmit={(refund) =>
+              submitPanel(() => call("record_deposit_refund", { leaseId: panel.lease.id, ...refund }), errorMessage)
             }
           />
         </SlideOver>

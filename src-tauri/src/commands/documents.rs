@@ -3,7 +3,10 @@ use std::sync::Arc;
 use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
-use rentbook_core::application::{address_label, AppError, UnitOfWorkTransaction};
+use rentbook_core::application::{
+    address_label, browse_stored_documents, delete_stored_document, delete_stored_documents,
+    AppError, StoredDocumentBrowse, UnitOfWorkTransaction,
+};
 use rentbook_core::documents::application::{
     self as use_cases, AttachOutcome, AttachedDocument, DocumentBrowse, DocumentQuery, LinkChange,
     LinkedEntityLookup, LinkedState, RepositoryLinkedEntities,
@@ -66,6 +69,8 @@ pub struct AttachedDocumentDto {
 #[serde(rename_all = "camelCase")]
 pub struct BrowseDocumentsDto {
     pub documents: Vec<DocumentDto>,
+    /// The listed documents that are evidence for a deduction not undone.
+    pub evidence_ids: Vec<u64>,
     pub records: Vec<RecordRowDto>,
     pub unlinked_count: usize,
     pub total_count: usize,
@@ -388,9 +393,7 @@ pub fn browse_documents_in(
     let query = document_query(filter)?;
     session.with_store(|store, _| {
         on_documents(store, |tx| {
-            let (documents, properties, leases, _, expenses, _) = tx.document_linking();
-            let browse =
-                use_cases::browse_documents(documents, properties, leases, expenses, query)?;
+            let StoredDocumentBrowse { browse, evidence } = browse_stored_documents(tx, query)?;
             let records = Records::load(tx)?;
             let labels = records.link_labels();
             Ok(BrowseDocumentsDto {
@@ -399,6 +402,7 @@ pub fn browse_documents_in(
                     .iter()
                     .map(|document| document_row(document, &labels))
                     .collect(),
+                evidence_ids: evidence.iter().map(|id| id.raw()).collect(),
                 records: record_rows(&browse, &records),
                 unlinked_count: browse.counts.unlinked,
                 total_count: browse.counts.total,
@@ -797,12 +801,13 @@ pub fn set_document_note_in(
     })
 }
 
+/// Refused when a Deduction would lose its last evidence, leaving the record and its file in place.
 /// The file is removed only after the record is gone, and a failed removal is ignored: an
 /// unreferenced encrypted file is harmless, a record without its file is not.
 pub fn delete_document_in(session: &Session, document_id: u64) -> Result<(), CommandError> {
     let id = DocumentId::from_raw(document_id);
     session.with_store_and_blobs(|store, blobs, _| {
-        let released = on_documents(store, |tx| use_cases::delete_document(tx.documents().0, id))?;
+        let released = on_documents(store, |tx| delete_stored_document(tx, id))?;
         if let Some(address) = released {
             let _ = blobs.remove(&address);
         }
@@ -810,8 +815,8 @@ pub fn delete_document_in(session: &Session, document_id: u64) -> Result<(), Com
     })
 }
 
-/// Every document goes, or on an unknown id none does; files are removed only after the commit,
-/// best-effort, as in `delete_document_in`.
+/// Every document goes, or on an unknown id or a Deduction's last evidence none does; files are
+/// removed only after the commit, best-effort, as in `delete_document_in`.
 pub fn delete_documents_in(session: &Session, document_ids: &[u64]) -> Result<(), CommandError> {
     let ids: Vec<_> = document_ids
         .iter()
@@ -819,9 +824,7 @@ pub fn delete_documents_in(session: &Session, document_ids: &[u64]) -> Result<()
         .map(DocumentId::from_raw)
         .collect();
     session.with_store_and_blobs(|store, blobs, _| {
-        let released = on_documents(store, |tx| {
-            use_cases::bulk_delete_documents(tx.documents().0, &ids)
-        })?;
+        let released = on_documents(store, |tx| delete_stored_documents(tx, &ids))?;
         for address in released {
             let _ = blobs.remove(&address);
         }

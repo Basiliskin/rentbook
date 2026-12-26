@@ -19,7 +19,7 @@ const RECORDS: BrowseDocumentsDto["records"] = [
 ];
 
 function browsedWith(...documents: DocumentDto[]): BrowseDocumentsDto {
-  return { documents, records: RECORDS, unlinkedCount: 0, totalCount: 42, typeCounts: { image: 1, pdf: 1, other: 1 } };
+  return { documents, evidenceIds: [], records: RECORDS, unlinkedCount: 0, totalCount: 42, typeCounts: { image: 1, pdf: 1, other: 1 } };
 }
 
 type Answer = (args: unknown) => Promise<unknown>;
@@ -40,16 +40,19 @@ const callsOf = (call: FakeCall, name: CommandName) => call.mock.calls.filter(([
 interface HarnessProps {
   call: FakeCall;
   documents: DocumentDto[];
+  evidenceIds: number[];
   startId: number;
   onClose: () => void;
 }
 
-function Harness({ call, documents: initial, startId, onClose }: HarnessProps) {
+function Harness({ call, documents: initial, evidenceIds: initialEvidence, startId, onClose }: HarnessProps) {
   const [documents, setDocuments] = useState(initial);
+  const [evidenceIds, setEvidenceIds] = useState(initialEvidence);
   const [selected, setSelected] = useState<Selection>(NOTHING_SELECTED);
   const reload = async () => {
     const browsed = (await call("browse_documents", {})) as BrowseDocumentsDto;
     setDocuments(browsed.documents);
+    setEvidenceIds(browsed.evidenceIds);
   };
   const deleteSelection = async () => {
     await call("delete_documents", { documentIds: [...selected] });
@@ -60,6 +63,7 @@ function Harness({ call, documents: initial, startId, onClose }: HarnessProps) {
     <PreviewWindow
       call={call as unknown as Call}
       documents={documents}
+      evidenceIds={evidenceIds}
       startId={startId}
       records={RECORDS}
       selected={selected}
@@ -72,9 +76,9 @@ function Harness({ call, documents: initial, startId, onClose }: HarnessProps) {
   );
 }
 
-function renderPreview(call: FakeCall, startId = SCAN.id, documents = [SCAN, CONTRACT, SHEET]) {
+function renderPreview(call: FakeCall, startId = SCAN.id, documents = [SCAN, CONTRACT, SHEET], evidenceIds: number[] = []) {
   const onClose = vi.fn();
-  render(<Harness call={call} documents={documents} startId={startId} onClose={onClose} />);
+  render(<Harness call={call} documents={documents} evidenceIds={evidenceIds} startId={startId} onClose={onClose} />);
   return onClose;
 }
 
@@ -491,4 +495,51 @@ test("a refused rename shows Rust's message and keeps the typed name", async () 
   expect(within(theWindow()).getByRole("alert").textContent).toBe("a document name cannot be empty");
   expect(field("Name").value).toBe("   ");
   expect(callsOf(call, "browse_documents")).toHaveLength(0);
+});
+
+const NOT_LINKED = "Not linked to any record.";
+const linkedTo = () => within(screen.getByRole("complementary", { name: "Details" }));
+
+test("the Details show Evidence, the links, both, or that the Document is not linked", () => {
+  const cases = [
+    { document: CONTRACT, evidenceIds: [CONTRACT.id], evidence: true, notLinked: false },
+    { document: SCAN, evidenceIds: [SCAN.id], evidence: true, notLinked: false },
+    { document: SCAN, evidenceIds: [], evidence: false, notLinked: false },
+    { document: CONTRACT, evidenceIds: [], evidence: false, notLinked: true },
+  ];
+  for (const { document, evidenceIds, evidence, notLinked } of cases) {
+    renderPreview(fakeCall(), document.id, [document], evidenceIds);
+
+    expect(linkedTo().queryByText("Evidence") !== null).toBe(evidence);
+    expect(linkedTo().queryByText(NOT_LINKED) !== null).toBe(notLinked);
+    expect(linkedTo().queryAllByRole("button", { name: /^Unlink from/ }).map((unlink) => unlink.getAttribute("aria-label"))).toEqual(
+      document.links.map((link) => `Unlink from ${link.label}`),
+    );
+    if (evidence) expect(within(linkedTo().getByText("Evidence")).queryByRole("button")).toBeNull();
+    cleanup();
+  }
+});
+
+test("the Evidence mark follows the Document shown while flipping", () => {
+  renderPreview(fakeCall(), SCAN.id, [SCAN, CONTRACT, SHEET], [CONTRACT.id]);
+  expect(linkedTo().queryByText("Evidence")).toBeNull();
+
+  fireEvent.click(button("Next"));
+  expect(linkedTo().getByText("Evidence")).not.toBeNull();
+
+  fireEvent.click(button("Next"));
+  expect(linkedTo().queryByText("Evidence")).toBeNull();
+  expect(linkedTo().getByText(NOT_LINKED)).not.toBeNull();
+});
+
+test("the preview drops the Evidence mark when a reload no longer names the Document", async () => {
+  const call = fakeCall({ browse_documents: () => Promise.resolve(browsedWith(CONTRACT)) });
+  renderPreview(call, CONTRACT.id, [CONTRACT], [CONTRACT.id]);
+  expect(linkedTo().getByText("Evidence")).not.toBeNull();
+
+  fireEvent.change(field("Note"), { target: { value: "Checked" } });
+  await act(async () => fireEvent.click(button("Save note")));
+
+  expect(linkedTo().queryByText("Evidence")).toBeNull();
+  expect(linkedTo().getByText(NOT_LINKED)).not.toBeNull();
 });

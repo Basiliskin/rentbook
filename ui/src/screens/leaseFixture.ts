@@ -72,7 +72,7 @@ export function suggestByStart(terms: Record<string, DraftTermSuggestionDto>): A
 /** What a lease's inline panels and the Draft lease form get when a test does not answer them itself. */
 const DEFAULT_ANSWERS: Partial<Record<CommandName, unknown>> = {
   get_lease_ledger: { lines: [], closingBalance: 0 },
-  get_lease_deposit: { currency: "ILS", agreed: 900000, held: 0, stillToCome: 900000, entries: [] },
+  get_lease_deposit: { currency: "ILS", agreed: 900000, held: 0, stillToCome: 900000, canSettle: false, entries: [] },
   list_documents: [],
   suggest_draft_term: FUTURE_TERM,
 };

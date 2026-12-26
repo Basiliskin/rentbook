@@ -16,6 +16,7 @@ const BROWSED: BrowseDocumentsDto = {
     { kind: "expense", id: 31, label: "Repair — 2026-03-10 — 80.00 ILS", depth: 0, count: 0, parentLabel: "General", hidden: false },
     { kind: "vendor", id: 42, label: "Old Glazing Works", depth: 0, count: 0, parentLabel: null, hidden: true },
   ],
+  evidenceIds: [],
   unlinkedCount: 0,
   totalCount: 2,
   typeCounts: { image: 1, pdf: 1, other: 0 },

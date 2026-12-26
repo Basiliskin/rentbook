@@ -14,6 +14,20 @@ pub(crate) enum StoredAllocationKind {
 pub(crate) enum StoredDepositKind {
     Hold,
     HoldReversal,
+    Deduction,
+    DeductionReversal,
+    Refund,
+    RefundReversal,
+}
+
+/// How a Deduction row stores its kind; `UnpaidRent` keeps its paired ledger entry in its own
+/// column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StoredDeductionKind {
+    UnpaidRent,
+    Damage,
+    Cleaning,
+    Other,
 }
 
 pub(crate) fn entry_kind_text(kind: EntryKind) -> &'static str {
@@ -60,6 +74,10 @@ pub(crate) fn deposit_kind_text(kind: StoredDepositKind) -> &'static str {
     match kind {
         StoredDepositKind::Hold => "DEPOSIT_HOLD",
         StoredDepositKind::HoldReversal => "DEPOSIT_HOLD_REVERSAL",
+        StoredDepositKind::Deduction => "DEPOSIT_DEDUCTION",
+        StoredDepositKind::DeductionReversal => "DEPOSIT_DEDUCTION_REVERSAL",
+        StoredDepositKind::Refund => "DEPOSIT_REFUND",
+        StoredDepositKind::RefundReversal => "DEPOSIT_REFUND_REVERSAL",
     }
 }
 
@@ -67,7 +85,30 @@ pub(crate) fn deposit_kind_from_text(text: &str) -> Result<StoredDepositKind, Ma
     match text {
         "DEPOSIT_HOLD" => Ok(StoredDepositKind::Hold),
         "DEPOSIT_HOLD_REVERSAL" => Ok(StoredDepositKind::HoldReversal),
+        "DEPOSIT_DEDUCTION" => Ok(StoredDepositKind::Deduction),
+        "DEPOSIT_DEDUCTION_REVERSAL" => Ok(StoredDepositKind::DeductionReversal),
+        "DEPOSIT_REFUND" => Ok(StoredDepositKind::Refund),
+        "DEPOSIT_REFUND_REVERSAL" => Ok(StoredDepositKind::RefundReversal),
         other => Err(MappingError::UnknownDepositKind(other.to_owned())),
+    }
+}
+
+pub(crate) fn deduction_kind_text(kind: StoredDeductionKind) -> &'static str {
+    match kind {
+        StoredDeductionKind::UnpaidRent => "UNPAID_RENT",
+        StoredDeductionKind::Damage => "DAMAGE",
+        StoredDeductionKind::Cleaning => "CLEANING",
+        StoredDeductionKind::Other => "OTHER",
+    }
+}
+
+pub(crate) fn deduction_kind_from_text(text: &str) -> Result<StoredDeductionKind, MappingError> {
+    match text {
+        "UNPAID_RENT" => Ok(StoredDeductionKind::UnpaidRent),
+        "DAMAGE" => Ok(StoredDeductionKind::Damage),
+        "CLEANING" => Ok(StoredDeductionKind::Cleaning),
+        "OTHER" => Ok(StoredDeductionKind::Other),
+        other => Err(MappingError::UnknownDeductionKind(other.to_owned())),
     }
 }
 
@@ -107,9 +148,29 @@ mod tests {
         for (kind, text) in [
             (StoredDepositKind::Hold, "DEPOSIT_HOLD"),
             (StoredDepositKind::HoldReversal, "DEPOSIT_HOLD_REVERSAL"),
+            (StoredDepositKind::Deduction, "DEPOSIT_DEDUCTION"),
+            (
+                StoredDepositKind::DeductionReversal,
+                "DEPOSIT_DEDUCTION_REVERSAL",
+            ),
+            (StoredDepositKind::Refund, "DEPOSIT_REFUND"),
+            (StoredDepositKind::RefundReversal, "DEPOSIT_REFUND_REVERSAL"),
         ] {
             assert_eq!(deposit_kind_text(kind), text);
             assert_eq!(deposit_kind_from_text(text).unwrap(), kind);
+        }
+    }
+
+    #[test]
+    fn every_deduction_kind_has_fixed_text_that_reads_back() {
+        for (kind, text) in [
+            (StoredDeductionKind::UnpaidRent, "UNPAID_RENT"),
+            (StoredDeductionKind::Damage, "DAMAGE"),
+            (StoredDeductionKind::Cleaning, "CLEANING"),
+            (StoredDeductionKind::Other, "OTHER"),
+        ] {
+            assert_eq!(deduction_kind_text(kind), text);
+            assert_eq!(deduction_kind_from_text(text).unwrap(), kind);
         }
     }
 
@@ -138,12 +199,23 @@ mod tests {
             "DepositHold",
             "deposit_hold",
             "DEPOSIT_TRANSFER",
+            "DEDUCTION",
+            "Refund",
             "",
         ] {
             assert!(
                 matches!(
                     deposit_kind_from_text(bad),
                     Err(MappingError::UnknownDepositKind(ref text)) if text == bad
+                ),
+                "{bad:?} accepted"
+            );
+        }
+        for bad in ["UnpaidRent", "unpaid_rent", "Damage", "RENT", ""] {
+            assert!(
+                matches!(
+                    deduction_kind_from_text(bad),
+                    Err(MappingError::UnknownDeductionKind(ref text)) if text == bad
                 ),
                 "{bad:?} accepted"
             );
